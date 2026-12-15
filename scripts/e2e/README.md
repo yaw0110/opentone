@@ -60,6 +60,7 @@ ONLY='B0[1-3]' scripts/e2e/run.sh --browser chromium agent   # 只跑 app/agent/
 | `h1e` | 要（重试任务） | H1e：模型两次 503 后成功、页脚「重试过 2 次」与展开明细、刷新后仍在；sidecar 日志落盘且脱敏（503 响应体里带着假的 Bearer/token） |
 | `h1f` | **真模型** | H1f：读往期会话的工具 `list_sessions` / `read_session`。需要 `OT_KEY` `OT_UPSTREAM` `OT_MODEL`，没设就 SKIP，见下 |
 | `plugins` | 要（安装测试插件） | P2 音源插件：设置里「音源」一节、从文件导入与安装确认框（网站、功能、设置项、第三方警示）、取消不装、http 链接被拒、平台列表的「插件」标记与默认启用、设置项（密码只回「已填写」）、搜索与播放插件的歌且上游收到插件的请求头、停用后不出现、审批「自动」下 AI 安装仍弹确认框（取消不装、确认才装、`created_by` 是会话）、卸载、手机宽度底部面板。测试插件只有假数据（`fake/plugins.mjs`），音频是假服务器的静音 WAV，sidecar 带隐藏参数 `--plugin-allow-loopback` |
+| `shots` | 真模型（`OT_KEY` 等） | **不是测试**：README 截图。生产构建的前端 + 真 sidecar + 真音源插件（`SHOTS_PLUGINS`，例如 Jamendo）+ 真模型，在隔离的临时数据里截浅色 / 深色桌面、Agent 对话（找歌 → 审批 → 撤销）和手机宽度，存到 `E2E_SHOTS_OUT`（默认 `<工作目录>/shots-adhoc/readme`）；`SCENES=agent,search` 只重拍几幕。需点名，没有 `OT_KEY` 时 SKIP。每张图都要自己看一遍再提交（真模型每次说法不同；设置页不要整页截，会露出临时目录路径） |
 | `prod` | 要（卡片任务） | 生产构建：构建后的前端逐页打开、搜索、榜单追加队列、Agent 卡片，无脚本错误、无失败的 sidecar 请求。需点名运行，见下 |
 
 ## 环境变量与端口

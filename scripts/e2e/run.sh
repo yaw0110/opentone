@@ -21,7 +21,7 @@ VITE_PORT=1420                      # 固定：sidecar 的 CORS 只放行 http:/
 TOKEN=${E2E_TOKEN:-e2e}
 SUITE_TIMEOUT=${E2E_SUITE_TIMEOUT:-900}
 DEFAULT_SUITES="app agent phone q1 q1b h1b h1c h1d h1e h1f plugins local"
-ALL_SUITES="$DEFAULT_SUITES prod"
+ALL_SUITES="$DEFAULT_SUITES prod shots"
 export PLAYWRIGHT_BROWSERS_PATH=${PLAYWRIGHT_BROWSERS_PATH:-$WORK/browsers}
 
 BROWSERS="chromium webkit"
@@ -40,6 +40,7 @@ desc() {
     h1e)   echo "H1e 模型 503 自动重试页脚与明细、sidecar 日志落盘与脱敏" ;;
     h1f)   echo "H1f 读往期会话工具（真模型：需要 OT_KEY / OT_UPSTREAM / OT_MODEL，否则 SKIP）" ;;
     plugins) echo "音源插件：从文件导入与确认框、设置项、搜索与播放（假数据插件）、停用、AI 安装必弹确认框、卸载、手机宽度（P01-P09）" ;;
+    shots) echo "README 截图（不是测试）：生产构建 + 真实音源插件 + 真模型，在隔离的临时数据里截图（需要 OT_KEY/OT_UPSTREAM/OT_MODEL 与 SHOTS_PLUGINS；需显式点名）" ;;
     prod)  echo "生产构建检查：构建好的生产前端逐页打开、搜索、队列、Agent 卡片（需显式点名）" ;;
   esac
 }
@@ -128,6 +129,7 @@ suite_cfg() {
     q1|q1b) S_MODEL=none ;;
     h1b|h1c|h1e) S_APPROVAL=auto ;;
     h1f) S_MODEL=real; S_APPROVAL=auto; S_SHARE=1 ;;
+    shots) S_MODEL=real; S_APPROVAL=ask; S_SHARE=1; S_SOURCES=0; S_FRONT=prod ;;   # 真音源、真模型，不用假数据
     prod) S_FRONT=prod ;;
   esac
   [ "$S_SOURCES" = 1 ] && S_LOOP=1
@@ -209,7 +211,7 @@ record_fail() { printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" 0 1 0 "ENV-FAIL" >> 
 : > "$WORK/summary.tsv"
 T_ALL=$SECONDS
 say "== 套件：$SUITES；内核：$BROWSERS；工作目录：$WORK"
-case " $SUITES " in *" prod "*) build_prod || exit 2 ;; esac
+case " $SUITES " in *" prod "*|*" shots "*) build_prod || exit 2 ;; esac
 
 for s in $SUITES; do
   suite_cfg "$s"

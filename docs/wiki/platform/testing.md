@@ -123,6 +123,7 @@ scripts/e2e/run.sh prod                # 生产构建检查，不在默认集合
 
 - 公共库 `scripts/e2e/lib/`：`harness.mjs`（读 `OT_API`/`OT_TOKEN`/`OT_URL`/`SHOTS`/`DB`，启动浏览器、`check` 逐条输出 PASS/FAIL、`api()` 带令牌直接调测试 sidecar）、`agent-ui.mjs`（Agent 模式的 `open / say / waitIdle` 等）、`queue-seed.mjs`（造播放队列分组）。
 - 套件 `scripts/e2e/suites/`：`app`、`agent`、`phone` 是 v0.3.0 起的界面用例（App 模式、Agent 模式、手机宽度；`phone` 在 2026-12-14 按 Fastctx 式外壳重写，见 [phone-shell.md](phone-shell.md)「测试」）；`q1`、`q1b`、`h1b`…`h1f` 是各期专项；`plugins` 是音源插件（P2，假数据插件 + 回环放行参数 `--plugin-allow-loopback`）；`prod` 是生产前端检查。每个套件只打印 PASS/FAIL 行，`run.sh` 统计。
+- `shots` 不是测试，是 README 截图的生成器（点名才跑，需要真模型的环境变量与 `SHOTS_PLUGINS`）：生产构建前端 + 真音源插件 + 真模型，在隔离的临时数据里截图到 `E2E_SHOTS_OUT`。每次真模型说法不同，截完要逐张看；不要整页截设置页（会露出下载目录的临时路径）。
 - **造状态**：用 `PUT /api/state/<键>` 直接写 `ui_mode`、`player`（队列分组种子）；用 `api("/api/agent/config", …)` 改审批模式；主题用 `context.addInitScript` 写 `localStorage["mh:theme"]`（`warm-white` / `ink-black` / `auto`；旧的 `feishu` / `feishu-dark` / `line` 已删除，写了等于跟随系统）；视口 1280×800、窄屏 390×844（手机断点 640px）。
 - **查库**：直接 `sqlite3 "$DB" "SELECT …"` 验证落库与 `created_by` / `deleted_at`，比读界面可靠。
 - **驱动 store**：dev 模式下可以 `page.evaluate(async () => { const { useLibraryStore } = await import("/src/stores/library.ts"); … })` 直接调 store 做连续快速操作（h1b）。
