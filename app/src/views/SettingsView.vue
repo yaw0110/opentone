@@ -12,7 +12,7 @@ import SetupGuide from "../components/agent/SetupGuide.vue";
 import PluginSection from "../components/settings/PluginSection.vue";
 import LocalSection from "../components/settings/LocalSection.vue";
 import { desktopDownloadTools } from "../platform";
-import { cliPathNote, formatLastClient, mcpAllowDownload, mcpClients, mcpDownloadNote, mcpSnippet, workbuddyInstallText, workbuddyNote, type MCPClientId } from "../utils/mcpSetup";
+import { cliPathNote, formatLastClient, mcpAllowDownload, mcpClients, mcpDownloadNote, mcpSnippet, workbuddyDisabledNote, workbuddyEntryDisabled, workbuddyInstallText, workbuddyNote, type MCPClientId } from "../utils/mcpSetup";
 import {
   FIELD_LABEL,
   FIELDS,
@@ -128,19 +128,24 @@ const mcpLast = computed(() => formatLastClient(mcpOn.value?.lastClient ?? null)
 const mcpInstallBusy = ref(false);
 const mcpInstallMsg = ref("");
 const mcpInstallErr = ref(false);
+const mcpInstallDisabled = ref(false);
 
 function selectMCP(id: MCPClientId) {
   mcpTab.value = id;
   mcpInstallMsg.value = "";
   mcpInstallErr.value = false;
+  mcpInstallDisabled.value = false;
 }
 
 async function writeWorkBuddy() {
   mcpInstallBusy.value = true;
   mcpInstallMsg.value = "";
   mcpInstallErr.value = false;
+  mcpInstallDisabled.value = false;
   try {
-    mcpInstallMsg.value = workbuddyInstallText(await installMCPWorkBuddy());
+    const res = await installMCPWorkBuddy();
+    mcpInstallMsg.value = workbuddyInstallText(res);
+    mcpInstallDisabled.value = workbuddyEntryDisabled(res);
   } catch (err) {
     mcpInstallErr.value = true;
     mcpInstallMsg.value = err instanceof ApiError ? err.body.trim() : "写入失败";
@@ -502,6 +507,7 @@ async function pickDownloadDir() {
             </button>
           </div>
           <p v-if="mcpTab === 'workbuddy' && mcpInstallMsg" class="muted blurb mcp-msg" :class="{ 'mcp-err': mcpInstallErr }">{{ mcpInstallMsg }}</p>
+          <p v-if="mcpTab === 'workbuddy' && mcpInstallDisabled" class="muted blurb mcp-msg mcp-warn">{{ workbuddyDisabledNote }}</p>
         </template>
         <p class="muted blurb mcp-last">{{ mcpLast }}</p>
       </template>
@@ -640,6 +646,9 @@ async function pickDownloadDir() {
 }
 .mcp-err {
   color: var(--danger);
+}
+.mcp-warn {
+  color: var(--warn);
 }
 .block h3 {
   margin: 22px 0 8px;

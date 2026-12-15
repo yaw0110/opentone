@@ -31,16 +31,14 @@ const (
 // EntryName is the server key OpenTone writes into mcpServers.
 const EntryName = "opentone"
 
-// Result is what one install or uninstall changed.
+// Result is what one install or uninstall changed. Disabled reports that the
+// merged opentone entry is turned off in the client's config ("disabled": true);
+// the entry's other fields are kept as they are, so the user has to enable it there.
 type Result struct {
-	Path   string `json:"path"`
-	Status string `json:"status"`
-	Backup string `json:"backup,omitempty"`
-}
-
-type entry struct {
-	Command string   `json:"command"`
-	Args    []string `json:"args"`
+	Path     string `json:"path"`
+	Status   string `json:"status"`
+	Backup   string `json:"backup,omitempty"`
+	Disabled bool   `json:"disabled,omitempty"`
 }
 
 // WorkBuddyPath returns ~/.workbuddy/mcp.json.
@@ -87,7 +85,9 @@ func jsonText(v any) string {
 }
 
 // InstallWorkBuddy merges the opentone entry into path, keeping every other
-// entry, and copies the old file to a backup before writing.
+// entry, and copies the old file to a backup before writing. Inside the opentone
+// entry only command and args are overwritten; every other key the user added
+// there (disabled, env, timeout, …) is left untouched.
 func InstallWorkBuddy(command string, args []string, path string) (Result, error) {
 	res := Result{Path: path}
 	if path == "" {
@@ -125,17 +125,37 @@ func InstallWorkBuddy(command string, args []string, path string) (Result, error
 		servers = map[string]json.RawMessage{}
 	}
 
-	want, err := json.Marshal(entry{Command: command, Args: args})
+	commandRaw, err := json.Marshal(command)
+	if err != nil {
+		return res, errors.New("无法生成 MCP 配置")
+	}
+	argsRaw, err := json.Marshal(args)
 	if err != nil {
 		return res, errors.New("无法生成 MCP 配置")
 	}
 	previous, hadEntry := servers[EntryName]
-	if existed && hadEntry && sameJSON(previous, want) {
+	merged := map[string]json.RawMessage{}
+	if hadEntry {
+		if err := json.Unmarshal(previous, &merged); err != nil || merged == nil {
+			// Not an object (or null): start over rather than fail on a value
+			// OpenTone cannot merge into.
+			merged = map[string]json.RawMessage{}
+		}
+	}
+	if existed && hadEntry && sameJSON(merged["command"], commandRaw) && sameJSON(merged["args"], argsRaw) {
 		res.Status = StatusUnchanged
+		res.Disabled = entryDisabled(merged)
 		return res, nil
 	}
 
-	servers[EntryName] = want
+	merged["command"] = commandRaw
+	merged["args"] = argsRaw
+	mergedRaw, err := json.Marshal(merged)
+	if err != nil {
+		return res, errors.New("无法生成 MCP 配置")
+	}
+	servers[EntryName] = mergedRaw
+	res.Disabled = entryDisabled(merged)
 	serversRaw, err := json.Marshal(servers)
 	if err != nil {
 		return res, errors.New("无法生成 MCP 配置")
@@ -280,6 +300,19 @@ func writeFileAtomic(path string, data []byte) error {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// entryDisabled reads the entry's own "disabled" key; anything but JSON true is off.
+func entryDisabled(entry map[string]json.RawMessage) bool {
+	raw, ok := entry["disabled"]
+	if !ok {
+		return false
+	}
+	var disabled bool
+	if err := json.Unmarshal(raw, &disabled); err != nil {
+		return false
+	}
+	return disabled
 }
 
 func sameJSON(a, b []byte) bool {

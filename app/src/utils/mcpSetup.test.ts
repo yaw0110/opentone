@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { claudeCodeLine, cliLinkCommand, cliToolsCommand, codexToml, formatLastClient, mcpAllowDownload, mcpClients, mcpDownloadNote, mcpServersJSON, mcpSnippet, workbuddyInstallText, workbuddyNote, workbuddySnippet } from "./mcpSetup";
+import { claudeCodeLine, cliLinkCommand, cliToolsCommand, codexToml, formatLastClient, mcpAllowDownload, mcpClients, mcpDownloadNote, mcpServersJSON, mcpSnippet, workbuddyDisabledNote, workbuddyEntryDisabled, workbuddyInstallText, workbuddyNote, workbuddySnippet } from "./mcpSetup";
 
 const spaced = "/Users/a/My Apps/opentone-sidecar";
 const cfg = "/tmp/my config/config.toml";
@@ -79,6 +79,22 @@ describe("mcp client config", () => {
         backup: "/h/.workbuddy/mcp.json.bak-20261215-120000",
       }),
     ).toBe("已存在同名条目，已更新（原文件备份为 mcp.json.bak-20261215-120000）");
+  });
+
+  it("warns when the written WorkBuddy entry stays disabled", () => {
+    expect(workbuddyEntryDisabled({ path: "/h/.workbuddy/mcp.json", status: "updated" })).toBe(false);
+    expect(
+      workbuddyEntryDisabled({ path: "/h/.workbuddy/mcp.json", status: "updated", disabled: false }),
+    ).toBe(false);
+    expect(
+      workbuddyEntryDisabled({ path: "/h/.workbuddy/mcp.json", status: "updated", disabled: true }),
+    ).toBe(true);
+    expect(
+      workbuddyEntryDisabled({ path: "/h/.workbuddy/mcp.json", status: "unchanged", disabled: true }),
+    ).toBe(true);
+    expect(workbuddyDisabledNote).toContain("停用状态");
+    expect(workbuddyDisabledNote).toContain("启用");
+    expect(workbuddyDisabledNote).toContain("不会替你改这个开关");
   });
 
   it("formats the last client", () => {

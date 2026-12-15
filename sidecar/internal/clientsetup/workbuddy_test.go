@@ -91,6 +91,139 @@ func TestInstallKeepsOtherEntries(t *testing.T) {
 	}
 }
 
+func TestInstallMergesIntoExistingEntry(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "mcp.json")
+	original := `{
+  "mcpServers": {
+    "rhino": {"command": "/usr/local/bin/rhino", "disabled": true},
+    "opentone": {
+      "command": "/old/path/opentone-sidecar",
+      "args": ["mcp"],
+      "disabled": true,
+      "env": {"MY": "setting"},
+      "timeout": 30,
+      "futureKey": {"nested": [1, 2]}
+    }
+  }
+}
+`
+	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := InstallWorkBuddy("/Applications/OpenTone.app/Contents/MacOS/opentone-sidecar", []string{"mcp", "--config", "/tmp/c.toml"}, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != StatusUpdated {
+		t.Fatalf("status %s", res.Status)
+	}
+	if !res.Disabled {
+		t.Fatal("disabled flag not set in result")
+	}
+	got := readJSON(t, path)
+	servers := got["mcpServers"].(map[string]any)
+	wantEntry := map[string]any{
+		"command":   "/Applications/OpenTone.app/Contents/MacOS/opentone-sidecar",
+		"args":      []any{"mcp", "--config", "/tmp/c.toml"},
+		"disabled":  true,
+		"env":       map[string]any{"MY": "setting"},
+		"timeout":   float64(30),
+		"futureKey": map[string]any{"nested": []any{float64(1), float64(2)}},
+	}
+	if !reflect.DeepEqual(servers["opentone"], wantEntry) {
+		t.Fatalf("opentone %#v", servers["opentone"])
+	}
+	if !reflect.DeepEqual(servers["rhino"], map[string]any{"command": "/usr/local/bin/rhino", "disabled": true}) {
+		t.Fatalf("rhino changed: %#v", servers["rhino"])
+	}
+}
+
+func TestInstallDoesNotReportDisabledWhenEnabled(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "mcp.json")
+	original := `{"mcpServers":{"opentone":{"command":"old","args":["mcp"],"disabled":false,"env":{"A":"b"}}}}`
+	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := InstallWorkBuddy("/bin/opentone-sidecar", []string{"mcp"}, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != StatusUpdated || res.Disabled {
+		t.Fatalf("result %+v", res)
+	}
+	got := readJSON(t, path)
+	entry := got["mcpServers"].(map[string]any)["opentone"].(map[string]any)
+	want := map[string]any{
+		"command":  "/bin/opentone-sidecar",
+		"args":     []any{"mcp"},
+		"disabled": false,
+		"env":      map[string]any{"A": "b"},
+	}
+	if !reflect.DeepEqual(entry, want) {
+		t.Fatalf("opentone %#v", entry)
+	}
+}
+
+func TestInstallUnchangedOnlyComparesCommandAndArgs(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "mcp.json")
+	// Same command/args, different disabled/env/future keys: still unchanged and untouched.
+	original := `{"mcpServers":{"opentone":{"command":"/bin/opentone-sidecar","args":["mcp"],"disabled":true,"env":{"MY":"setting"},"timeout":30,"futureKey":true}}}`
+	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := InstallWorkBuddy("/bin/opentone-sidecar", []string{"mcp"}, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != StatusUnchanged {
+		t.Fatalf("status %s", res.Status)
+	}
+	if !res.Disabled {
+		t.Fatal("disabled flag not set on unchanged result")
+	}
+	if res.Backup != "" {
+		t.Fatalf("unexpected backup %s", res.Backup)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != original {
+		t.Fatalf("file changed:\n%s", raw)
+	}
+	if n := len(backups(t, path)); n != 0 {
+		t.Fatalf("backups %d", n)
+	}
+
+	// Only args differ → updated, other fields still kept.
+	diffArgs := `{"mcpServers":{"opentone":{"command":"/bin/opentone-sidecar","args":["other"],"disabled":true,"env":{"MY":"setting"},"futureKey":true}}}`
+	if err := os.WriteFile(path, []byte(diffArgs), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err = InstallWorkBuddy("/bin/opentone-sidecar", []string{"mcp"}, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != StatusUpdated || !res.Disabled {
+		t.Fatalf("result %+v", res)
+	}
+	got := readJSON(t, path)
+	entry := got["mcpServers"].(map[string]any)["opentone"].(map[string]any)
+	want := map[string]any{
+		"command":   "/bin/opentone-sidecar",
+		"args":      []any{"mcp"},
+		"disabled":  true,
+		"env":       map[string]any{"MY": "setting"},
+		"futureKey": true,
+	}
+	if !reflect.DeepEqual(entry, want) {
+		t.Fatalf("opentone %#v", entry)
+	}
+}
+
 func TestInstallIsIdempotent(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "mcp.json")

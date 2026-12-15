@@ -19,6 +19,10 @@ export const mcpClients: { id: MCPClientId; label: string; file: string }[] = [
 /** WorkBuddy's MCP page is in the sidebar: 插件 → MCP 服务器 (status light must turn green). */
 export const workbuddyNote = "需要 WorkBuddy 侧栏 插件 → MCP 服务器 里确认状态灯变绿。";
 
+/** The existing entry has "disabled": true; the write keeps it and does not enable it. */
+export const workbuddyDisabledNote =
+  "这条在 WorkBuddy 里当前是停用状态，需要去 WorkBuddy 侧栏 插件 → MCP 服务器 里启用（OpenTone 不会替你改这个开关）。";
+
 /** Copy-paste line: `"<command>" tools`. The app does not run it. */
 export function cliToolsCommand(command: string): string {
   return quoteAlways(command) + " tools";
@@ -72,6 +76,13 @@ export interface WorkBuddyInstall {
   path: string;
   status: "created" | "added" | "updated" | "unchanged";
   backup?: string;
+  /** The merged entry still has "disabled": true in WorkBuddy's config. */
+  disabled?: boolean;
+}
+
+/** True when the written entry is still disabled in WorkBuddy's config. */
+export function workbuddyEntryDisabled(result: WorkBuddyInstall): boolean {
+  return result.disabled === true;
 }
 
 export function workbuddyInstallText(result: WorkBuddyInstall): string {

@@ -980,6 +980,7 @@ export interface MCPInstallResult {
   path: string;
   status: "created" | "added" | "updated" | "unchanged";
   backup?: string;
+  disabled?: boolean;
 }
 
 /** Merge the opentone entry into ~/.workbuddy/mcp.json (keeps the user's other servers). */

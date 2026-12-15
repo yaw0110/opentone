@@ -103,18 +103,19 @@ sequenceDiagram
 
 ### WorkBuddy
 
-- **配置文件**：`~/.workbuddy/mcp.json` 的 `mcpServers.opentone`，条目是 `"opentone": { "command": "<sidecar 绝对路径>", "args": ["mcp"] }`（配置文件不在默认位置时 `args` 还带 `--config`）。WorkBuddy 侧栏「插件 → MCP 服务器」里看到状态灯变绿即接通。
+- **配置文件**：`~/.workbuddy/mcp.json` 的 `mcpServers.opentone`，条目是 `"opentone": { "command": "<sidecar 绝对路径>", "args": ["mcp"] }`（配置文件不在默认位置时 `args` 还带 `--config`）。写入只覆盖这个条目的 `command` 与 `args`，条目里用户自己加的其它字段（`disabled`、`env`、`timeout` 以及以后的新键）原样保留；不替用户改 `disabled`。WorkBuddy 侧栏「插件 → MCP 服务器」里看到状态灯变绿即接通。
 - **一键命令**（`opentone-sidecar mcp` 的另一个分支，不需要 OpenTone 正在运行）：
 
   | 命令 | 作用 |
   |---|---|
-  | `opentone-sidecar mcp --install workbuddy` | 合并写入 `mcpServers.opentone`；文件或目录不存在则新建 |
+  | `opentone-sidecar mcp --install workbuddy` | 合并写入 `mcpServers.opentone`（只覆盖 `command` 与 `args`，条目内其它字段保留）；文件或目录不存在则新建 |
   | `opentone-sidecar mcp --uninstall workbuddy` | 只移除 `mcpServers.opentone`，其它条目与字段保留 |
   | `opentone-sidecar mcp --print workbuddy` | 只打印要粘贴的片段，不改文件 |
   | `--config-path <路径>` | 覆盖目标文件（测试用）；默认按 `~/.workbuddy/mcp.json` |
 
-- **合并与安全**：读原文件 → 只增改 `mcpServers.opentone` → 其余条目（如用户已有的 `rhino`）和所有字段原样保留；重复执行结果一致，内容已相同时不写文件也不产生新备份；写入前把原文件复制成 `mcp.json.bak-<时间戳>`；目标文件与备份都是 0600；不是合法 JSON 对象或 `mcpServers` 不是对象时拒绝写入并给中文原因。退出码：0 成功、1 读写失败、2 用法或不支持的客户端。
-- **设置页按钮**：WorkBuddy 页签的「写入 ~/.workbuddy/mcp.json」调 `POST /api/mcp/install`（body `{client: "workbuddy"}`，走 `auth` 主令牌，外部 agent 凭证被拒），与命令行调同一份实现 `sidecar/internal/clientsetup/workbuddy.go:InstallWorkBuddy`，返回 `{path, status, backup?}`，`status` 是 `created` / `added` / `updated` / `unchanged`。
+- **合并与安全**：读原文件 → 只增改 `mcpServers.opentone` 里的 `command` 与 `args` → 其余条目（如用户已有的 `rhino`）和所有字段原样保留，**这个条目自己**的其它键（`disabled`、`env`、`timeout`、未知键）也原样保留；幂等只看 `command` 与 `args`，两者都已一致才算 `unchanged`（不参与比较的字段也不被改动），此时不写文件也不产生新备份；写入前把原文件复制成 `mcp.json.bak-<时间戳>`；目标文件与备份都是 0600；不是合法 JSON 对象或 `mcpServers` 不是对象时拒绝写入并给中文原因。退出码：0 成功、1 读写失败、2 用法或不支持的客户端。
+- **停用状态**：不替用户改 `disabled`；合并后条目的 `disabled` 为 `true` 时，`Result` 带 `disabled: true`（JSON 里同名字段），设置页据此多显示一句提示，让用户去 WorkBuddy 里启用。
+- **设置页按钮**：WorkBuddy 页签的「写入 ~/.workbuddy/mcp.json」调 `POST /api/mcp/install`（body `{client: "workbuddy"}`，走 `auth` 主令牌，外部 agent 凭证被拒），与命令行调同一份实现 `sidecar/internal/clientsetup/workbuddy.go:InstallWorkBuddy`，返回 `{path, status, backup?, disabled?}`，`status` 是 `created` / `added` / `updated` / `unchanged`。
 - **为什么走自定义 MCP 服务**：WorkBuddy 的三种扩展形态里，官方连接器目录（`~/.workbuddy/connectors/default/mcp.json`，多为 `streamableHttp` + 远程 `url`）要公网服务与上架审核，Skill（`~/.workbuddy/connectors/skills/`）本期不做；自定义 MCP 服务就是本机 stdio 桥，直接复用现成工具，不需要改架构。
 
 ## 代码地图
@@ -143,7 +144,7 @@ sequenceDiagram
 - `mcp-runtime.json`：`{url, token（受限凭证）, pid}`，0600；开关关闭时删除。
 - kv `mcp_last_client`：最近一次连接的客户端 `{name, version, at}`，设置页显示，也用于 `mcp:<客户端名>` 的记名。
 - 行上的 `*_by`：`mcp:<客户端名>` / `cli`，见 [records-traceability.md](records-traceability.md)。
-- `~/.workbuddy/mcp.json`：WorkBuddy 自己的配置，只有 `mcpServers.opentone` 由 OpenTone 增改；写前备份为 `mcp.json.bak-<时间戳>`。
+- `~/.workbuddy/mcp.json`：WorkBuddy 自己的配置，只有 `mcpServers.opentone` 的 `command` 与 `args` 由 OpenTone 增改，条目里的其它字段（如 `disabled`、`env`）不动；写前备份为 `mcp.json.bak-<时间戳>`。
 
 ## 设计取舍
 
