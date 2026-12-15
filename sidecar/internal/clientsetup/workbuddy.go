@@ -31,6 +31,10 @@ const (
 // EntryName is the server key OpenTone writes into mcpServers.
 const EntryName = "opentone"
 
+// WorkBuddyDisabledNote tells the user the merged entry is still turned off in
+// WorkBuddy's own config. Same wording as the settings page (app/src/utils/mcpSetup.ts).
+const WorkBuddyDisabledNote = "这条在 WorkBuddy 里当前是停用状态，需要去 WorkBuddy 侧栏 插件 → MCP 服务器 里启用（OpenTone 不会替你改这个开关）。"
+
 // Result is what one install or uninstall changed. Disabled reports that the
 // merged opentone entry is turned off in the client's config ("disabled": true);
 // the entry's other fields are kept as they are, so the user has to enable it there.

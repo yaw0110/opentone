@@ -34,7 +34,8 @@ scripts/e2e/run.sh --list                   # 列出套件
 ONLY='B0[1-3]' scripts/e2e/run.sh --browser chromium agent   # 只跑 app/agent/phone 里 id 匹配的用例
 ```
 
-每个「套件 × 内核」各起一套**全新**环境：`<工作目录>/run/<套件>-<内核>/{cfg,data,dl,shots,*.log}`，起 sidecar（普通 `go build`，编到 `<工作目录>/bin`）、vite（dev，1420）、假模型，跑完全部杀掉。
+每个「套件 × 内核」各起一套**全新**环境：`<工作目录>/run/<套件>-<内核>/{cfg,data,dl,shots,home,*.log}`，起 sidecar（普通 `go build`，编到 `<工作目录>/bin`）、vite（dev，1420）、假模型，跑完全部杀掉。
+**sidecar 子进程的 `HOME` 指向 `<工作目录>/run/<套件>-<内核>/home`**（启动前建好；只给 sidecar，vite、假模型与套件脚本仍用真实 `HOME`）。原因是设置页的「写入 ~/.workbuddy/mcp.json」（`POST /api/mcp/install`）与 `clientsetup.WorkBuddyPath()` 走 `os.UserHomeDir()`：e2e 里点一下写入就会改真实的 `~/.workbuddy/mcp.json`。隔离后写的是工作目录里的 `home/.workbuddy/mcp.json`，`app` 套件直接读这个文件断言；下载目录等本来就由 `--config`/`--data` 指定，不依赖 `HOME`。
 全默认集合两个内核约 20 分钟（大部分是套件里的等待，env 启停每次约 10 秒）。
 
 - 实时输出在终端，同时存 `<工作目录>/logs/<套件>-<内核>.log`；汇总存 `<工作目录>/last-summary.tsv`；截图在 `run/<套件>-<内核>/shots/`。
@@ -48,7 +49,7 @@ ONLY='B0[1-3]' scripts/e2e/run.sh --browser chromium agent   # 只跑 app/agent/
 
 | 套件 | 假模型 | 测什么 |
 |---|---|---|
-| `app` | 要（A10 的配置检查） | App 模式 A01-A13：模式切换持久化、搜索与合并重复、平台胶囊行、换版本弹层、加入歌单菜单与新建歌单、歌单详情、发现/榜单、下载与待映射页、三套主题、MCP 开关与接入配置、助手模型表单（Key 不回显、留空不改、非 https 远程被拒）、播放条与队列抽屉、提示堆叠与清除、歌单广场没有启用平台时的空状态（不请求任何平台，R-46） |
+| `app` | 要（A10 的配置检查） | App 模式 A01-A13：模式切换持久化、搜索与合并重复、平台胶囊行、换版本弹层、加入歌单菜单与新建歌单、歌单详情、发现/榜单、下载与待映射页、三套主题、MCP 开关与接入配置（含 WorkBuddy 页签：路径/片段/旁注、写入隔离 HOME 下的 mcp.json 并断言内容、再点一次提示内容已是最新）、助手模型表单（Key 不回显、留空不改、非 https 远程被拒）、播放条与队列抽屉、提示堆叠与清除、歌单广场没有启用平台时的空状态（不请求任何平台，R-46） |
 | `agent` | 要（通用剧情） | Agent 模式 B01-B20：空状态、一轮对话（并行工具/分片参数/清单卡/Markdown/脚注）、步骤折叠、清单卡操作、「更多」菜单锚定、写操作审批（⌘↵ 条件、拒绝、10 秒恢复）、单轮上限、流式与停止、刷新恢复待确认、续接失败、发送失败回填、模型报错、会话标签、工具面板与审批模式、模型设置弹层焦点、音乐区标签与分隔条、窄窗口抽屉 |
 | `phone` | 要 | 手机宽度（400）：底部标签栏、搜索平台行、「更多」底部面板、Agent 全屏与音乐区抽屉、深色总览（C01-C03、D01） |
 | `q1` | 不要 | Q1 播放队列分组：三套主题的组标题/当前组高亮/长标题省略、键盘「播放这组」与「移除这组」、榜单页「追加到播放队列」去重与新建组 |
@@ -80,7 +81,7 @@ ONLY='B0[1-3]' scripts/e2e/run.sh --browser chromium agent   # 只跑 app/agent/
 | `ONLY` | 空 | 正则，app/agent/phone 只跑 id 匹配的用例 |
 | `OT_KEY` `OT_UPSTREAM` `OT_MODEL` `OT_CONTEXT_WINDOW` | 无 | 真模型套件，见下；**没有默认值** |
 
-run.sh 传给套件脚本的：`OT_API`（`http://127.0.0.1:<API 端口>`）、`OT_TOKEN`、`OT_URL`（`http://localhost:1420/`）、`FAKE_PORT`、`SHOTS`（截图目录）、`DB`（测试库路径）、`OT_DATA`（数据目录，含 `logs/sidecar.log`）、`PHASE`（仅 h1f）。套件脚本不写死任何路径或端口，读 `lib/harness.mjs` 导出的 `API / TOKEN / URL0 / SHOTS / DB / DATA`。
+run.sh 传给套件脚本的：`OT_API`（`http://127.0.0.1:<API 端口>`）、`OT_TOKEN`、`OT_URL`（`http://localhost:1420/`）、`FAKE_PORT`、`SHOTS`（截图目录）、`DB`（测试库路径）、`OT_DATA`（数据目录，含 `logs/sidecar.log`）、`OT_HOME`（sidecar 的隔离 HOME，见上）、`PHASE`（仅 h1f）。套件脚本不写死任何路径或端口，读 `lib/harness.mjs` 导出的 `API / TOKEN / URL0 / SHOTS / DB / DATA / HOME_DIR`。
 
 ## 假模型（fake/model.mjs）
 

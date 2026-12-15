@@ -50,7 +50,7 @@ updated: 2026-12-15
 | 音源插件：安装、启用 / 停用 | 表 `plugins` + 文件 `<库所在目录>/plugins/<id>.js` | 立即（见 [plugins.md](../platform/plugins.md)）；装好默认启用，`platforms` 不为空时自动加进去 |
 | 音源插件的设置项（插件自己声明，如 Cookie、地区） | `plugin-settings.json`（与 `config.toml` 同目录，0600）；**不进数据库、日志、会话导出，不给模型看** | 立即；插件下一次调用就读到新值 |
 | 外部 agent（MCP）三个开关 | `config.toml` 的 `[mcp]`（`enabled`、`allowWrite`、`allowDownload`） | 立即 |
-| WorkBuddy 接入 | `~/.workbuddy/mcp.json`（WorkBuddy 自己的配置，只覆盖 `mcpServers.opentone` 的 `command` 与 `args`，条目内其它字段如 `disabled`、`env` 原样保留，写前备份成 `mcp.json.bak-<时间戳>`） | 点设置页的「写入 ~/.workbuddy/mcp.json」或 `opentone-sidecar mcp --install workbuddy`；在 WorkBuddy 侧栏「插件 → MCP 服务器」里确认状态灯变绿（条目是停用状态时设置页会提示去 WorkBuddy 里启用） |
+| WorkBuddy 接入 | `~/.workbuddy/mcp.json`（WorkBuddy 自己的配置，只覆盖 `mcpServers.opentone` 的 `command` 与 `args`，条目内其它字段如 `disabled`、`env` 原样保留，写前备份成 `mcp.json.bak-<时间戳>`） | 点设置页的「写入 ~/.workbuddy/mcp.json」或 `opentone-sidecar mcp --install workbuddy`；在 WorkBuddy 侧栏「插件 → MCP 服务器」里确认状态灯变绿（条目是停用状态时设置页与命令行都会提示去 WorkBuddy 里启用） |
 | 过滤规则、关键词与歌曲黑名单 | 表 `filter_rules`、`blacklist_keywords`、`blacklist_songs` | 立即（见 [filter-rules.md](filter-rules.md)） |
 | 界面模式（App / Agent） | kv `ui_mode` | 立即；默认 App |
 | 最后打开的助手会话 | kv `agent_last_session` | 整页刷新后自动打开 |

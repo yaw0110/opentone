@@ -114,7 +114,7 @@ sequenceDiagram
   | `--config-path <路径>` | 覆盖目标文件（测试用）；默认按 `~/.workbuddy/mcp.json` |
 
 - **合并与安全**：读原文件 → 只增改 `mcpServers.opentone` 里的 `command` 与 `args` → 其余条目（如用户已有的 `rhino`）和所有字段原样保留，**这个条目自己**的其它键（`disabled`、`env`、`timeout`、未知键）也原样保留；幂等只看 `command` 与 `args`，两者都已一致才算 `unchanged`（不参与比较的字段也不被改动），此时不写文件也不产生新备份；写入前把原文件复制成 `mcp.json.bak-<时间戳>`；目标文件与备份都是 0600；不是合法 JSON 对象或 `mcpServers` 不是对象时拒绝写入并给中文原因。退出码：0 成功、1 读写失败、2 用法或不支持的客户端。
-- **停用状态**：不替用户改 `disabled`；合并后条目的 `disabled` 为 `true` 时，`Result` 带 `disabled: true`（JSON 里同名字段），设置页据此多显示一句提示，让用户去 WorkBuddy 里启用。
+- **停用状态**：不替用户改 `disabled`；合并后条目的 `disabled` 为 `true` 时，`Result` 带 `disabled: true`（JSON 里同名字段），设置页据此多显示一句提示，命令行 `mcp --install workbuddy` 也在结果行后打印同一句（`sidecar/internal/clientsetup/workbuddy.go:WorkBuddyDisabledNote`），让用户去 WorkBuddy 里启用。
 - **设置页按钮**：WorkBuddy 页签的「写入 ~/.workbuddy/mcp.json」调 `POST /api/mcp/install`（body `{client: "workbuddy"}`，走 `auth` 主令牌，外部 agent 凭证被拒），与命令行调同一份实现 `sidecar/internal/clientsetup/workbuddy.go:InstallWorkBuddy`，返回 `{path, status, backup?, disabled?}`，`status` 是 `created` / `added` / `updated` / `unchanged`。
 - **为什么走自定义 MCP 服务**：WorkBuddy 的三种扩展形态里，官方连接器目录（`~/.workbuddy/connectors/default/mcp.json`，多为 `streamableHttp` + 远程 `url`）要公网服务与上架审核，Skill（`~/.workbuddy/connectors/skills/`）本期不做；自定义 MCP 服务就是本机 stdio 桥，直接复用现成工具，不需要改架构。
 

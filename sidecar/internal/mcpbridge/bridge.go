@@ -143,6 +143,9 @@ func describeResult(res clientsetup.Result) string {
 	if res.Backup != "" {
 		text += "（原文件已备份为 " + res.Backup + "）"
 	}
+	if res.Disabled {
+		text += "\n" + clientsetup.WorkBuddyDisabledNote
+	}
 	return text
 }
 

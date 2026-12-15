@@ -266,3 +266,44 @@ func TestMCPSetupWorkBuddy(t *testing.T) {
 		t.Fatalf("two actions: %d %s", code, errw)
 	}
 }
+
+func TestMCPSetupWorkBuddyDisabledHint(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".workbuddy", "mcp.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	existing := `{"mcpServers":{"opentone":{"command":"old","args":["mcp"],"disabled":true}}}`
+	if err := os.WriteFile(path, []byte(existing), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := func() (int, string, string) {
+		t.Helper()
+		var out, errw bytes.Buffer
+		code := runMain([]string{"--install", "workbuddy", "--config-path", path}, strings.NewReader(""), &out, &errw)
+		return code, out.String(), errw.String()
+	}
+
+	code, out, errw := run()
+	if code != 0 || errw != "" {
+		t.Fatalf("install: %d %s %s", code, out, errw)
+	}
+	if !strings.Contains(out, "已存在同名条目，已更新") || !strings.Contains(out, "停用状态") || !strings.Contains(out, "插件 → MCP 服务器") {
+		t.Fatalf("disabled hint missing on update: %q", out)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"disabled":true`) && !strings.Contains(string(raw), `"disabled": true`) {
+		t.Fatalf("disabled flag must be kept: %s", raw)
+	}
+
+	code, out, errw = run()
+	if code != 0 || errw != "" {
+		t.Fatalf("second install: %d %s %s", code, out, errw)
+	}
+	if !strings.Contains(out, "内容已是最新") || !strings.Contains(out, "停用状态") {
+		t.Fatalf("disabled hint missing on unchanged: %q", out)
+	}
+}
