@@ -9,8 +9,20 @@ import (
 	"time"
 
 	"github.com/yaw0110/opentone/sidecar/internal/provider"
+	"github.com/yaw0110/opentone/sidecar/internal/sse"
 	"github.com/yaw0110/opentone/sidecar/internal/tools"
 )
+
+// nextCommand returns the next "command" event. The hub also carries "local" and "plugins"
+// status events (a scan or plugin load can land at any moment), which these tests ignore.
+func nextCommand(c <-chan sse.Event) sse.Event {
+	for ev := range c {
+		if ev.Name == "command" {
+			return ev
+		}
+	}
+	return sse.Event{}
+}
 
 func testAgentServer(t *testing.T) *Server {
 	t.Helper()
@@ -52,7 +64,7 @@ func TestDispatchAckTimeoutAndLate(t *testing.T) {
 
 	got := make(chan string, 1)
 	go func() {
-		ev := <-sub.C
+		ev := nextCommand(sub.C)
 		var cmd struct {
 			ID string `json:"id"`
 		}
@@ -75,7 +87,7 @@ func TestDispatchAckTimeoutAndLate(t *testing.T) {
 	time.Sleep(80 * time.Millisecond)
 	done := make(chan struct{})
 	go func() {
-		ev := <-sub.C
+		ev := nextCommand(sub.C)
 		var cmd struct {
 			ID string `json:"id"`
 		}
@@ -100,7 +112,7 @@ func TestDispatchAckAndConcurrent(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for i := 0; i < 2; i++ {
-			ev := <-sub.C
+			ev := nextCommand(sub.C)
 			if ev.Name != "command" {
 				t.Errorf("event %s", ev.Name)
 				return
@@ -159,7 +171,7 @@ func TestDispatchCommandSource(t *testing.T) {
 
 	read := func() map[string]any {
 		t.Helper()
-		ev := <-sub.C
+		ev := nextCommand(sub.C)
 		var cmd map[string]any
 		if json.Unmarshal(ev.Data, &cmd) != nil || cmd["id"] == "" {
 			t.Fatalf("cmd %s", ev.Data)
@@ -203,7 +215,7 @@ func TestDispatchCommandSession(t *testing.T) {
 		go func() {
 			_, _ = s.dispatchToUI(tools.WithCaller(context.Background(), c), "player.play", map[string]any{}, time.Second)
 		}()
-		ev := <-sub.C
+		ev := nextCommand(sub.C)
 		var cmd map[string]any
 		if json.Unmarshal(ev.Data, &cmd) != nil || cmd["id"] == "" {
 			t.Fatalf("cmd %s", ev.Data)
