@@ -110,10 +110,10 @@ scripts/e2e/run.sh prod                # 生产构建检查，不在默认集合
 
 | 项 | 做法 |
 |---|---|
-| 编排 | `scripts/e2e/run.sh`：编 sidecar 到工作目录（默认 `${TMPDIR:-/tmp}/opentone-e2e`，`E2E_WORK` 可改，**在仓库外**）；每个「套件 × 内核」起一套全新环境 `run/<套件>-<内核>/{cfg,data,dl,shots}`；跑完结束全部进程；Ctrl-C 也会收尾（trap）。端口被占用时拒绝启动（`E2E_FORCE_KILL=1` 才杀占用者） |
+| 编排 | `scripts/e2e/run.sh`：编 sidecar 到工作目录（默认 `${TMPDIR:-/tmp}/opentone-e2e`，`E2E_WORK` 可改，**在仓库外**）；每个「套件 × 内核」起一套全新环境 `run/<套件>-<内核>/{cfg,data,dl,shots,home}`；跑完结束全部进程；Ctrl-C 也会收尾（trap）。端口被占用时拒绝启动（`E2E_FORCE_KILL=1` 才杀占用者） |
 | 浏览器 | Playwright 1.65.1。WebKit 用 Playwright 自带（`PLAYWRIGHT_BROWSERS_PATH`，默认在工作目录下）；Chromium 用本机 Chrome（`channel: "chrome"`）。**两个内核都要跑** |
 | 前端 | vite dev 开在 **1420**（CORS 只放行它，所以套件只能串行），`VITE_SIDECAR_URL`、`VITE_SIDECAR_TOKEN` 指向测试 sidecar；`prod` 套件改用 `vite preview` 服务生产构建 |
-| sidecar | 普通 `go build`，`--config <临时>/config.toml --data <临时>/data`，`downloadDir` 指临时目录；stdin 用 FIFO 撑住（不再用 `tail -f /dev/null`，不留 `tail`） |
+| sidecar | 普通 `go build`，`--config <临时>/config.toml --data <临时>/data`，`downloadDir` 指临时目录；stdin 用 FIFO 撑住（不再用 `tail -f /dev/null`，不留 `tail`）；**`HOME` 指向 `run/<套件>-<内核>/home`（只给 sidecar 子进程），避免设置页写入 WorkBuddy 配置等 `os.UserHomeDir()` 操作碰真实用户主目录** |
 | 模型 | 一个假模型 `scripts/e2e/fake/model.mjs`（OpenAI 兼容流式，Node 无依赖），按用户消息里的关键字走剧情；`agent.toml` 只写占位 Key |
 | 真模型 | `h1f` 套件经回环代理 `scripts/e2e/fake/keyproxy.mjs` 加 Key；`OT_KEY`、`OT_UPSTREAM`、`OT_MODEL` 只从环境变量读、无默认，缺一个就 SKIP |
 | 端口 | vite 1420、sidecar 18951、假模型 18952、keyproxy 18996（固定） |

@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/yaw0110/opentone/sidecar/internal/clientsetup"
 	"github.com/yaw0110/opentone/sidecar/internal/config"
 	"github.com/yaw0110/opentone/sidecar/internal/tools"
 	"github.com/yaw0110/opentone/sidecar/internal/util"
@@ -290,19 +290,7 @@ func (s *Server) handleMCPStatus(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func mcpCommand() string {
-	cmd, err := os.Executable()
-	if err != nil {
-		return ""
-	}
-	if abs, err := filepath.Abs(cmd); err == nil {
-		cmd = abs
-	}
-	if resolved, err := filepath.EvalSymlinks(cmd); err == nil {
-		cmd = resolved
-	}
-	return cmd
-}
+func mcpCommand() string { return clientsetup.SidecarCommand() }
 
 func (s *Server) mcpArgs() []string {
 	args := []string{"mcp"}

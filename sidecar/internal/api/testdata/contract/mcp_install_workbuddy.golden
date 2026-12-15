@@ -1,0 +1,14 @@
+POST /api/mcp/install
+request-body:
+{
+  "client": "workbuddy"
+}
+
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "path": "<path>",
+  "status": "created"
+}

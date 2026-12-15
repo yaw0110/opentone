@@ -1,0 +1,11 @@
+POST /api/mcp/install
+request-body:
+{
+  "client": "cursor"
+}
+
+---
+status: 400
+content-type: text/plain; charset=utf-8
+---
+不支持的客户端：cursor

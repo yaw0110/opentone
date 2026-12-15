@@ -17,6 +17,8 @@ export const FAKE_PORT = e.FAKE_PORT || "18952";
 export const SHOTS = e.SHOTS || path.join(e.E2E_WORK || path.join(e.TMPDIR || os.tmpdir(), "opentone-e2e"), "shots-adhoc");
 export const DB = e.DB || "";
 export const DATA = e.OT_DATA || "";
+/** 测试 sidecar 的 HOME（run.sh 给的隔离目录）：WorkBuddy 的 ~/.workbuddy/mcp.json 落在这里 */
+export const HOME_DIR = e.OT_HOME || "";
 fs.mkdirSync(SHOTS, { recursive: true });
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

@@ -8,17 +8,20 @@ code:
   - sidecar/internal/api/mcp_tools.go
   - sidecar/internal/api/mcp_agent.go
   - sidecar/internal/api/mcp_download.go
+  - sidecar/internal/api/mcp_install.go
   - sidecar/internal/api/tools_http.go
   - sidecar/internal/api/actor.go
   - sidecar/internal/mcpbridge/bridge.go
+  - sidecar/internal/clientsetup/workbuddy.go
   - sidecar/internal/cli/cli.go
   - sidecar/internal/tools/policy.go
   - sidecar/internal/version/version.go
   - sidecar/internal/config/config.go
   - sidecar/cmd/opentone-sidecar/main.go
   - app/src/views/SettingsView.vue
+  - app/src/utils/mcpSetup.ts
 related: [agent/architecture.md, agent/tools.md, agent/records-traceability.md, platform/api-conventions.md, platform/logging-security.md, business/settings-data.md]
-updated: 2026-12-13
+updated: 2026-12-15
 ---
 
 # 外部 agent：MCP 与命令行
@@ -27,7 +30,7 @@ updated: 2026-12-13
 
 用户已经在用 Claude、Cursor、Codex 这类 agent 客户端。打开设置里的「外部 agent（MCP）」，把给出的配置复制进客户端，客户端就能用同一批工具操作本机的 OpenTone：搜索、读榜单与歌单、读写“我的歌单”、控制播放、发起下载。命令行（`opentone-sidecar tools` / `tool`）是同一批工具的另一个入口，方便脚本调用。
 
-设置页还显示最近连接的客户端名与时间，三档权限开关，以及按客户端分页签的接入命令（`app/src/views/SettingsView.vue`、`GET /api/mcp/status`）。**默认关闭**。
+设置页还显示最近连接的客户端名与时间，三档权限开关，以及按客户端分页签的接入命令（`app/src/views/SettingsView.vue`、`GET /api/mcp/status`）；其中 WorkBuddy 页签可以直接把条目写进 `~/.workbuddy/mcp.json`。**默认关闭**。
 
 ## 规则
 
@@ -98,11 +101,29 @@ sequenceDiagram
 - 找到 sidecar 的方式与桥相同（`ReadRuntime` + `PidAlive`），也用受限凭证；不发 `Origin`。命令行子命令**不写日志文件**（不经 `boot.Start`），留痕靠行上的 `created_by = cli`。
 - 可执行文件链接成 `opentone` 后同样可用（分流只看子命令）。
 
+### WorkBuddy
+
+- **配置文件**：`~/.workbuddy/mcp.json` 的 `mcpServers.opentone`，条目是 `"opentone": { "command": "<sidecar 绝对路径>", "args": ["mcp"] }`（配置文件不在默认位置时 `args` 还带 `--config`）。写入只覆盖这个条目的 `command` 与 `args`，条目里用户自己加的其它字段（`disabled`、`env`、`timeout` 以及以后的新键）原样保留；不替用户改 `disabled`。WorkBuddy 侧栏「插件 → MCP 服务器」里看到状态灯变绿即接通。
+- **一键命令**（`opentone-sidecar mcp` 的另一个分支，不需要 OpenTone 正在运行）：
+
+  | 命令 | 作用 |
+  |---|---|
+  | `opentone-sidecar mcp --install workbuddy` | 合并写入 `mcpServers.opentone`（只覆盖 `command` 与 `args`，条目内其它字段保留）；文件或目录不存在则新建 |
+  | `opentone-sidecar mcp --uninstall workbuddy` | 只移除 `mcpServers.opentone`，其它条目与字段保留 |
+  | `opentone-sidecar mcp --print workbuddy` | 只打印要粘贴的片段，不改文件 |
+  | `--config-path <路径>` | 覆盖目标文件（测试用）；默认按 `~/.workbuddy/mcp.json` |
+
+- **合并与安全**：读原文件 → 只增改 `mcpServers.opentone` 里的 `command` 与 `args` → 其余条目（如用户已有的 `rhino`）和所有字段原样保留，**这个条目自己**的其它键（`disabled`、`env`、`timeout`、未知键）也原样保留；幂等只看 `command` 与 `args`，两者都已一致才算 `unchanged`（不参与比较的字段也不被改动），此时不写文件也不产生新备份；写入前把原文件复制成 `mcp.json.bak-<时间戳>`；目标文件与备份都是 0600；不是合法 JSON 对象或 `mcpServers` 不是对象时拒绝写入并给中文原因。退出码：0 成功、1 读写失败、2 用法或不支持的客户端。
+- **停用状态**：不替用户改 `disabled`；合并后条目的 `disabled` 为 `true` 时，`Result` 带 `disabled: true`（JSON 里同名字段），设置页据此多显示一句提示，命令行 `mcp --install workbuddy` 也在结果行后打印同一句（`sidecar/internal/clientsetup/workbuddy.go:WorkBuddyDisabledNote`），让用户去 WorkBuddy 里启用。
+- **设置页按钮**：WorkBuddy 页签的「写入 ~/.workbuddy/mcp.json」调 `POST /api/mcp/install`（body `{client: "workbuddy"}`，走 `auth` 主令牌，外部 agent 凭证被拒），与命令行调同一份实现 `sidecar/internal/clientsetup/workbuddy.go:InstallWorkBuddy`，返回 `{path, status, backup?, disabled?}`，`status` 是 `created` / `added` / `updated` / `unchanged`。
+- **为什么走自定义 MCP 服务**：WorkBuddy 的三种扩展形态里，官方连接器目录（`~/.workbuddy/connectors/default/mcp.json`，多为 `streamableHttp` + 远程 `url`）要公网服务与上架审核，Skill（`~/.workbuddy/connectors/skills/`）本期不做；自定义 MCP 服务就是本机 stdio 桥，直接复用现成工具，不需要改架构。
+
 ## 代码地图
 
 | 职责 | 文件 | 关键符号 |
 |---|---|---|
 | `/mcp` 入口与 JSON-RPC 分发 | `sidecar/internal/api/mcp.go` | `sidecar/internal/api/mcp.go:handleMCP`、`sidecar/internal/api/mcp.go:dispatchMCP`、`sidecar/internal/api/mcp.go:mcpCall`、`sidecar/internal/api/mcp.go:rememberClient`、`sidecar/internal/api/mcp.go:handleMCPStatus` |
+| WorkBuddy 配置合并写入 | `sidecar/internal/clientsetup/workbuddy.go`、`sidecar/internal/api/mcp_install.go` | `sidecar/internal/clientsetup/workbuddy.go:InstallWorkBuddy`、`sidecar/internal/clientsetup/workbuddy.go:UninstallWorkBuddy`、`sidecar/internal/api/mcp_install.go:handleMCPInstall` |
 | `tools/list` 与注解 | `sidecar/internal/api/mcp_tools.go` | `sidecar/internal/api/mcp_tools.go:mcpToolList` |
 | 协议版本协商 | `sidecar/internal/version/version.go` | `sidecar/internal/version/version.go:InitializeResult`、`sidecar/internal/version/version.go:Negotiate` |
 | 受限凭证 | `sidecar/internal/api/agent_cred.go` | `sidecar/internal/api/agent_cred.go:toolAuth`、`sidecar/internal/api/agent_cred.go:isAgentToken`、`sidecar/internal/api/agent_cred.go:rotateAgentToken`、`sidecar/internal/api/agent_cred.go:mcpUsable` |
@@ -115,7 +136,7 @@ sequenceDiagram
 | stdio 桥 | `sidecar/internal/mcpbridge/bridge.go` | `sidecar/internal/mcpbridge/bridge.go:Run`、`sidecar/internal/mcpbridge/bridge.go:HTTPTimeout`、`sidecar/internal/mcpbridge/bridge.go:ReadRuntime` |
 | 命令行 | `sidecar/internal/cli/cli.go` | `sidecar/internal/cli/cli.go:Run`、`sidecar/internal/cli/cli.go:mergeArgs` |
 | 子命令分流 | `sidecar/cmd/opentone-sidecar/main.go` | `sidecar/cmd/opentone-sidecar/main.go:subcommand` |
-| 设置页 | `app/src/views/SettingsView.vue`、`app/src/utils/mcpSetup.ts` | `app/src/utils/mcpSetup.ts:mcpSnippet` |
+| 设置页 | `app/src/views/SettingsView.vue`、`app/src/utils/mcpSetup.ts` | `app/src/utils/mcpSetup.ts:mcpSnippet`、`app/src/utils/mcpSetup.ts:workbuddySnippet` |
 
 ## 数据
 
@@ -123,6 +144,7 @@ sequenceDiagram
 - `mcp-runtime.json`：`{url, token（受限凭证）, pid}`，0600；开关关闭时删除。
 - kv `mcp_last_client`：最近一次连接的客户端 `{name, version, at}`，设置页显示，也用于 `mcp:<客户端名>` 的记名。
 - 行上的 `*_by`：`mcp:<客户端名>` / `cli`，见 [records-traceability.md](records-traceability.md)。
+- `~/.workbuddy/mcp.json`：WorkBuddy 自己的配置，只有 `mcpServers.opentone` 的 `command` 与 `args` 由 OpenTone 增改，条目里的其它字段（如 `disabled`、`env`）不动；写前备份为 `mcp.json.bak-<时间戳>`。
 
 ## 设计取舍
 
@@ -141,3 +163,4 @@ sequenceDiagram
 - 给应用独有的工具设 `Sources`，外部来源的清单与数量就不会变；契约快照里只有 `sidecar/internal/api/testdata/contract/tools_list_app.golden`（应用内清单）随之变化，别的 `tools_*` 快照出现 diff 说明改到了外部来源能看到的东西。
 - 新增工具后外部 agent 的数量断言：`TestMCPProtocol`、`TestToolsListVisibility`。
 - 改了 `initialize` 返回的版本，要同时改发版四处版本号（`CLAUDE.md`「发 Release」）。
+- `mcp --install` 会写用户主目录下的客户端配置；测试一律用 `--config-path` 或临时 `HOME`，不要碰真实的 `~/.workbuddy/mcp.json`。

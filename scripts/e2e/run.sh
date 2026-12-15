@@ -151,7 +151,7 @@ start_env() { # 套件 标签
   local s=$1 tag=$2
   W="$WORK/run/$tag"
   case $W in "$WORK"/run/?*) rm -rf "$W" ;; *) say "内部错误：工作目录 $W"; return 1 ;; esac
-  mkdir -p "$W/cfg" "$W/data" "$W/dl" "$W/shots"
+  mkdir -p "$W/cfg" "$W/data" "$W/dl" "$W/shots" "$W/home"
   printf 'downloadDir = "%s"\n' "$W/dl" > "$W/cfg/config.toml"
   case $S_MODEL in
     fake) printf "approval = '%s'\nactive = 'fake'\n\n[[services]]\nid = 'fake'\nbaseURL = 'http://127.0.0.1:%s/v1'\nmodel = 'fake-e2e'\napiKey = 'sk-fake'\n" "$S_APPROVAL" "$FAKE_PORT" > "$W/cfg/agent.toml" ;;
@@ -161,7 +161,7 @@ start_env() { # 套件 标签
   [ -f "$W/cfg/agent.toml" ] && chmod 600 "$W/cfg/agent.toml"
   # sidecar：stdin 一关就退出，用 FIFO 撑着（本脚本退出时 fd 3 关闭，sidecar 随之退出，不留 tail 进程）
   mkfifo "$W/stdin.fifo"; exec 3<>"$W/stdin.fifo"; FIFO_OPEN=1
-  "$SIDECAR_BIN" --port "$API_PORT" --token "$TOKEN" --config "$W/cfg/config.toml" --data "$W/data" $([ "$S_LOOP" = 1 ] && echo --plugin-allow-loopback) < "$W/stdin.fifo" > "$W/sidecar.log" 2>&1 3>&- &
+  HOME="$W/home" "$SIDECAR_BIN" --port "$API_PORT" --token "$TOKEN" --config "$W/cfg/config.toml" --data "$W/data" $([ "$S_LOOP" = 1 ] && echo --plugin-allow-loopback) < "$W/stdin.fifo" > "$W/sidecar.log" 2>&1 3>&- &
   PIDS="$PIDS $!"
   # 假服务器（fake/model.mjs）同时给假模型和测试音源的音频：用假模型或装了测试音源时都要起
   if [ "$S_MODEL" = fake ] || [ "$S_SOURCES" = 1 ]; then
@@ -190,7 +190,7 @@ run_browser() { # 套件 内核 标签 [PHASE]
   local s=$1 br=$2 tag=$3 phase=${4:-} log="$WORK/logs/$3.log" t0=$SECONDS rc pass fail skip
   say "### $s [$br]"
   ( cd "$HERE" && env OT_API="http://127.0.0.1:$API_PORT" OT_TOKEN="$TOKEN" OT_URL="http://localhost:$VITE_PORT/" FAKE_PORT="$FAKE_PORT" \
-      SHOTS="$W/shots" DB="$W/data/opentone.db" OT_DATA="$W/data" ${phase:+PHASE=$phase} \
+      SHOTS="$W/shots" DB="$W/data/opentone.db" OT_DATA="$W/data" OT_HOME="$W/home" ${phase:+PHASE=$phase} \
       node "suites/$s.mjs" "$br" 3>&-; echo $? > "$W/exit" ) 2>&1 | tee "$log" &
   local pipe=$!
   ( sleep "$SUITE_TIMEOUT"; pkill -f "suites/$s.mjs $br" 2>/dev/null; echo "FAIL 套件超过 ${SUITE_TIMEOUT}s 被终止" >> "$log" ) > /dev/null 2>&1 3>&- & WD=$!

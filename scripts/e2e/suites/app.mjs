@@ -1,4 +1,6 @@
-import { launch, runner, setMode, URL0, api, sleep, FAKE_PORT, finish, info } from "../lib/harness.mjs";
+import fs from "node:fs";
+import path from "node:path";
+import { launch, runner, setMode, URL0, api, sleep, FAKE_PORT, finish, info, HOME_DIR } from "../lib/harness.mjs";
 const kind = process.argv[2] || "chromium";
 const R = runner(kind);
 let { b, ctx, p } = await launch(kind);
@@ -160,7 +162,7 @@ await T("A08", "设置：跟随系统 / 暖白 / 墨黑", async ({ check, shot }
   await p.evaluate(() => localStorage.setItem("mh:theme", "auto"));
 });
 
-await T("A09", "设置：MCP 开关与接入配置 / 命令行页签", async ({ check, shot }) => {
+await T("A09", "设置：MCP 开关与接入配置 / 命令行与 WorkBuddy 页签", async ({ check, shot }) => {
   await p.goto(URL0 + "#/settings"); await p.waitForTimeout(1500);
   const sw = p.getByRole("checkbox", { name: "开启" });
   await sw.scrollIntoViewIfNeeded();
@@ -180,6 +182,39 @@ await T("A09", "设置：MCP 开关与接入配置 / 命令行页签", async ({ 
   const cli = names.findIndex((x) => x.includes("命令行"));
   check(cli >= 0, "应有「命令行」页签 " + names.join(","));
   if (cli >= 0) { await tabs.nth(cli).click(); await p.waitForTimeout(300); check((await main().innerText()).includes("tool"), "命令行页签应含 tool 子命令示例"); }
+  // WorkBuddy 页签：路径、片段、旁注、一键写入（写到隔离 HOME）与幂等文案
+  const wb = tabs.filter({ hasText: "WorkBuddy" });
+  check(await wb.isVisible(), "应有 WorkBuddy 页签 " + names.join(","));
+  await wb.click(); await p.waitForTimeout(400);
+  const wbText = await main().innerText();
+  check(await main().locator("code.mono").filter({ hasText: "~/.workbuddy/mcp.json" }).isVisible().catch(() => false), "WorkBuddy 页签应显示 ~/.workbuddy/mcp.json 路径");
+  const wbSnippet = await p.locator(".mcp-pre").innerText();
+  check(wbSnippet.includes('"opentone"') && /"args":\s*\["mcp"(?:,|\])/.test(wbSnippet), "WorkBuddy 片段应含 opentone 与 args:[mcp]：" + wbSnippet.slice(0, 200));
+  check(wbText.includes("需要 WorkBuddy 侧栏 插件 → MCP 服务器 里确认状态灯变绿"), "应显示 WorkBuddy 侧栏旁注");
+  await shot("mcp-workbuddy");
+  const waitMsg = async (re) => {
+    for (let i = 0; i < 50; i++) {
+      const t = await p.locator(".mcp-msg").first().innerText().catch(() => "");
+      if (re.test(t)) return t;
+      await p.waitForTimeout(100);
+    }
+    return await p.locator(".mcp-msg").first().innerText().catch(() => "");
+  };
+  const writeBtn = p.getByRole("button", { name: "写入 ~/.workbuddy/mcp.json" });
+  await writeBtn.click();
+  const okMsg = await waitMsg(/已新建|已写入|已更新/);
+  check(/已新建|已写入|已更新/.test(okMsg), "点写入后应出现成功提示：" + okMsg);
+  check(HOME_DIR.length > 0, "run.sh 应给这套环境传隔离 HOME（OT_HOME）");
+  const mcpFile = HOME_DIR ? path.join(HOME_DIR, ".workbuddy", "mcp.json") : "";
+  let saved = null;
+  try { saved = JSON.parse(fs.readFileSync(mcpFile, "utf8")); } catch { saved = null; }
+  const entry = saved && saved.mcpServers && saved.mcpServers.opentone;
+  check(!!entry && typeof entry.command === "string" && entry.command.length > 0, "隔离 HOME 下应写出 mcp.json 里的 opentone.command：" + mcpFile);
+  check(!!entry && Array.isArray(entry.args) && entry.args[0] === "mcp", "写出的 args 应以 mcp 开头：" + JSON.stringify(entry && entry.args));
+  await shot("mcp-workbuddy-written");
+  await writeBtn.click();
+  const againMsg = await waitMsg(/内容已是最新/);
+  check(againMsg.includes("内容已是最新"), "再点一次应提示幂等（内容已是最新）：" + againMsg);
   await sw.uncheck({ force: true }); await p.waitForTimeout(1000);
   check(!(await tabs.first().isVisible().catch(() => false)), "关闭后页签应隐藏");
 });

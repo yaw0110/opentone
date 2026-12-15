@@ -112,6 +112,12 @@ claude mcp add opentone -- "/Applications/OpenTone.app/Contents/MacOS/opentone-s
 
 也可以直接用命令行：`opentone-sidecar tools`、`opentone-sidecar tool <名称> key=value`。外部 agent 用的是**受限凭证**：只能访问 MCP 与工具接口，拿不到主令牌，不能冒充应用内 agent；写、下载各有独立开关，默认写入开、下载关。
 
+WorkBuddy 也用同一个本机 MCP 服务（写在 `~/.workbuddy/mcp.json`）：设置页的 WorkBuddy 页签可一键写入，只增改 `opentone` 并先备份原文件；终端命令是 `opentone-sidecar mcp --install workbuddy`。片段形如：
+
+```json
+"opentone": { "command": "<sidecar 可执行文件绝对路径>", "args": ["mcp"] }
+```
+
 ## 播放器本身
 
 <table>

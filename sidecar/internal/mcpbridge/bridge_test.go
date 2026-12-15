@@ -208,3 +208,102 @@ func splitLines(s string) []string {
 	}
 	return out
 }
+
+func TestMCPSetupWorkBuddy(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".workbuddy", "mcp.json")
+
+	run := func(args ...string) (int, string, string) {
+		t.Helper()
+		var out, errw bytes.Buffer
+		code := runMain(args, strings.NewReader(""), &out, &errw)
+		return code, out.String(), errw.String()
+	}
+
+	code, out, errw := run("--install", "workbuddy", "--config-path", path)
+	if code != 0 || errw != "" {
+		t.Fatalf("install: %d %s %s", code, out, errw)
+	}
+	if !strings.Contains(out, "已新建") {
+		t.Fatalf("install output %q", out)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"opentone"`) || !strings.Contains(string(raw), `"mcp"`) {
+		t.Fatalf("config %s", raw)
+	}
+
+	code, out, errw = run("--install", "workbuddy", "--config-path", path)
+	if code != 0 || errw != "" || !strings.Contains(out, "内容已是最新") {
+		t.Fatalf("second install: %d %s %s", code, out, errw)
+	}
+
+	code, out, errw = run("--print", "workbuddy")
+	if code != 0 || errw != "" || !strings.Contains(out, `"opentone": { "command": "`) {
+		t.Fatalf("print: %d %s %s", code, out, errw)
+	}
+
+	code, out, errw = run("--uninstall", "workbuddy", "--config-path", path)
+	if code != 0 || errw != "" || !strings.Contains(out, "已移除") {
+		t.Fatalf("uninstall: %d %s %s", code, out, errw)
+	}
+	raw, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"opentone"`) {
+		t.Fatalf("opentone still in %s", raw)
+	}
+
+	code, _, errw = run("--install", "cursor", "--config-path", path)
+	if code != 2 || !strings.Contains(errw, "不支持") {
+		t.Fatalf("unknown client: %d %s", code, errw)
+	}
+	code, _, errw = run("--install", "workbuddy", "--print", "workbuddy")
+	if code != 2 || !strings.Contains(errw, "只能选一个") {
+		t.Fatalf("two actions: %d %s", code, errw)
+	}
+}
+
+func TestMCPSetupWorkBuddyDisabledHint(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".workbuddy", "mcp.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	existing := `{"mcpServers":{"opentone":{"command":"old","args":["mcp"],"disabled":true}}}`
+	if err := os.WriteFile(path, []byte(existing), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := func() (int, string, string) {
+		t.Helper()
+		var out, errw bytes.Buffer
+		code := runMain([]string{"--install", "workbuddy", "--config-path", path}, strings.NewReader(""), &out, &errw)
+		return code, out.String(), errw.String()
+	}
+
+	code, out, errw := run()
+	if code != 0 || errw != "" {
+		t.Fatalf("install: %d %s %s", code, out, errw)
+	}
+	if !strings.Contains(out, "已存在同名条目，已更新") || !strings.Contains(out, "停用状态") || !strings.Contains(out, "插件 → MCP 服务器") {
+		t.Fatalf("disabled hint missing on update: %q", out)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"disabled":true`) && !strings.Contains(string(raw), `"disabled": true`) {
+		t.Fatalf("disabled flag must be kept: %s", raw)
+	}
+
+	code, out, errw = run()
+	if code != 0 || errw != "" {
+		t.Fatalf("second install: %d %s %s", code, out, errw)
+	}
+	if !strings.Contains(out, "内容已是最新") || !strings.Contains(out, "停用状态") {
+		t.Fatalf("disabled hint missing on unchanged: %q", out)
+	}
+}
