@@ -11,7 +11,7 @@ code:
   - app/src/stores/chat.ts
   - app/src/stores/agent.ts
 related: [agent/architecture.md, agent/turn-lifecycle.md, agent/tools.md, agent/context-cache.md, agent/records-traceability.md, agent/ui-integration.md, agent/mcp-cli.md, agent/model-services.md, platform/data-store.md]
-updated: 2026-12-13
+updated: 2026-12-16
 ---
 
 # agent 设计取舍汇总
@@ -42,6 +42,7 @@ updated: 2026-12-13
 | **统一参数名**（读我的歌单也叫 `playlist_id`） | 同一概念两套参数名，模型会填错字段 | 保留 `id` | R-39 |
 | **错误是 `{code, message, hint}`，上游原文只进日志** | 一句中文 + 下一步；原文含 URL、签名、路径，模型也看不懂；码不改名 | 把 `err.Error()` 拼给模型 | R-37；A1 |
 | **仅应用内可见的工具**（`show_songs`、`list_sessions`、`read_session`） | 外部 agent 没有对话，不得读用户的对话 | 对所有来源开放 | H1f；[tools.md](tools.md) |
+| **外部来源呈现歌曲另开 `present_songs`** | 只放开「呈现」，规则 4 的「不得读、写对话」不变：不带 session，窗口用同款卡片，按钮点击与记名照旧 | 放开 `show_songs` 给外部来源；让外部 agent 只能文字报歌名 | R-51；B1；[mcp-cli.md](mcp-cli.md) |
 | **读历史会话代替“记忆表 / 变更日志表”** | 数据行记下是哪个会话改的，AI 顺着会话 id 读当时的对话；不建新表、不会数据与日志不一致 | 另建变更表、调用记录表、记忆表 | D-41 方案 2 被否；H1f |
 | **`show_songs` 的建议操作代替审批弹窗** | 用户在卡片上点了才执行，点击就是批准；“建议存歌单”不必多弹一次审批；也不会不经同意就写 | 让模型调写工具并走审批；让模型直接写 | D-43；R-45；H1d |
 

@@ -14,15 +14,17 @@ code:
   - app/src/stores/chat.ts
   - app/src/stores/agent.ts
   - app/src/stores/workspace.ts
+  - app/src/stores/present.ts
   - app/src/stores/ui.ts
   - app/src/components/agent/AgentMode.vue
   - app/src/components/agent/ChatThread.vue
   - app/src/components/agent/Composer.vue
   - app/src/components/agent/SongsCard.vue
+  - app/src/components/PresentCard.vue
   - app/src/components/agent/ApprovalCard.vue
   - app/src/components/agent/Workspace.vue
 related: [agent/architecture.md, agent/turn-lifecycle.md, agent/tools.md, agent/records-traceability.md, agent/context-cache.md, business/library.md, business/queue.md, platform/api-conventions.md]
-updated: 2026-12-13
+updated: 2026-12-16
 ---
 
 # 界面集成：事件协议与对话界面
@@ -106,6 +108,7 @@ flowchart LR
 - 执行后返回 `{text, data}`，由 `chat.recordNote` 先在本地追加、再 `POST …/notes`（失败时 toast「没能把这一步告诉助手，它之后可能不知道」，但卡片状态保留）。
 - 按钮的完成态读 `chat.notes`（`cardNote`、`savedPlaylistOf`）：「已存为歌单《X》」「已加入《通勤》」点开跳音乐区的该歌单，「已加入下载」禁用；播放 / 队列可重复点。歌单被删后「已存为歌单」自动恢复成「存为歌单」。
 - 播放与队列带 `origin`（会话分组），歌曲按来源分组进播放队列（见 `business/queue.md`）。
+- **外部来源的呈现卡（B1）**：`present_songs` 的 `songs.present` 命令把歌放进独立的 `app/src/stores/present.ts`，由 `app/src/components/PresentCard.vue` 用**同一个 `SongsCard`**（传 `present` 而不是 `step`）画在窗口右下角，App 与 Agent 两种模式都看得到，标题写「来自 外部 agent · <客户端名>」或「来自 命令行」，带关闭按钮。呈现模式不读 `chat.notes`、不调 `chat.recordNote`；按钮仍走 `runCardAction`，完成态存在组件本地，歌单行记 `by`（`mcp:<客户端名>` / `cli`），播放/队列进 `externalOrigin` 组。
 
 ### 输入框、待发送与「继续」
 

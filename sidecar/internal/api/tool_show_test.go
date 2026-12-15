@@ -26,7 +26,7 @@ func TestShowSongsOnlyForApp(t *testing.T) {
 	}
 	for _, src := range []string{"mcp", "cli"} {
 		names := listNames(t, srv, src, "")
-		if has(names) || len(names) != 30 {
+		if has(names) || len(names) != 31 {
 			t.Fatalf("%s sees %d %v", src, len(names), names)
 		}
 	}

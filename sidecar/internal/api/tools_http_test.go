@@ -114,13 +114,13 @@ func TestToolsListVisibility(t *testing.T) {
 	}
 	enableDownloadMCP(t, srv, false)
 	cli := listNames(t, srv, "cli", "")
-	if len(cli) != 28 || strings.Contains(strings.Join(cli, ","), "download_songs") {
+	if len(cli) != 29 || strings.Contains(strings.Join(cli, ","), "download_songs") {
 		t.Fatalf("cli %d %v", len(cli), cli)
 	}
 	if rr := gateDo(t, srv, http.MethodPut, "/api/config", map[string]any{"mcp": map[string]any{"allowWrite": false}}); rr.Code != 200 {
 		t.Fatal(rr.Body.String())
 	}
-	if n := len(listNames(t, srv, "mcp", "")); n != 16 {
+	if n := len(listNames(t, srv, "mcp", "")); n != 17 {
 		t.Fatalf("mcp read-only %d", n)
 	}
 	if n := len(listNames(t, srv, "app", "")); n != 33 {

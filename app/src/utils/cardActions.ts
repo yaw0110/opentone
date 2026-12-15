@@ -2,9 +2,10 @@
  * What a click on a song card does (H1d). Pure: the stores come in as arguments, so the same code is
  * tested without a window. Every action returns what to tell the conversation (`text` for the model,
  * `data` for the card to draw its state from) or null when nothing happened. Nothing here goes through
- * the agent's approval: the user clicked, that is the approval. Rows written here belong to the user.
+ * the agent's approval: the user clicked, that is the approval. Rows written here belong to the user,
+ * except on a card an outside agent presented (`by`): those rows carry mcp:<client> / cli (B1).
  */
-import type { Song } from "../api";
+import type { Song, WriteBy } from "../api";
 import type { QueueOrigin } from "./queue";
 import { playAll, saveAsPlaylist, type LibraryLike, type PlayerLike, type SuggestedAction } from "./showcase";
 
@@ -21,11 +22,19 @@ export interface CardActionResult {
 }
 
 export interface CardActionDeps {
-  lib: LibraryLike & { loaded: boolean; init(): Promise<void>; find(id: string): { name: string } | undefined };
+  lib: LibraryLike & {
+    loaded: boolean;
+    init(): Promise<void>;
+    find(id: string): { name: string } | undefined;
+    /** Run library writes as `by` (the outside agent whose card this is); absent = the user. */
+    as?: <T>(by: WriteBy | undefined, fn: () => T) => T;
+  };
   player: PlayerLike & { appendToQueue(songs: Song[], origin?: QueueOrigin): unknown };
   downloads: { enqueue(song: Song): Promise<void> };
   confirm: (message: string) => Promise<boolean>;
   say: (message: string, kind?: "success" | "error" | "info") => void;
+  /** Who the rows written by a click belong to: an outside agent's card writes mcp:<client> / cli. */
+  by?: WriteBy;
 }
 
 const PREFIX = "用户在歌曲卡片上：";
@@ -51,6 +60,11 @@ export function actionKey(a: SuggestedAction): string {
   return `${a.kind}:${a.name ?? ""}:${a.playlistId ?? ""}`;
 }
 
+/** Run library writes as the outside caller when the card came from one; otherwise as the user. */
+function withBy<T>(deps: CardActionDeps, fn: () => T): T {
+  return deps.by && deps.lib.as ? deps.lib.as(deps.by, fn) : fn();
+}
+
 export async function runCardAction(
   a: SuggestedAction,
   songs: Song[],
@@ -70,7 +84,7 @@ export async function runCardAction(
     }
     case "save_playlist": {
       if (!deps.lib.loaded) await deps.lib.init();
-      const res = saveAsPlaylist(deps.lib, a.name ?? "", songs);
+      const res = withBy(deps, () => saveAsPlaylist(deps.lib, a.name ?? "", songs));
       if (!res) {
         deps.say("没能存为歌单", "error");
         return null;
@@ -88,8 +102,11 @@ export async function runCardAction(
         deps.say("这个歌单已经不存在了", "error");
         return null;
       }
+      const pid = a.playlistId;
       let added = 0;
-      for (const s of songs) if (deps.lib.addSong(a.playlistId, s, { quiet: true })) added++;
+      withBy(deps, () => {
+        for (const s of songs) if (deps.lib.addSong(pid, s, { quiet: true })) added++;
+      });
       const had = n - added;
       deps.say(added ? `已加入「${target.name}」（${added} 首${had ? `，${had} 首已有` : ""}）` : `「${target.name}」里已经有这些歌了`, added ? "success" : "info");
       return {

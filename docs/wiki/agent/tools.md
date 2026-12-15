@@ -11,6 +11,7 @@ code:
   - sidecar/internal/api/mcp_agent.go
   - sidecar/internal/api/mcp_download.go
   - sidecar/internal/api/tool_show.go
+  - sidecar/internal/api/tool_present.go
   - sidecar/internal/api/tool_sessions.go
   - sidecar/internal/api/tool_summary.go
   - sidecar/internal/api/tool_errors.go
@@ -20,15 +21,18 @@ code:
   - app/src/utils/agentChannel.ts
   - app/src/utils/agentStream.ts
   - app/src/utils/resultView.ts
+  - app/src/stores/present.ts
+  - app/src/components/PresentCard.vue
+  - app/src/components/agent/SongsCard.vue
 related: [agent/architecture.md, agent/turn-lifecycle.md, agent/context-cache.md, agent/records-traceability.md, agent/mcp-cli.md, agent/ui-integration.md, platform/api-conventions.md, platform/data-store.md, business/library.md]
-updated: 2026-12-14
+updated: 2026-12-16
 ---
 
 # 工具层
 
 ## 是什么 / 用户看到什么
 
-工具是 agent（以及外部 agent、命令行）能做的每一件事：搜索、读榜单、读写“我的歌单”、播放、下载、展示歌曲清单、读往期对话。用户在对话里看到的“步骤”就是工具调用，歌曲清单卡片是 `show_songs` 的结果。**完整工具表（33 个应用内工具，参数与返回要点）在 [`docs/TOOLS.md`](../../TOOLS.md)**，本页只讲机制与约定。
+工具是 agent（以及外部 agent、命令行）能做的每一件事：搜索、读榜单、读写“我的歌单”、播放、下载、展示歌曲清单、读往期对话。用户在对话里看到的“步骤”就是工具调用，歌曲清单卡片是 `show_songs` 的结果。**完整工具表（app 33 个工具、mcp / cli 最多 31 个，参数与返回要点）在 [`docs/TOOLS.md`](../../TOOLS.md)**，本页只讲机制与约定。
 
 ## 规则
 
@@ -50,7 +54,7 @@ updated: 2026-12-14
 
 特例：`get_now_playing` 风险是 `read`，但要经窗口取状态，`Gate` 设成 `write`（`allowWrite` 关时它也不出现）。
 
-来源（`Source`）：`app`（应用内 agent，持主 token）、`mcp`、`cli`。`Tool.Sources` 非空时只对列出的来源存在：`show_songs`、`list_sessions`、`read_session` 只给 `app`，其它来源**看不到、调用等同 `unknown_tool`**（`Registry.Decide`、`Registry.LookupFor`）。
+来源（`Source`）：`app`（应用内 agent，持主 token）、`mcp`、`cli`。`Tool.Sources` 非空时只对列出的来源存在：`show_songs`、`list_sessions`、`read_session` 只给 `app`，其它来源**看不到、调用等同 `unknown_tool`**（`Registry.Decide`、`Registry.LookupFor`）；`present_songs` 反过来只给 `mcp` / `cli`，`app` 的清单里没有它（外面的大脑要「摆清单」走这个，见 [mcp-cli.md](mcp-cli.md)）。
 
 ### 关卡 `tools.Decide`
 
@@ -107,8 +111,8 @@ sequenceDiagram
   end
 ```
 
-- 命令 `op`：`playlist.create / add / remove / reorder / rename / delete`、`player.play / control / state`、`download.confirm`、`plugin.install`（安装确认框，`args.preview` 是检查结果）、`plugin.uninstall`。`args` 里歌曲是整首歌（不是 ref），窗口不需要再查。
-- 命令带来源：`source`（app / mcp / cli）；只有 app 来源带 `session`（会话 id），窗口用它给播放队列分组、给歌单行记 `created_by`；mcp / cli 带 `by`（`mcp:<客户端>` / `cli`）。窗口把它们放进 `X-OpenTone-Session` / `X-OpenTone-Actor` 请求头（`sidecar/internal/api/actor.go`）。
+- 命令 `op`：`playlist.create / add / remove / reorder / rename / delete`、`player.play / control / state`、`songs.present`（外部来源的清单卡）、`download.confirm`、`plugin.install`（安装确认框，`args.preview` 是检查结果）、`plugin.uninstall`。`args` 里歌曲是整首歌（不是 ref），窗口不需要再查。
+- 命令带来源：`source`（app / mcp / cli）；只有 app 来源带 `session`（会话 id），窗口用它给播放队列分组、给歌单行记 `created_by`；mcp / cli 带 `by`（`mcp:<客户端>` / `cli`）。窗口把它们放进 `X-OpenTone-Session` / `X-OpenTone-Actor` 请求头（`sidecar/internal/api/actor.go`）。`songs.present` 永远不带 `session`。
 - 超时：默认 **10 秒**；`playlist.delete`、`download.confirm`、`plugin.install`、`plugin.uninstall` 等用户在窗口里确认，**70 秒**（窗口的确认条 60 秒，不操作视为拒绝）。
 - **回执三态**（D-39）：
   - `ui_offline`：根本没有窗口订阅，**确定没执行**，提示“请打开 OpenTone 后重试”。
@@ -125,6 +129,14 @@ sequenceDiagram
 - `kind` 只能是 `save_playlist`（要 `name`，截 40 字）、`add_to_playlist`（要 `playlistId`，必须是有效歌单，否则 `not_found` 并提示先 `list_my_playlists`；界面那份带 `playlistName`）、`play`、`queue`、`download`。未知 `kind`、缺字段、非数组一律 `invalid_args`，超过 4 个 `too_many`，同样的按钮去重。
 - 给模型的回执：`已向用户展示「…」N 首，并展示了 M 个建议操作，用户点击前不会执行`（另带 `suggested_actions`）。没有 `actions` 时回执与以前逐字相同。
 - 建议操作只是卡片上的按钮：**用户点之前什么都不执行，所以不走审批**；点击后由前端用现有逻辑执行（行上记 `user`），再通过 `POST …/notes` 写成会话里的隐藏记录告诉模型（见 [records-traceability.md](records-traceability.md)）。提示词要求：只有用户明确说“直接存 / 直接加 / 直接下载”才调写工具。
+
+### `present_songs`：外部来源的清单卡（B1，R-51）
+
+`present_songs` 只给 `mcp` / `cli`（`Sources`），语义是「把这批歌投到 OpenTone 窗口，显示成清单卡」：入参与 `show_songs` 相同（`song_refs` 1–50、`title`?、`note`?、`actions`? 最多 4 个），校验也共用 `parseShowCard`。它经 `dispatchToUI` 下发 `songs.present`（载荷只有整首歌、标题、说明与校验过的 `actions`，**没有 session**），窗口把它放进独立的 `app/src/stores/present.ts`，由 `app/src/components/PresentCard.vue` 用 **同一个 `SongsCard.vue`** 画出来（App 模式与 Agent 模式都能看到，标题写「来自 外部 agent · <客户端名> / 命令行」）。窗口回执后工具返回一句回执（`已在 OpenTone 窗口向用户展示「…」N 首`，带建议操作时同样加「用户点击前不会执行」）；窗口没开是 `ui_offline`，没回执是 `ui_timeout`，窗口拒绝是 `rejected`。
+
+- **不碰会话**：`present_songs` 不发 `session`，前端 `songs.present` 只写 present store，`SongsCard` 在呈现模式下不读 `chat.notes` 也不调 `chat.recordNote`，呈现没有 note；`list_sessions` / `read_session` / `show_songs` 仍是 app 专属。规则 4 「不得读用户的对话」不变，只放开「呈现」。
+- **按钮仍是用户的**：卡片按钮走同一份 `runCardAction`（`app/src/utils/cardActions.ts`），用户点了才执行，不经过模型审批；下载 >10 首照旧 `askConfirm`。点击写入的歌单/加歌行记 `by`（`mcp:<客户端名>` / `cli`，经 `lib.as` 带 `X-OpenTone-Actor`），这是 `present_songs` 与 `show_songs`（记 `user`）唯一的不同。
+- **播放分组**：卡片上的播放 / 加入队列进 `externalOrigin(source)` 组，不归任何会话。
 
 ### 读历史会话：`list_sessions` / `read_session`（H1f）
 
@@ -154,7 +166,8 @@ sequenceDiagram
 | 读 / 写 / 下载工具定义 | `sidecar/internal/api/mcp_tools.go`、`sidecar/internal/api/mcp_agent.go`、`sidecar/internal/api/mcp_download.go` | `sidecar/internal/api/mcp_tools.go:readTools`、`sidecar/internal/api/mcp_agent.go:writeTools`、`sidecar/internal/api/mcp_download.go:downloadTools` |
 | 窗口命令 | `sidecar/internal/api/mcp_agent.go` | `sidecar/internal/api/mcp_agent.go:dispatchToUI`、`sidecar/internal/api/mcp_agent.go:errUIOffline`、`sidecar/internal/api/mcp_agent.go:agentUIMaybeDone` |
 | 审批卡片的摘要句 | `sidecar/internal/api/tool_summary.go` | `sidecar/internal/api/tool_summary.go:withSummaries` |
-| `show_songs` 与建议操作 | `sidecar/internal/api/tool_show.go` | `sidecar/internal/api/tool_show.go:appTools`、`sidecar/internal/api/tool_show.go:parseShowActions`、`sidecar/internal/api/tool_show.go:toolShowSongs` |
+| `show_songs` 与建议操作 | `sidecar/internal/api/tool_show.go` | `sidecar/internal/api/tool_show.go:appTools`、`sidecar/internal/api/tool_show.go:parseShowActions`、`sidecar/internal/api/tool_show.go:parseShowCard`、`sidecar/internal/api/tool_show.go:toolShowSongs` |
+| `present_songs` 与窗口里的呈现卡 | `sidecar/internal/api/tool_present.go`、`app/src/stores/present.ts`、`app/src/components/PresentCard.vue`、`app/src/components/agent/SongsCard.vue` | `sidecar/internal/api/tool_present.go:presentTools`、`sidecar/internal/api/tool_present.go:toolPresentSongs`、`app/src/stores/present.ts:usePresentStore`、`app/src/utils/showcase.ts:showcaseOfPresented` |
 | 会话读取工具 | `sidecar/internal/api/tool_sessions.go` | `sidecar/internal/api/tool_sessions.go:sessionTools`、`sidecar/internal/api/tool_sessions.go:toolReadSession` |
 | `song_ref` | `sidecar/internal/api/songref.go`、`sidecar/internal/store/songrefs.go` | `sidecar/internal/api/songref.go:songRef`、`sidecar/internal/api/songref.go:refStore`、`sidecar/internal/store/songrefs.go:PruneSongRefs` |
 | 谁在写（记名） | `sidecar/internal/api/actor.go` | `sidecar/internal/api/actor.go:actorOf`、`sidecar/internal/api/actor.go:actorFor`、`sidecar/internal/api/actor.go:putBy` |
@@ -174,6 +187,7 @@ sequenceDiagram
 - **歌曲只传 `song_ref`、不收歌名**：防模型编造歌，也保证进歌单的歌都经过 sidecar 的排序、黑名单与过滤规则。
 - **给模型与给界面分两份**：模型只要精简结果以省 token（实测一问 81k prompt token，R-41），界面要整首歌与封面。
 - **建议操作代替审批**：卡片按钮由用户点击，点击就是批准；不必为“建议存歌单”多弹一次审批（H1d，借鉴 dsh 的 action-cards）。
+- **外部 agent 呈现出独立的 `present_songs` 而不是放开 `show_songs`**：`show_songs` 的结果与卡片状态属于对话（落库、notes、`user` 记名）；外部来源没有对话也不该读写它。另开一个只给 mcp / cli 的呈现工具，窗口复用同款卡片，`session` 永远不随它下发，边界落在类型与来源限制上（R-51）。
 - **读历史会话代替记忆表**：不建变更表、记忆表；跨会话追溯靠让 AI 读会话（借鉴 pi 的会话文件做法）。
 - **ui_timeout 沿用旧码、补提示**：已发布的码不改名（D-39）。
 - 出处：D-31、D-32、D-39、D-43、R-37、R-38、R-39、R-41、R-45。
@@ -194,6 +208,6 @@ sequenceDiagram
 
 ### 其它
 
-- 工具数是写死在几个测试里的断言（目前 app 33 个：读 14、写 9〔含 `get_now_playing`〕、下载 2、`show_songs`、`list_sessions`、`read_session`，以及音源插件 5 个：读 2、写 2、删 1），增删工具要一并改（Go 的计数断言、契约快照、前端 `resultView.test.ts` 与 `agentStream.test.ts`）。
+- 工具数是写死在几个测试里的断言（目前 app 33 个：读 14、写 9〔含 `get_now_playing`〕、下载 2、`show_songs`、`list_sessions`、`read_session`，以及音源插件 5 个：读 2、写 2、删 1；mcp / cli 在此基础上减 3 个只给 app 的、加 1 个只给它们的 `present_songs`，最多 31 个），增删工具要一并改（Go 的计数断言、契约快照、前端 `resultView.test.ts` 与 `agentStream.test.ts`）。`present_songs` 只给外部来源，所以不改变 `tools_list_app.golden` 与前端 33 个工具的视图表。
 - 外部凭证访问不到 `/api/agent/*`，所以任何要“替用户确认”的东西不能放在那条通道上（D-31）。
 - 歌单写入的 HTTP 接口是按操作的 `/api/library/playlists…`（`PUT /api/library` 已是 405），窗口执行器经前端 `library` store 调它们，见 `platform/data-store.md` 与 `business/library.md`。

@@ -58,6 +58,17 @@ function isSong(v: unknown): v is Song {
   return typeof s.id === "string" && s.id !== "" && typeof s.name === "string" && typeof s.source === "string";
 }
 
+/**
+ * A card pushed by an outside agent (present_songs): no conversation, no step — the same
+ * Showcase shape so SongsCard draws it with the same markup and styles.
+ */
+export function showcaseOfPresented(p: { title?: string; note?: string; songs?: unknown; actions?: unknown }): Showcase {
+  const title = str(p.title) || SHOWCASE_DEFAULT_TITLE;
+  const note = str(p.note);
+  const songs = Array.isArray(p.songs) ? p.songs.filter(isSong) : [];
+  return { state: "ok", title, note, songs, actions: actionsOf(p.actions) };
+}
+
 /** What the card shows, from the step alone: the stored `ui` result carries whole songs, so it survives a reopen. */
 export function showcaseOf(step: ToolItem): Showcase {
   const a = obj(step.arguments);

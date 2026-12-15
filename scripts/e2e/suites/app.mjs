@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { launch, runner, setMode, URL0, api, sleep, FAKE_PORT, finish, info, HOME_DIR } from "../lib/harness.mjs";
+import { launch, runner, setMode, URL0, api, apiRaw, sql, sleep, FAKE_PORT, finish, info, HOME_DIR } from "../lib/harness.mjs";
 const kind = process.argv[2] || "chromium";
 const R = runner(kind);
 let { b, ctx, p } = await launch(kind);
@@ -325,6 +325,58 @@ await T("A13", "歌单广场：没有启用平台时显示空状态，不请求�
   }
   await p.waitForTimeout(1500);
   check(!(await main().getByText("还没有启用任何平台").isVisible().catch(() => false)), "恢复启用平台后空状态应消失");
+});
+
+await T("A14", "外部 agent（mcp）用 present_songs 把清单卡投到窗口，点存为歌单建出歌单（B1）", async ({ check, shot }) => {
+  // 开外部 agent 开关（上一次设置页测完把它关了）
+  await api("/api/config", { method: "PUT", body: JSON.stringify({ mcp: { enabled: true, allowWrite: true } }) });
+  const mcp = async (method, params) => {
+    const r = await apiRaw("/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+    return await r.json();
+  };
+  await mcp("initialize", { protocolVersion: "2025-11-25", clientInfo: { name: "WorkBuddy", version: "5.12.3" } });
+  const sr = await mcp("tools/call", { name: "search_songs", arguments: { query: "晴天", limit: 2 } });
+  const groups = sr.result?.structuredContent?.songs || [];
+  const refs = groups.slice(0, 2).map((g) => g.versions?.[0]?.song_ref).filter(Boolean);
+  check(refs.length === 2, `search_songs 应给出 2 个 song_ref，实际 ${refs.length}`);
+  // 外部来源看不到 show_songs（仍是 unknown_tool / -32602）
+  const bad = await mcp("tools/call", { name: "show_songs", arguments: { song_refs: refs } });
+  check(bad.error?.code === -32602 && /unknown tool: show_songs/.test(bad.error?.message || ""), "mcp 调 show_songs 仍是未知工具：" + JSON.stringify(bad).slice(0, 160));
+
+  await p.goto(URL0 + "#/search"); await p.waitForTimeout(1000);
+  await setMode(p, "App"); await p.waitForTimeout(800);
+  const title = PL + "-外部卡";
+  const before = +sql(`SELECT count(*) FROM playlists WHERE name='${title}' AND deleted_at IS NULL`);
+  const pr = await mcp("tools/call", {
+    name: "present_songs",
+    arguments: { song_refs: refs, title, note: "外部大脑挑的两首", actions: [{ kind: "download" }] },
+  });
+  check(!pr.result?.isError && pr.result?.structuredContent?.shown === 2, "present_songs 应返回回执：" + JSON.stringify(pr).slice(0, 200));
+  const card = p.getByRole("region", { name: title });
+  await card.waitFor({ timeout: 8000 }).catch(() => {});
+  check(await card.isVisible().catch(() => false), "窗口应出现清单卡（App 模式也能看到）");
+  const text = await card.innerText().catch(() => "");
+  check(text.includes("外部大脑挑的两首") && /2\s*首/.test(text), "卡片应显示标题、理由与首数：" + text.slice(0, 120).replace(/\n/g, " "));
+  check(await p.getByText("来自 外部 agent · WorkBuddy").isVisible().catch(() => false), "卡片应写出来自哪个外部客户端");
+  check(await card.getByRole("button", { name: "播放全部" }).isVisible(), "卡片有播放全部按钮");
+  check(await card.getByRole("button", { name: "存为歌单" }).isVisible(), "卡片有存为歌单按钮");
+  check(await card.getByRole("button", { name: "下载这些歌" }).isVisible(), "卡片有外部 agent 建议的下载按钮");
+  await shot("present-card");
+  // 用户点「存为歌单」：走现有卡片逻辑建歌单，行记名 mcp:<客户端名>
+  await card.getByRole("button", { name: "存为歌单" }).click();
+  for (let i = 0; i < 50 && !(await card.getByRole("button", { name: "已存为歌单" }).isVisible().catch(() => false)); i++) await sleep(150);
+  check(await card.getByRole("button", { name: "已存为歌单" }).isVisible().catch(() => false), "点击后按钮变「已存为歌单」");
+  await sleep(1500); // 音乐库按操作串行写库，等它落完
+  const row = sql(`SELECT id, name, created_by FROM playlists WHERE name='${title}' AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1`);
+  const [plId, , by] = row.split("|");
+  check(!!plId && before + 1 === +sql(`SELECT count(*) FROM playlists WHERE name='${title}' AND deleted_at IS NULL`), `应新建歌单（${row}）`);
+  check(by === "mcp:WorkBuddy", `歌单 created_by 应为 mcp:WorkBuddy（${by}）`);
+  const n = plId ? +(sql(`SELECT count(*) FROM playlist_songs WHERE playlist_id='${plId}' AND deleted_at IS NULL`) || 0) : 0;
+  check(n === 2, `歌单里应有 2 首歌，实际 ${n}`);
+  check(await p.locator(".agent .thread").count() === 0, "呈现不碰会话：没有打开任何对话");
+  await shot("present-saved");
+  await p.getByRole("button", { name: "关闭清单卡" }).click(); await p.waitForTimeout(300);
+  check(!(await card.isVisible().catch(() => false)), "关闭后清单卡消失");
 });
 
 finish();

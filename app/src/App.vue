@@ -9,6 +9,7 @@ import AddToPlaylistMenu from "./components/AddToPlaylistMenu.vue";
 import VersionPicker from "./ui/VersionPicker.vue";
 import BrandMark from "./components/BrandMark.vue";
 import ConfirmBar from "./ui/ConfirmBar.vue";
+import PresentCard from "./components/PresentCard.vue";
 import PluginInstallDialog from "./ui/PluginInstallDialog.vue";
 import AgentMode from "./components/agent/AgentMode.vue";
 import ModeSwitch from "./components/ModeSwitch.vue";
@@ -157,6 +158,7 @@ const menuDot = computed(() => downloads.active > 0 || sourceMap.remaining > 0);
     <QueueDrawer />
     <AddToPlaylistMenu />
     <VersionPicker />
+    <PresentCard />
     <ConfirmBar />
     <PluginInstallDialog />
     <ToastStack class="toasts" />

@@ -9,6 +9,7 @@ code:
   - sidecar/internal/api/mcp_agent.go
   - sidecar/internal/api/mcp_download.go
   - sidecar/internal/api/mcp_install.go
+  - sidecar/internal/api/tool_present.go
   - sidecar/internal/api/tools_http.go
   - sidecar/internal/api/actor.go
   - sidecar/internal/mcpbridge/bridge.go
@@ -20,8 +21,11 @@ code:
   - sidecar/cmd/opentone-sidecar/main.go
   - app/src/views/SettingsView.vue
   - app/src/utils/mcpSetup.ts
+  - app/src/stores/present.ts
+  - app/src/utils/present.ts
+  - app/src/components/PresentCard.vue
 related: [agent/architecture.md, agent/tools.md, agent/records-traceability.md, platform/api-conventions.md, platform/logging-security.md, business/settings-data.md]
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 
 # 外部 agent：MCP 与命令行
@@ -37,7 +41,7 @@ updated: 2026-12-15
 1. **只在本机**：MCP 走 stdio 桥，不开额外端口；sidecar 仍只监听 `127.0.0.1`。手机（进程内运行，`embedded`）没有 MCP，也不写运行时文件。
 2. **总开关 + 两档权限**（`config.toml` 的 `[mcp]`）：`enabled`（默认**关**）、`allowWrite`（歌单与播放，默认**开**）、`allowDownload`（下载，默认**关**）。总开关关时，外部来源看不到任何工具、`/mcp` 返回 403 `mcp_disabled`；`allowWrite` 关时写档与 `get_now_playing` 不出现在清单里；`allowDownload` 关时下载档不出现。判定在 `tools.Decide`，见 [tools.md](tools.md)。
 3. **不分档**：没有激活与功能检查；外部 agent 能调什么只由上面的开关决定。
-4. **只有 `app` 来源能用 `show_songs`、`list_sessions`、`read_session`**：外部 agent 没有对话，也不得读用户的对话。它们的清单里没有，调用等同 `unknown_tool`（MCP 里是 JSON-RPC `-32602`）。
+4. **会话只属于窗口里的对话**：`list_sessions`、`read_session`、`show_songs` 只给 `app` 来源——外部 agent 没有对话，也不得读或写用户的对话；它们的清单里没有，调用等同 `unknown_tool`（MCP 里是 JSON-RPC `-32602`）。外部 agent 要**呈现**歌曲另有一个只给 `mcp` / `cli` 的工具 `present_songs`：经 `songs.present` 下发给窗口，用与 `show_songs` 同款的清单卡显示；它不携带、不读、不写任何会话记录，卡片上的按钮仍由用户点击才执行（点击写入的歌单行记 `mcp:<客户端名>` / `cli`，下载超过 10 首照旧确认）。
 5. **外部 agent 持受限凭证，不是主 token**（D-31）：见下。
 6. **需要用户确认的操作在 OpenTone 窗口里确认**：`delete_playlist`（60 秒不操作视为拒绝）、一次超过 10 首的 `download_songs`。工具返回「用户没有确认…」或 `ui_timeout`。窗口没打开返回 `ui_offline`。
 7. **记名**：外部 agent 对数据的改动，行上的 `created_by` / `updated_by` / `deleted_by` 写 `mcp:<客户端名>`（取最近一次 `initialize` 的 `clientInfo.name`，清理控制字符、最多 64 个字符；没有则 `mcp`），命令行写 `cli`。多个客户端同时连时可能记成最近那个。
@@ -131,6 +135,8 @@ sequenceDiagram
 | 工具 HTTP 与来源检查 | `sidecar/internal/api/tools_http.go` | `sidecar/internal/api/tools_http.go:toolSource`、`sidecar/internal/api/tools_http.go:handleTools`、`sidecar/internal/api/tools_http.go:toolState` |
 | 关卡 | `sidecar/internal/tools/policy.go` | `sidecar/internal/tools/policy.go:Decide` |
 | `[mcp]` 配置 | `sidecar/internal/config/config.go` | `sidecar/internal/config/config.go:MCP` |
+| 呈现工具（只给 mcp / cli） | `sidecar/internal/api/tool_present.go` | `sidecar/internal/api/tool_present.go:presentTools`、`sidecar/internal/api/tool_present.go:toolPresentSongs` |
+| 窗口里的呈现卡 | `app/src/stores/present.ts`、`app/src/components/PresentCard.vue`、`app/src/components/agent/SongsCard.vue` | `app/src/stores/present.ts:usePresentStore`、`app/src/components/PresentCard.vue` |
 | 窗口命令与记名 | `sidecar/internal/api/mcp_agent.go`、`sidecar/internal/api/actor.go` | `sidecar/internal/api/mcp_agent.go:dispatchToUI`、`sidecar/internal/api/actor.go:actorFor`、`sidecar/internal/api/actor.go:actorHeaderValue` |
 | 下载工具（>10 首窗口确认、限速） | `sidecar/internal/api/mcp_download.go` | `sidecar/internal/api/mcp_download.go:toolDownloadSongs`、`sidecar/internal/api/mcp_download.go:mcpDownloadRate` |
 | stdio 桥 | `sidecar/internal/mcpbridge/bridge.go` | `sidecar/internal/mcpbridge/bridge.go:Run`、`sidecar/internal/mcpbridge/bridge.go:HTTPTimeout`、`sidecar/internal/mcpbridge/bridge.go:ReadRuntime` |
@@ -152,7 +158,7 @@ sequenceDiagram
 - **MCP 只服务外部 agent，应用内 agent 不走 MCP**：窗口内确认、撤销、前端执行都依赖 OpenTone 自己掌握窗口；外部 agent 与应用内 agent 共用工具层而不共用入口（ 开头）。
 - **受限凭证而不是主 token / 不是按客户端签发**：方案 3（给每个客户端单独签发并可撤销）需要配对界面，范围过大，留待以后；方案 2（无 Origin 的 app 降级）区分不出应用自己的请求，也堵不住 ack 冒用（D-31）。
 - **桥在 OpenTone 没开时仍答 `initialize`、回空 `tools/list`**：客户端不会把“应用没开”当成协议错误。
-- **外部 agent 看不到会话工具**：避免外部程序读用户的对话。
+- **外部 agent 看不到会话工具，但能把歌摆到窗口**：`list_sessions` / `read_session` / `show_songs` 只给 `app`，外部程序读不到也写不了对话；只想让用户看到一批歌时用 `present_songs`，窗口画同款清单卡，点击与记名照旧（R-51）。
 - **窗口确认而不是客户端确认**：确认发生在用户真正看着的 OpenTone 窗口里；60 秒不点视为拒绝（MCP-PRD）。
 - 出处：D-31、R-37、R-39。
 

@@ -210,7 +210,7 @@ func TestMCPWriteTools(t *testing.T) {
 	}
 	off := asMap(t, postMCP(t, h, token, rpc("tools/list", 6, nil), ""))
 	tools := off["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 16 {
+	if len(tools) != 17 {
 		t.Fatalf("hidden tools %d", len(tools))
 	}
 	for _, raw := range tools {

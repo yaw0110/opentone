@@ -17,6 +17,7 @@ func (s *Server) registerTools() {
 	reg.MustRegister(s.withSummaries(s.writeTools())...)
 	reg.MustRegister(s.withSummaries(s.downloadTools())...)
 	reg.MustRegister(s.appTools()...)
+	reg.MustRegister(s.presentTools()...)
 	reg.MustRegister(s.sessionTools()...)
 	reg.MustRegister(s.pluginTools()...)
 	reg.SetPolicy(func(c tools.Caller, t tools.Tool) tools.Decision {
