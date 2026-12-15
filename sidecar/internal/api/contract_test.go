@@ -47,6 +47,10 @@ type contractCase struct {
 }
 
 func TestContractSnapshots(t *testing.T) {
+	// The WorkBuddy install case writes under HOME; keep it inside the temp dir.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	audioURL := "http://127.0.0.1:9/nope.mp3" // url handler returns this string only
 	qq := &provider.Fake{
 		IDVal: "qq", NameVal: "QQ",
@@ -247,6 +251,10 @@ func TestContractSnapshots(t *testing.T) {
 		{name: "agent_note_missing", method: "POST", path: "/api/agent/sessions/nope/notes", body: map[string]any{"kind": "undo", "text": "用户撤销了：向《夜跑》加入 3 首"}},
 		{name: "agent_note_bad_kind", method: "POST", path: "/api/agent/sessions/nope/notes", body: map[string]any{"kind": "chat", "text": "hi"}},
 		{name: "agent_approval_bad", method: "POST", path: "/api/agent/sessions/nope/approvals/c1", body: map[string]any{}},
+		// WorkBuddy one-click setup (A1/A2): writes under HOME (temp dir here).
+		{name: "mcp_install_workbuddy", method: "POST", path: "/api/mcp/install", body: map[string]any{"client": "workbuddy"}},
+		{name: "mcp_install_workbuddy_again", method: "POST", path: "/api/mcp/install", body: map[string]any{"client": "workbuddy"}},
+		{name: "mcp_install_bad_client", method: "POST", path: "/api/mcp/install", body: map[string]any{"client": "cursor"}},
 		// R1 S1: the external agent credential (mcp-runtime.json) is only good for
 		// /mcp and /api/tools*, and only while [mcp] is on (off on this server).
 		{name: "agent_cred_business_route", method: "GET", path: "/api/platforms", token: "agent"},

@@ -191,6 +191,7 @@ func New(opts Options) (*Server, error) {
 	mux.HandleFunc("/api/blacklist/keywords", s.auth(s.handleBlacklistKeywords))
 	mux.HandleFunc("/api/blacklist/songs", s.auth(s.handleBlacklistSongs))
 	mux.HandleFunc("/api/mcp/status", s.auth(s.handleMCPStatus))
+	mux.HandleFunc("/api/mcp/install", s.auth(s.handleMCPInstall))
 	mux.HandleFunc("/api/tools", s.toolAuth(s.handleTools))
 	mux.HandleFunc("/api/tools/call", s.toolAuth(s.handleToolCall))
 	s.agentRoutes(mux)

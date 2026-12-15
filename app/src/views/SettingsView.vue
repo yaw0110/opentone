@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import { ApiError, createRule, deleteRule, getAgentConfig, getConfig, healthz, listRules, mcpStatus, putAgentConfig, putConfig, rankWeights, updateRule, type FilterRule, type MCPStatus, type RankWeights } from "../api";
+import { ApiError, createRule, deleteRule, getAgentConfig, getConfig, healthz, installMCPWorkBuddy, listRules, mcpStatus, putAgentConfig, putConfig, rankWeights, updateRule, type FilterRule, type MCPStatus, type RankWeights } from "../api";
 import { platformInfos, platformLabel } from "../platforms";
 import { APPROVAL_OPTIONS, type AgentForm } from "../utils/agentConfigForm";
 import { readAgentFailure } from "../utils/agentStream";
@@ -12,7 +12,7 @@ import SetupGuide from "../components/agent/SetupGuide.vue";
 import PluginSection from "../components/settings/PluginSection.vue";
 import LocalSection from "../components/settings/LocalSection.vue";
 import { desktopDownloadTools } from "../platform";
-import { cliPathNote, formatLastClient, mcpAllowDownload, mcpClients, mcpDownloadNote, mcpSnippet, type MCPClientId } from "../utils/mcpSetup";
+import { cliPathNote, formatLastClient, mcpAllowDownload, mcpClients, mcpDownloadNote, mcpSnippet, workbuddyInstallText, workbuddyNote, type MCPClientId } from "../utils/mcpSetup";
 import {
   FIELD_LABEL,
   FIELDS,
@@ -125,6 +125,29 @@ const mcpPre = ref<HTMLElement | null>(null);
 const mcpClient = computed(() => mcpClients.find((c) => c.id === mcpTab.value) ?? mcpClients[0]);
 const mcpText = computed(() => mcpSnippet(mcpTab.value, mcpOn.value?.command ?? "", mcpOn.value?.args ?? ["mcp"]));
 const mcpLast = computed(() => formatLastClient(mcpOn.value?.lastClient ?? null));
+const mcpInstallBusy = ref(false);
+const mcpInstallMsg = ref("");
+const mcpInstallErr = ref(false);
+
+function selectMCP(id: MCPClientId) {
+  mcpTab.value = id;
+  mcpInstallMsg.value = "";
+  mcpInstallErr.value = false;
+}
+
+async function writeWorkBuddy() {
+  mcpInstallBusy.value = true;
+  mcpInstallMsg.value = "";
+  mcpInstallErr.value = false;
+  try {
+    mcpInstallMsg.value = workbuddyInstallText(await installMCPWorkBuddy());
+  } catch (err) {
+    mcpInstallErr.value = true;
+    mcpInstallMsg.value = err instanceof ApiError ? err.body.trim() : "写入失败";
+  } finally {
+    mcpInstallBusy.value = false;
+  }
+}
 
 async function loadMCP() {
   try {
@@ -451,7 +474,7 @@ async function pickDownloadDir() {
               :class="{ active: mcpTab === c.id }"
               role="tab"
               :aria-selected="mcpTab === c.id"
-              @click="mcpTab = c.id"
+              @click="selectMCP(c.id)"
             >
               {{ c.label }}
             </button>
@@ -461,10 +484,24 @@ async function pickDownloadDir() {
           </p>
           <pre ref="mcpPre" class="mcp-pre mono">{{ mcpText }}</pre>
           <p v-if="mcpTab === 'cli'" class="muted blurb">{{ cliPathNote }}</p>
-          <button type="button" class="btn sm" @click="copyMCP">
-            <Icon :name="mcpCopied ? 'check' : 'copy'" :size="14" />
-            {{ mcpCopied ? "已复制" : "复制" }}
-          </button>
+          <p v-if="mcpTab === 'workbuddy'" class="muted blurb">{{ workbuddyNote }}</p>
+          <div class="mcp-actions">
+            <button type="button" class="btn sm" @click="copyMCP">
+              <Icon :name="mcpCopied ? 'check' : 'copy'" :size="14" />
+              {{ mcpCopied ? "已复制" : "复制" }}
+            </button>
+            <button
+              v-if="mcpTab === 'workbuddy'"
+              type="button"
+              class="btn sm"
+              :disabled="mcpInstallBusy"
+              @click="writeWorkBuddy"
+            >
+              <Icon name="download" :size="14" />
+              {{ mcpInstallBusy ? "写入中" : "写入 ~/.workbuddy/mcp.json" }}
+            </button>
+          </div>
+          <p v-if="mcpTab === 'workbuddy' && mcpInstallMsg" class="muted blurb mcp-msg" :class="{ 'mcp-err': mcpInstallErr }">{{ mcpInstallMsg }}</p>
         </template>
         <p class="muted blurb mcp-last">{{ mcpLast }}</p>
       </template>
@@ -592,6 +629,17 @@ async function pickDownloadDir() {
 .mcp-last {
   margin-top: 12px;
   margin-bottom: 0;
+}
+.mcp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.mcp-msg {
+  margin: 10px 0 0;
+}
+.mcp-err {
+  color: var(--danger);
 }
 .block h3 {
   margin: 22px 0 8px;

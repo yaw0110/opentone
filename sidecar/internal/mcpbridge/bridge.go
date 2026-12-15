@@ -1,6 +1,7 @@
-// Package mcpbridge is the stdio half of OpenTone's MCP server.
+// Package mcpbridge is the stdio half of OpenTone's MCP server and the `mcp`
+// subcommand that writes the entry into client configs.
 // It forwards one JSON-RPC message per line to the running sidecar and
-// writes nothing to stdout except protocol messages.
+// writes nothing to stdout except protocol messages (setup flags print text).
 package mcpbridge
 
 import (
@@ -19,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yaw0110/opentone/sidecar/internal/clientsetup"
 	"github.com/yaw0110/opentone/sidecar/internal/config"
 	"github.com/yaw0110/opentone/sidecar/internal/version"
 )
@@ -43,13 +45,105 @@ type runtimeFile struct {
 
 // Main is `opentone-sidecar mcp`.
 func Main(args []string) int {
+	return runMain(args, os.Stdin, os.Stdout, os.Stderr)
+}
+
+func runMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
+	fs.SetOutput(stderr)
 	cfg := fs.String("config", "", "config.toml path")
+	install := fs.String("install", "", "write the MCP entry into this client's config (workbuddy)")
+	uninstall := fs.String("uninstall", "", "remove the MCP entry from this client's config (workbuddy)")
+	printSnippet := fs.String("print", "", "print this client's MCP snippet (workbuddy)")
+	configPath := fs.String("config-path", "", "override the target client config path")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	return Run(os.Stdin, os.Stdout, os.Stderr, *cfg)
+	actions := 0
+	for _, v := range []string{*install, *uninstall, *printSnippet} {
+		if v != "" {
+			actions++
+		}
+	}
+	if actions > 1 {
+		fmt.Fprintln(stderr, "--install、--uninstall、--print 只能选一个")
+		return 2
+	}
+	if actions == 1 {
+		return runSetup(*install, *uninstall, *printSnippet, *configPath, *cfg, stdout, stderr)
+	}
+	return Run(stdin, stdout, stderr, *cfg)
+}
+
+// runSetup handles `mcp --install|--uninstall|--print <client>`.
+func runSetup(install, uninstall, printSnippet, targetPath, configPath string, stdout, stderr io.Writer) int {
+	client := install
+	if uninstall != "" {
+		client = uninstall
+	}
+	if printSnippet != "" {
+		client = printSnippet
+	}
+	if client != clientsetup.WorkBuddy {
+		fmt.Fprintf(stderr, "不支持的客户端 %s，目前只支持 %s\n", client, clientsetup.WorkBuddy)
+		return 2
+	}
+	args := []string{"mcp"}
+	if configPath != "" && filepath.Clean(configPath) != filepath.Clean(config.DefaultConfigPath()) {
+		args = append(args, "--config", configPath)
+	}
+	command := clientsetup.SidecarCommand()
+	if printSnippet != "" {
+		fmt.Fprintln(stdout, clientsetup.WorkBuddySnippet(command, args))
+		return 0
+	}
+	path := targetPath
+	if path == "" {
+		p, err := clientsetup.WorkBuddyPath()
+		if err != nil {
+			fmt.Fprintln(stderr, err.Error())
+			return 1
+		}
+		path = p
+	}
+	if install != "" {
+		res, err := clientsetup.InstallWorkBuddy(command, args, path)
+		if err != nil {
+			fmt.Fprintln(stderr, err.Error())
+			return 1
+		}
+		fmt.Fprintln(stdout, describeResult(res))
+		return 0
+	}
+	res, err := clientsetup.UninstallWorkBuddy(path)
+	if err != nil {
+		fmt.Fprintln(stderr, err.Error())
+		return 1
+	}
+	fmt.Fprintln(stdout, describeResult(res))
+	return 0
+}
+
+func describeResult(res clientsetup.Result) string {
+	var text string
+	switch res.Status {
+	case clientsetup.StatusCreated:
+		text = "文件不存在，已新建 " + res.Path
+	case clientsetup.StatusAdded:
+		text = "已写入 " + res.Path
+	case clientsetup.StatusUpdated:
+		text = "已存在同名条目，已更新"
+	case clientsetup.StatusUnchanged:
+		text = "已存在同名条目，内容已是最新"
+	case clientsetup.StatusRemoved:
+		text = "已移除 " + res.Path + " 里的 opentone"
+	case clientsetup.StatusAbsent:
+		text = res.Path + " 里没有 opentone"
+	}
+	if res.Backup != "" {
+		text += "（原文件已备份为 " + res.Backup + "）"
+	}
+	return text
 }
 
 // Run reads JSON-RPC lines from stdin until EOF and exits 0.

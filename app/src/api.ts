@@ -976,6 +976,17 @@ export function mcpStatus() {
   return get<MCPStatus>("/api/mcp/status");
 }
 
+export interface MCPInstallResult {
+  path: string;
+  status: "created" | "added" | "updated" | "unchanged";
+  backup?: string;
+}
+
+/** Merge the opentone entry into ~/.workbuddy/mcp.json (keeps the user's other servers). */
+export function installMCPWorkBuddy() {
+  return post<MCPInstallResult>("/api/mcp/install", { client: "workbuddy" });
+}
+
 export function getConfig() {
   return get<HubConfig>("/api/config");
 }

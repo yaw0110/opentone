@@ -42,6 +42,9 @@ func setMCP(t *testing.T, srv *Server, on bool) {
 // D-31: the external agent credential is not the app's token and is only good
 // for /mcp and /api/tools*, never as source app.
 func TestAgentCredentialMatrix(t *testing.T) {
+	home := t.TempDir() // /api/mcp/install would write under HOME
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	srv := toolServer(t, t.TempDir())
 	agentTok := srv.AgentToken()
 	if agentTok == "" || agentTok == "t" {
@@ -114,6 +117,7 @@ func TestAgentCredentialMatrix(t *testing.T) {
 		{"PUT", "/api/config", `{"mcp":{"allowDownload":true}}`},
 		{"GET", "/api/state/x", ""},
 		{"GET", "/api/mcp/status", ""},
+		{"POST", "/api/mcp/install", `{"client":"workbuddy"}`},
 		{"GET", "/api/events", ""},
 		{"POST", "/api/tools/songs", `{"song_refs":[]}`},
 		{"GET", "/api/agent/sessions", ""},

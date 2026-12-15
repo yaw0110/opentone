@@ -5,15 +5,19 @@ export function mcpAllowDownload(mcp?: { allowDownload?: boolean } | null): bool
   return mcp?.allowDownload === true;
 }
 
-export type MCPClientId = "claude-code" | "claude-desktop" | "cursor" | "codex" | "cli";
+export type MCPClientId = "claude-code" | "claude-desktop" | "cursor" | "codex" | "workbuddy" | "cli";
 
 export const mcpClients: { id: MCPClientId; label: string; file: string }[] = [
   { id: "claude-code", label: "Claude Code", file: "" },
   { id: "claude-desktop", label: "Claude Desktop", file: "~/Library/Application Support/Claude/claude_desktop_config.json" },
   { id: "cursor", label: "Cursor", file: "~/.cursor/mcp.json" },
   { id: "codex", label: "Codex CLI", file: "~/.codex/config.toml" },
+  { id: "workbuddy", label: "WorkBuddy", file: "~/.workbuddy/mcp.json" },
   { id: "cli", label: "命令行", file: "" },
 ];
+
+/** WorkBuddy's MCP page is in the sidebar: 插件 → MCP 服务器 (status light must turn green). */
+export const workbuddyNote = "需要 WorkBuddy 侧栏 插件 → MCP 服务器 里确认状态灯变绿。";
 
 /** Copy-paste line: `"<command>" tools`. The app does not run it. */
 export function cliToolsCommand(command: string): string {
@@ -59,10 +63,35 @@ export function codexToml(command: string, args: string[]): string {
   return ["[mcp_servers.opentone]", `command = ${tomlBasic(command)}`, `args = [${list}]`].join("\n");
 }
 
+/** The entry to paste into ~/.workbuddy/mcp.json; the settings button writes the same entry. */
+export function workbuddySnippet(command: string, args: string[]): string {
+  return `"opentone": { "command": ${JSON.stringify(command)}, "args": ${JSON.stringify(args)} }`;
+}
+
+export interface WorkBuddyInstall {
+  path: string;
+  status: "created" | "added" | "updated" | "unchanged";
+  backup?: string;
+}
+
+export function workbuddyInstallText(result: WorkBuddyInstall): string {
+  let text: string;
+  if (result.status === "created") text = "文件不存在，已新建 ~/.workbuddy/mcp.json";
+  else if (result.status === "updated") text = "已存在同名条目，已更新";
+  else if (result.status === "added") text = "已写入 ~/.workbuddy/mcp.json";
+  else text = "已存在同名条目，内容已是最新";
+  if (result.backup) {
+    const name = result.backup.split(/[\\/]/).pop() || result.backup;
+    text += `（原文件备份为 ${name}）`;
+  }
+  return text;
+}
+
 export function mcpSnippet(id: MCPClientId, command: string, args: string[]): string {
   if (id === "cli") return cliSetupText(command);
   if (id === "claude-code") return claudeCodeLine(command, args);
   if (id === "codex") return codexToml(command, args);
+  if (id === "workbuddy") return workbuddySnippet(command, args);
   return mcpServersJSON(command, args);
 }
 

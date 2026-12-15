@@ -9,11 +9,13 @@ code:
   - sidecar/internal/config/config.go
   - sidecar/internal/api/userdata.go
   - sidecar/internal/api/mcp_runtime.go
+  - sidecar/internal/api/mcp_install.go
+  - sidecar/internal/clientsetup/workbuddy.go
   - sidecar/internal/boot/boot.go
   - sidecar/internal/logsink/logsink.go
   - sidecar/internal/stream/cache.go
 related: [business/startup.md, business/source-maps.md, business/downloads-export.md, business/filter-rules.md, platform/data-store.md, platform/logging-security.md, agent/model-services.md, agent/mcp-cli.md]
-updated: 2026-12-14
+updated: 2026-12-15
 ---
 
 # 设置项与数据位置
@@ -48,6 +50,7 @@ updated: 2026-12-14
 | 音源插件：安装、启用 / 停用 | 表 `plugins` + 文件 `<库所在目录>/plugins/<id>.js` | 立即（见 [plugins.md](../platform/plugins.md)）；装好默认启用，`platforms` 不为空时自动加进去 |
 | 音源插件的设置项（插件自己声明，如 Cookie、地区） | `plugin-settings.json`（与 `config.toml` 同目录，0600）；**不进数据库、日志、会话导出，不给模型看** | 立即；插件下一次调用就读到新值 |
 | 外部 agent（MCP）三个开关 | `config.toml` 的 `[mcp]`（`enabled`、`allowWrite`、`allowDownload`） | 立即 |
+| WorkBuddy 接入 | `~/.workbuddy/mcp.json`（WorkBuddy 自己的配置，只增改 `mcpServers.opentone`，写前备份成 `mcp.json.bak-<时间戳>`） | 点设置页的「写入 ~/.workbuddy/mcp.json」或 `opentone-sidecar mcp --install workbuddy`；在 WorkBuddy 侧栏「插件 → MCP 服务器」里确认状态灯变绿 |
 | 过滤规则、关键词与歌曲黑名单 | 表 `filter_rules`、`blacklist_keywords`、`blacklist_songs` | 立即（见 [filter-rules.md](filter-rules.md)） |
 | 界面模式（App / Agent） | kv `ui_mode` | 立即；默认 App |
 | 最后打开的助手会话 | kv `agent_last_session` | 整页刷新后自动打开 |
@@ -68,6 +71,7 @@ kv 键的格式 `^[a-z][a-z0-9_-]{0,63}$`（`sidecar/internal/api/userdata.go:st
 | 下载的音乐 | `~/Music/OpenTone` | 系统音乐目录 `…/OpenTone`；无权限时退到 `<根>/downloads` |
 
 - 日志位置与脱敏规则见 platform/logging-security.md；命令行子命令（`tool`、`mcp`）不写这个文件。
+- `~/.workbuddy/mcp.json` 属于 WorkBuddy，不在 OpenTone 的数据目录里；OpenTone 只负责合并写入其中的 `mcpServers.opentone`。
 - 清缓存目录只会清掉播放缓存与日志，不会清掉映射和播放记录（数据库在配置目录，R-31）。
 
 ## 流程
