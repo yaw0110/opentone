@@ -1,0 +1,18 @@
+POST /api/agent/sessions/nope/messages
+request-body:
+{
+  "text": "hi"
+}
+
+---
+status: 404
+content-type: application/json; charset=utf-8
+---
+{
+  "error": {
+    "code": "not_found",
+    "hint": "",
+    "message": "没有这个对话"
+  },
+  "ok": false
+}

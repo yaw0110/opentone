@@ -1,0 +1,5 @@
+DELETE /api/source-maps?key=qq:1
+---
+status: 204
+content-type: 
+---

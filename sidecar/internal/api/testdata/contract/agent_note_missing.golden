@@ -1,0 +1,19 @@
+POST /api/agent/sessions/nope/notes
+request-body:
+{
+  "kind": "undo",
+  "text": "用户撤销了：向《夜跑》加入 3 首"
+}
+
+---
+status: 404
+content-type: application/json; charset=utf-8
+---
+{
+  "error": {
+    "code": "not_found",
+    "hint": "",
+    "message": "没有这个对话"
+  },
+  "ok": false
+}

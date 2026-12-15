@@ -1,0 +1,158 @@
+---
+title: 音源插件
+summary: 一个音源 = 一个 JS 文件，跑在 sidecar 内嵌的 goja 沙箱里，对上层就是一个 provider；运行时、宿主接口 ot.*、沙箱限制、适配层与本机/内网访问防护。
+code:
+  - sidecar/internal/plugin/meta.go
+  - sidecar/internal/plugin/runtime.go
+  - sidecar/internal/plugin/vm.go
+  - sidecar/internal/plugin/host.go
+  - sidecar/internal/plugin/crypto.go
+  - sidecar/internal/plugin/adapter.go
+  - sidecar/internal/plugin/errors.go
+  - sidecar/internal/plugin/manager.go
+  - sidecar/internal/plugin/settings.go
+  - sidecar/internal/store/plugins.go
+  - sidecar/internal/api/plugins.go
+  - sidecar/internal/api/tool_plugins.go
+  - app/src/components/settings/PluginSection.vue
+  - app/src/components/settings/PluginSettingsDialog.vue
+  - app/src/ui/PluginInstallDialog.vue
+  - app/src/ui/pluginInstall.ts
+  - app/src/stores/plugins.ts
+  - app/src/utils/pluginView.ts
+  - sidecar/internal/netguard/netguard.go
+  - sidecar/internal/provider/provider.go
+  - sidecar/internal/provider/httpclient.go
+related: [platform/providers.md, platform/media.md, platform/logging-security.md, platform/data-store.md, agent/tools.md, business/settings-data.md]
+updated: 2026-12-14
+---
+
+# 音源插件
+
+## 是什么
+
+规格（接口与用户的决定）在 `docs/PLUGIN-SPEC.md`，给插件作者的开发指南在 `docs/PLUGIN-API.md`，示例插件在 `docs/plugin-examples/`（`hello.js` 假数据、`jamendo-cc.js` CC 授权的公开接口；`sidecar/internal/plugin/examples_test.go` 保证它们一直能加载、能用）；这页讲**实现**：插件怎么跑、哪些限制在哪段代码里、改它要注意什么。
+
+一个音源插件是一个带 `// ==OpenTonePlugin==` 注释头的 JS 文件，`module.exports` 导出 `search`、`url`、`lyrics`、榜单与歌单等函数。sidecar 用 goja（纯 Go 的 JS 引擎，固定在 `sidecar/go.mod` 的 `github.com/dop251/goja` 提交 516d13cfa287）加载它，包成 `sidecar/internal/plugin/adapter.go:Provider`，实现 `provider.Provider`。主程序不自带平台（P3），所有音源都是插件；插件歌曲进入上层后走同一套排序、换源、映射、`song_ref`、下载。
+
+## 规则
+
+1. **注释头**（`sidecar/internal/plugin/meta.go:ParseHeader`）：`@id` 合 `^[a-z][a-z0-9_-]{1,31}$`、`local` 保留（`ReservedIDs`，留给将来的本地音乐库）；`@version` 为 `x.y.z[-pre]`；`@api` 只认 `1`；`@hosts` 可省（= 不能联网），不许 `*`、IP、`localhost`、`.local`；文件 ≤ 1 MB、UTF-8。拒绝时返回 `*ParseError`，文字可直接给用户和模型看。
+2. **能力由导出的函数决定**（`sidecar/internal/plugin/adapter.go:CapsOf`）：`search` → 搜索；`url` → 播放与下载；`toplists`+`toplistSongs` → 榜单；`playlistSongs` → 歌单；`searchPlaylists`+`playlistSongs` → 搜歌单；`playlistCategories`+`categoryPlaylists` → 分类；`searchAlbums`+`albumSongs` → 专辑。`search` 与 `url` 至少一个。
+3. **沙箱里只有 `ot` 与 `console`**（`sidecar/internal/plugin/host.go:installHost`，对象都被 `Object.freeze`）：没有 `require`、`fetch`、`setTimeout`、文件、进程、环境变量。
+4. **超时由调用方计时**（`sidecar/internal/plugin/runtime.go:Plugin.call`）：VM 在自己的 goroutine 里跑，调用方到点就返回 `plugin_timeout` 并对 VM 发 `Interrupt`。被打断或超时的 VM **丢弃不复用**。打断不了的原生操作（如 `new Array(3e7).fill(0)`）让 VM 成为“卡住的 VM”（`Plugin.Stuck`），同一插件达到 `MaxStuckVMs`（4）时新调用直接 `plugin_busy`。时限：加载 `LoadTimeout` 2 秒、`SearchTimeout` 10 秒、`ListTimeout` 15 秒、`URLTimeout` 20 秒、`LyricsTimeout` 10 秒。
+5. **正则每次匹配最长 1 秒**：`init` 里设 `regexp2.DefaultMatchTimeout`。goja 的正则全交给 regexp2，回溯不看打断标志，不设上限的话病态正则能卡几分钟（实测 `/^(a+)+$/` 跑了 7 分钟仍未结束）。超时在 JS 里抛 RangeError。
+6. **调用栈上限** `maxCallStackSize`（1024）：无限递归变成 JS 异常，而不是把整个 sidecar 的 Go 栈撑爆。
+7. **VM 池**：每插件最多 `MaxVMs`（4）个，按需创建；每个 VM 各自执行一遍顶层代码，所以**模块级变量不在调用之间共享**，跨调用的状态要放 `ot.store`。`Plugin.Reset` 丢弃全部空闲 VM（「重新加载」）。
+8. **每次调用一个小事件循环**（`sidecar/internal/plugin/vm.go:vm.run`）：宿主的异步接口（`ot.http`、`ot.sleep`）在 goroutine 里干活，结果经 `callState.post` 回到 VM 线程再兑现 Promise。调用结束后迟到的结果被丢弃。
+9. **结果在 Go 侧校验**（`adapter.go`）：歌曲 `id`、`name` 必填，超长截断；`extra` ≤ 2 KB，键 `playable`/`vip`/`preview`/`preview_only` 归主程序（`reservedExtra`），插件写了会被删；一页最多 100 首、列表 200 项；`url()` 必须给 http(s)；`url` 与 `stream` 的请求头名、值都校验。结构不对 = `plugin_bad_result`，不会把半截数据交给上层。
+10. **错误**（`sidecar/internal/plugin/errors.go`）：插件可抛 `ot.error(code, msg)`，`code` ∈ `not_found / vip_required / rate_limited / network / unsupported`；宿主自己报 `plugin_timeout / plugin_busy / plugin_paused / plugin_bad_result / plugin_error / plugin_load / canceled`。`Error()` 只给按代码的中文句子，插件原文（`Detail`）只进日志。
+11. **搜索熔断**（`adapter.go:Provider.record`）：连续 `BreakerFailures`（5）次失败（`not_found` 与取消不算）就暂停 `BreakerPause`（60 秒），期间返回 `plugin_paused`。播放、下载、歌词不熔断。
+12. **`ot.http`**（`host.go:vm.httpRequest`）：`query` 与 `form` 按插件写的键顺序编码（`host.go:orderedObject`；有的平台按位置读参数或对原串签名，排序会拿不到数据）；只能访问 `@hosts`（`meta.go:HostAllowed`，`*.x.com` 不含 `x.com` 本身），跳转逐跳检查、最多 5 次；只许 http/https 与端口 80/443/8080/8443；每请求最长 15 秒且不超过调用剩余时间；响应 ≤ 5 MB；每插件同时 4 个请求；不走系统代理；加载时（顶层代码）调用直接报错。
+13. **本机 / 内网防护**（`sidecar/internal/netguard/netguard.go`）：在实际拨号的地址上检查（`net.Dialer.Control`，防 DNS 重绑定），拒绝回环、私网、链路本地、组播、未指定、CGNAT 等地址。用在：插件的 `ot.http`；插件歌曲的播放代理、缓存、转码源与下载（`provider.FetchClient`）；所有平台的封面代理 `/api/cover` 和下载时嵌入的封面。只有测试与 e2e 用 `netguard.SetAllowLoopback` 放行回环。
+14. **凭证**：`url()` 与 `stream.headers` 里的 `Cookie` / `Authorization` 照常用于播放与下载；跳转到不同域名时由 Go 标准库去掉这两个头（同域或子域保留）。
+   - **插件碰到的网站都在 `@hosts` 里**（审查后收紧）：`url()` 的地址（`sidecar/internal/plugin/adapter.go:Plugin.fetchAllowed`，域名与端口同 `ot.http`）、歌曲与列表的封面（`Provider.coverURL`，不在的丢掉）、播放与下载时的跳转（`Provider.FetchClient` 的 `CheckRedirect`，经 `provider.FetchClient` 用在 `/api/stream`、缓存、下载与嵌入封面）。否则插件可以把用户填的凭证经播放地址带到确认框里没列出的网站。测试放行回环时（`--plugin-allow-loopback`）回环 IP 也可用。
+   - **读导出也受保护**：加载后读 `module.exports`（getter、Proxy、`toJSON` 都会执行插件代码）与顶层代码同一个 2 秒时限，异常与 panic 变成 `*ParseError`（`sidecar/internal/plugin/runtime.go:guarded`）；`Manager.loadRow` 再兜一层 recover，所以一个坏插件不会让 sidecar 启动时崩溃。启用、重新加载时加载插件不持 `Manager` 的锁（`Manager.loadInto`），列表等接口不会被它卡住。检查（inspect）同时最多 2 个（`maxInspect`）。
+   - 带 BOM 的插件文件：检查时去掉 BOM，写盘与 sha256 用的是同一份字节。安装顺序是 临时文件 → 写表 → 改名，写表失败不会留下与记录对不上的文件。`plugin-settings.json` 读不出来时改名为 `.corrupt-<时间>` 保留，不被覆盖。
+
+
+## 安装与管理
+
+### 规则
+
+15. **存放**：插件文件 `<库所在目录>/plugins/<id>.js`（桌面默认在应用支持目录，**不在缓存目录**，清缓存不会删插件；`sidecar/internal/api/plugins.go:Server.newPlugins`）；表 `plugins` 一行一个已装插件（[data-store.md](data-store.md)）。启动时 `sidecar/internal/plugin/manager.go:Manager.LoadAll` 按表加载：文件缺失或 `sha256` 与表里不一致（安装后被改过）就不加载，列表里显示错误，要重新安装。
+16. **先检查再安装**：`Manager.Inspect` 解析、沙箱试加载、算 sha256，把结果放进内存里的 stage（`StageTTL` 10 分钟，最多 20 个）；`Manager.Install` 只认 `stageId`，装的就是检查过的那份字节。同 id 已装时判定 `upgrade / reinstall / downgrade`（`CompareVersions`）并列出**新增的域名**；三种都允许，原行就地更新（保留 `installed_at`、`created_by` 与启用状态）。
+17. **装好默认启用**：新装的行 `enabled = 1` 并立即注册；若 `config.toml` 的 `platforms` 不为空，把 id 追加进去（`Server.enableNewPlatform`），否则它不参与搜索。升级不再追加。
+18. **两层开关**：插件「停用」= 不运行、从注册表拿掉（`Registry.Remove`），歌单里它的歌保留但播放失败、走现有换源；设置「平台」的开关只决定参与搜索与换源候选。启动时停用的插件不加载，所以它的设置项要启用后才能改（`ErrNoDecls`）。
+19. **卸载** = 行软删 + 删文件 + 清 `ot.store`（kv 前缀 `plugin:<id>:`）+ 删它在 `plugin-settings.json` 里的那份；再装同 id 是新行。
+20. **从链接安装**：只许 https、≤ 1 MB、10 秒、跳转 ≤ 3 次且仍须 https，不访问本机与内网（`Manager.fetch`）。
+21. **设置项的值**：`plugin-settings.json`（与 `config.toml` 同目录，0600，`sidecar/internal/plugin/settings.go:SettingsFile`）。`password` 类只回「是否已填」，值登记进日志脱敏；`PUT` 里 `null` = 不改、`""` = 清空；`select` 只收选项里的值，`switch` 只收 `true/false`。
+22. **变动通知窗口**：安装、启停、重新加载、卸载后在 `/api/agent/events` 发 `plugins` 事件（`{id, action}`），界面据此重读插件列表与平台。
+
+### HTTP 接口（全部 `s.auth`，外部 agent 的受限凭证进不来）
+
+| 接口 | 作用 |
+|---|---|
+| `GET /api/plugins` | `{plugins: [Info]}`：元数据、能力、域名、启用 / 在运行、加载错误、设置项声明与是否已填、谁装的 |
+| `POST /api/plugins/inspect` `{text, origin?}` 或 `{url}` | 预览 + `stageId`；不合格 400 `{error: "invalid_plugin", message}`，`message` 可直接给用户看 |
+| `POST /api/plugins` `{stageId}` | 安装（`created_by` / `updated_by` 取请求的 actor，界面手动装是 `user`） |
+| `PUT /api/plugins/{id}` `{enabled}` | 启用 / 停用 |
+| `DELETE /api/plugins/{id}` | 卸载；不存在 404 `not_found` |
+| `POST /api/plugins/{id}/reload` | 丢弃 VM 池并清熔断，或重试加载失败的插件 |
+| `GET` / `PUT /api/plugins/{id}/settings` | 设置项的值（`password` 不回值）；`PUT {values: {key: string|null}}` |
+
+### 给 AI 的工具（`sidecar/internal/api/tool_plugins.go`）
+
+`list_plugins`、`inspect_plugin`（read）、`install_plugin`、`set_plugin_enabled`（write）、`uninstall_plugin`（destructive），app / mcp / cli 都可见，外部 agent 受 `[mcp]` 开关约束。参数与返回见 [`docs/TOOLS.md`](../../TOOLS.md)。要点：
+
+- `install_plugin` **一定**经窗口命令 `plugin.install` 弹安装确认框（不读 `Confirmed`），用户点「安装」后 sidecar 才 `Install`，`created_by` 记 AI 的会话 id 或 `mcp:<客户端>`。窗口没开 `ui_offline`，拒绝 `rejected`，都不会安装。
+- `uninstall_plugin` 按删歌单的规则：应用内对话里批准过就直接卸，外部 agent 先发 `plugin.uninstall` 让窗口确认。
+- **没有设置项工具**：凭证不经过模型；工具结果里设置项只有 `filled`。
+
+```mermaid
+sequenceDiagram
+  participant M as 模型 / 外部 agent
+  participant S as sidecar
+  participant W as 窗口
+  M->>S: install_plugin {code | url}
+  S->>S: Manager.Inspect（解析、试加载、stage）
+  S->>W: command plugin.install {preview}
+  W->>W: 安装确认框（网站、能力、设置项）
+  W-->>S: ack ok / 拒绝
+  S->>S: Manager.Install(stageId, actor)
+  S-->>W: event plugins {id, installed}
+  S-->>M: installed {id, version, kind…}
+```
+
+### 代码地图（管理）
+
+| 职责 | 文件 | 关键符号 |
+|---|---|---|
+| 安装、启停、卸载、加载、设置项 | `sidecar/internal/plugin/manager.go` | `Manager`、`Manager.Inspect`、`Manager.Install`、`Manager.SetEnabled`、`Manager.Uninstall`、`Manager.Reload`、`Manager.PutSettings`、`Preview`、`Info` |
+| 设置项文件 | `sidecar/internal/plugin/settings.go` | `SettingsFile`、`OpenSettings` |
+| 表与 ot.store 的 kv | `sidecar/internal/store/plugins.go` | `PluginRow`、`DB.SavePlugin`、`DB.SoftDeletePlugin`、`DB.PluginKVSet`、`DB.PluginKVDeletePrefix` |
+| HTTP 接口与接线 | `sidecar/internal/api/plugins.go` | `Server.newPlugins`、`Server.enableNewPlatform`、`Server.pluginRoutes`、`pluginError` |
+| AI 工具 | `sidecar/internal/api/tool_plugins.go` | `Server.pluginTools`、`Server.toolInstallPlugin`、`Server.toolUninstallPlugin`、`pluginForModel` |
+| 测试用回环放行 | `sidecar/cmd/opentone-sidecar/main.go` | 隐藏参数 `--plugin-allow-loopback` |
+
+
+## 界面
+
+- **设置 →「音源」**（`app/src/components/settings/PluginSection.vue`，排在「平台」之前，桌面与手机同一个组件）：已装插件一行一个——名称、版本、`加载失败` / `未运行` / `待填写`（有没填的 `password` 设置项）标记、作者与能力、启用开关、`⋯` 菜单（设置 / 详情 / 重新加载 / 卸载）；右上「添加音源」菜单：从文件（隐藏的 `<input type="file">`，读成文本）/ 从链接（只收 https）。卸载用底部确认条（`askConfirm`）。不支持把文件拖进窗口：Tauri 的原生拖放会吞掉网页的拖放事件。
+- **安装确认框**（`app/src/ui/PluginInstallDialog.vue`，挂在 `App.vue`，单例请求 `app/src/ui/pluginInstall.ts:askPluginInstall`）：手动安装与 AI 安装共用。标题按 `kind` 写「安装音源 / 升级 a → b / 降级 / 重新安装」，内容是版本、作者、主页、说明、来源（本机文件 / 链接 / AI 提交的代码）、**将访问的网站**（升级时新增的标「新增」；没有 `@hosts` 写「不联网」）、提供的功能、需要填写的设置项、校验码前 12 位与第三方警示。AI 安装多一行「助手 / 外部 agent 请求安装」和 60 秒倒计时（窗口命令 `plugin.install`，`app/src/stores/agent.ts:confirmPluginInstall`）。手机上是底部面板。
+- **设置框**（`app/src/components/settings/PluginSettingsDialog.vue`）：按声明渲染 text / password / select / switch；`password` 已填时只显示「已填写」与「更换 / 清空」，不回显。
+- **平台列表**里插件平台带「插件 版本」标记（`/api/platforms` 的 `plugin`、`version`）。
+- **自动刷新**：sidecar 的 `plugins` 事件（`app/src/utils/agentChannel.ts:connectAgent` 的第二个参数）让窗口重读插件列表、`/api/platforms` 与平台开关（`app/src/stores/plugins.ts` 的 `refresh` → 设置 store 的 `init`）；手动操作后也走同一个 `refresh`。
+- 文案集中在 `app/src/utils/pluginView.ts`（能力名、标题、来源、谁请求）。
+- 写插件的检查工具：`sidecar/cmd/opentone-plugin-check`（`go run ./cmd/opentone-plugin-check -q 晴天 plugin.js`），对真实接口逐项调用每个导出的能力，并像播放那样取音频开头确认是音频；`-quality` 指定要检查的播放档位。
+- Android：WebView 的 `<input type="file">` 会打开系统文件选择器。已在模拟器上实测（2026-12-14，release 包）：从「下载」目录选中 `hello.js` → 弹出确认框 → 安装后列表显示运行正常，说明 goja 随 `libopentone.so` 在手机上正常工作。
+
+## 代码地图
+
+| 职责 | 文件 | 关键符号 |
+|---|---|---|
+| 注释头、版本比较、域名匹配 | `sidecar/internal/plugin/meta.go` | `ParseHeader`、`Header`、`HostAllowed`、`CompareVersions`、`ReservedIDs` |
+| 加载、VM 池、调用与超时、日志限流 | `sidecar/internal/plugin/runtime.go` | `Load`、`Plugin`、`Plugin.call`、`Plugin.Reset`、`Plugin.Stuck`、`Env`、`KV` |
+| VM 与事件循环 | `sidecar/internal/plugin/vm.go` | `Plugin.newVM`、`vm.run`、`vm.reason` |
+| 宿主接口 | `sidecar/internal/plugin/host.go`、`sidecar/internal/plugin/crypto.go` | `vm.installHost`、`vm.httpRequest`、`Plugin.checkURL`、`vm.storeSet`、`vm.settingGet`、`vm.aes`、`vm.rsaEncrypt` |
+| 适配为 provider | `sidecar/internal/plugin/adapter.go` | `Provider`、`NewProvider`、`CapsOf`、`Provider.Search`、`Provider.URLWithQuality`、`Provider.record` |
+| 错误码 | `sidecar/internal/plugin/errors.go` | `Error`、`CodeOf` |
+| 本机 / 内网防护 | `sidecar/internal/netguard/netguard.go` | `CheckAddr`、`Transport`、`Client`、`SetAllowLoopback` |
+| provider 侧的接口 | `sidecar/internal/provider/provider.go`、`sidecar/internal/provider/httpclient.go` | `PluginProvider`、`IsPlugin`、`StreamPolicer`、`FetchHeaders`、`Registry.Remove`、`FetchClient` |
+
+## 设计取舍
+
+- **goja 而不是 V8 / QuickJS**：纯 Go，桌面与 Android 的 `libopentone.so` 都不用加 C 依赖；代价是没有内存上限（见下）。
+- **调用方计时 + 丢弃 VM**，而不是只靠 `Interrupt`：`Interrupt` 只在执行字节码时生效，打断不了原生操作和正则回溯；调用方必须在 VM 线程之外按时返回。
+- **内存没有硬上限**：goja 不做分配计数，只靠响应 5 MB、结果条数、超时间接约束（实验里 `new Array(3e7).fill(0)` 约 1.6 GB）。这是已知风险，安装确认框会写明“第三方代码能占用本机资源”。
+- **能力不单独声明**：只看导出了哪些函数，避免“声明了却没实现”。
+
+## 改动时注意
+
+- 下载失败的错误码：插件错误实现 `provider.CodedError`，`sidecar/internal/download/errorcode.go:ClassifyError` 先看它（`not_found / vip_required / rate_limited / network` 原样，`plugin_timeout` 记为 `network`）。
+- 改界面文案：e2e 套件 `scripts/e2e/suites/plugins.mjs` 按文字与无障碍名称找元素（「添加音源」「从文件」「<名称> 的更多操作」「启用 <名称>」、对话框标题），要一起改。
+- 改工具：同步 `docs/TOOLS.md`、Go 的工具计数断言、契约快照 `tools_list_app.golden`、前端 `resultView.ts` / `agentStream.ts` 与它们的测试。
+
+- 升级 goja 要重跑 `go test -race ./internal/plugin`，尤其 `TestTimeoutsAndReuse`（打断、正则上限、栈上限）；规定固定到发布满两周的提交。
+- 加宿主接口：在 `installHost` 里加，并同步 `docs/PLUGIN-SPEC.md` 与 `docs/PLUGIN-API.md`；接口只增不改（`@api 1`）。
+- 新的“替插件取网络资源”的路径都要走 `netguard`（`provider.FetchClient` 或 `netguard.Client`），不能用 `http.DefaultClient`。

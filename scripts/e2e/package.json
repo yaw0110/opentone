@@ -1,0 +1,9 @@
+{
+  "name": "opentone-e2e",
+  "private": true,
+  "type": "module",
+  "description": "OpenTone 浏览器端到端测试（Playwright 双内核）。用法见 README.md",
+  "dependencies": {
+    "playwright": "1.65.1"
+  }
+}

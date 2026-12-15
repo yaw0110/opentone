@@ -1,0 +1,22 @@
+GET /api/config
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "autoConfirm": false,
+  "autoConfirmHours": 24,
+  "downloadDir": "<downloadDir>",
+  "downloadFormat": "original",
+  "embedLyrics": true,
+  "localFolders": [],
+  "mcp": {
+    "allowDownload": false,
+    "allowWrite": true,
+    "enabled": false
+  },
+  "mp3Bitrate": 320,
+  "platformOrder": null,
+  "platforms": null,
+  "writeLrc": true
+}

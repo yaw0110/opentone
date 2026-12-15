@@ -1,0 +1,18 @@
+GET /api/toplists?platform=qq
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+[
+  {
+    "cover": "",
+    "description": "",
+    "id": "top1",
+    "link": "",
+    "name": "Hot",
+    "play_count": 0,
+    "source": "qq",
+    "track_count": 0,
+    "update_frequency": ""
+  }
+]

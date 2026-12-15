@@ -1,0 +1,6 @@
+GET /api/library
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+[]

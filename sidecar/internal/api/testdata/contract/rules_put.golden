@@ -1,0 +1,54 @@
+PUT /api/rules/preset-short
+request-body:
+{
+  "action": "demote",
+  "conditions": [
+    {
+      "field": "duration",
+      "op": "lt",
+      "value": 60
+    }
+  ],
+  "enabled": false,
+  "match": "all",
+  "name": "时长少于 60 秒的片段"
+}
+
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "rules": [
+    {
+      "action": "demote",
+      "conditions": [
+        {
+          "field": "duration",
+          "op": "lt",
+          "value": 60
+        }
+      ],
+      "createdAt": "<createdAt>",
+      "enabled": false,
+      "id": "preset-short",
+      "match": "all",
+      "name": "时长少于 60 秒的片段"
+    },
+    {
+      "action": "hide",
+      "conditions": [
+        {
+          "field": "title",
+          "op": "contains",
+          "value": "DJ"
+        }
+      ],
+      "createdAt": "<createdAt>",
+      "enabled": true,
+      "id": "<id>",
+      "match": "any",
+      "name": "不要 DJ"
+    }
+  ]
+}

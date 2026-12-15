@@ -1,0 +1,50 @@
+name: ci
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: sidecar/go.mod
+          cache-dependency-path: sidecar/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Go test
+        working-directory: sidecar
+        run: go vet ./... && go test ./...
+      - name: Frontend test
+        working-directory: app
+        run: npm ci && npm test && npx vue-tsc --noEmit
+
+  sidecar-desktop:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: sidecar/go.mod
+          cache-dependency-path: sidecar/go.sum
+      - name: Build desktop sidecars
+        run: ./scripts/build-sidecar.sh desktop
+      - name: Verify artifacts
+        run: ./scripts/verify-sidecar-artifacts.sh desktop
+      - name: Upload sidecars
+        uses: actions/upload-artifact@v4
+        with:
+          name: opentone-sidecar-desktop
+          path: |
+            app/src-tauri/binaries/opentone-sidecar-aarch64-apple-darwin
+            app/src-tauri/binaries/opentone-sidecar-x86_64-apple-darwin
+            app/src-tauri/binaries/opentone-sidecar-x86_64-pc-windows-msvc.exe
+          if-no-files-found: error

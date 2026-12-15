@@ -1,0 +1,19 @@
+POST /api/match
+request-body:
+{
+  "song": {
+    "artist": "World",
+    "id": "1",
+    "name": "Hello",
+    "source": "qq"
+  }
+}
+
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "candidates": [],
+  "matchedAt": "<matchedAt>"
+}

@@ -1,0 +1,13 @@
+GET /api/agent/config
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "active": "",
+  "approval": "ask",
+  "baseURL": "",
+  "hasKey": false,
+  "model": "",
+  "services": []
+}

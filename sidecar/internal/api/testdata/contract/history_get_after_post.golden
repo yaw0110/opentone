@@ -1,0 +1,17 @@
+GET /api/history
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+[
+  {
+    "playedAt": "<playedAt>",
+    "plays": 1,
+    "song": {
+      "artist": "World",
+      "id": "1",
+      "name": "Hello",
+      "source": "qq"
+    }
+  }
+]

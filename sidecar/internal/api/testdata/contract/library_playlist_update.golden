@@ -1,0 +1,11 @@
+PUT /api/library/playlists/u1
+request-body:
+{
+  "name": "夜跑",
+  "sort": "artist"
+}
+
+---
+status: 204
+content-type: 
+---

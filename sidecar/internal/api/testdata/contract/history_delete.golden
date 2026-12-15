@@ -1,0 +1,5 @@
+DELETE /api/history
+---
+status: 204
+content-type: 
+---

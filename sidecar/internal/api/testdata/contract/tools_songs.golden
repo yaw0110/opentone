@@ -1,0 +1,18 @@
+POST /api/tools/songs
+request-body:
+{
+  "song_refs": [
+    "s_zzzzzzzzzzzz"
+  ]
+}
+
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "ok": true,
+  "songs": [
+    null
+  ]
+}

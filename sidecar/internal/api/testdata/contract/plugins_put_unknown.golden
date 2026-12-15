@@ -1,0 +1,14 @@
+PUT /api/plugins/nope
+request-body:
+{
+  "enabled": true
+}
+
+---
+status: 404
+content-type: application/json; charset=utf-8
+---
+{
+  "error": "not_found",
+  "message": "没有安装这个音源插件"
+}

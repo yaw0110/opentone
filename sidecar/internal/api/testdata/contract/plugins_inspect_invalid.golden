@@ -1,0 +1,14 @@
+POST /api/plugins/inspect
+request-body:
+{
+  "text": "module.exports = {}"
+}
+
+---
+status: 400
+content-type: application/json; charset=utf-8
+---
+{
+  "error": "invalid_plugin",
+  "message": "缺少 // ==OpenTonePlugin== … // ==/OpenTonePlugin== 注释头"
+}

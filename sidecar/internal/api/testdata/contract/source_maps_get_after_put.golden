@@ -1,0 +1,25 @@
+GET /api/source-maps
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "maps": [
+    {
+      "fromKey": "qq:1",
+      "fromSong": {
+        "artist": "World",
+        "id": "1",
+        "name": "Hello",
+        "source": "qq"
+      },
+      "toSong": {
+        "id": "9",
+        "name": "Hello",
+        "source": "kuwo"
+      },
+      "updatedAt": "<updatedAt>"
+    }
+  ],
+  "pending": []
+}

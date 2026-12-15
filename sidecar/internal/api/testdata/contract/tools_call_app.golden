@@ -1,0 +1,49 @@
+POST /api/tools/call
+request-body:
+{
+  "arguments": {},
+  "name": "list_platforms",
+  "source": "app"
+}
+
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "ok": true,
+  "result": {
+    "platforms": [
+      {
+        "caps": {
+          "album": true,
+          "download": true,
+          "lyrics": true,
+          "playlist": true,
+          "playlistCategory": true,
+          "playlistSearch": true,
+          "search": true,
+          "toplist": true,
+          "url": true
+        },
+        "id": "qq",
+        "name": "QQ"
+      },
+      {
+        "caps": {
+          "album": false,
+          "download": false,
+          "lyrics": false,
+          "playlist": false,
+          "playlistCategory": false,
+          "playlistSearch": false,
+          "search": true,
+          "toplist": false,
+          "url": false
+        },
+        "id": "kugou",
+        "name": "酷狗"
+      }
+    ]
+  }
+}

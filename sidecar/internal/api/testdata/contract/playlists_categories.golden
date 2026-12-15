@@ -1,0 +1,6 @@
+GET /api/playlists/categories?platform=qq
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+[]

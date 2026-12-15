@@ -1,0 +1,210 @@
+package mcpbridge
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestBridgeForwardAndFallback(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Token") != "sekret" {
+			http.Error(w, "unauthorized", 401)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		var head map[string]json.RawMessage
+		if json.Unmarshal(body, &head) != nil {
+			http.Error(w, "bad", 400)
+			return
+		}
+		if _, ok := head["id"]; !ok {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		var method string
+		_ = json.Unmarshal(head["method"], &method)
+		w.Header().Set("Content-Type", "application/json")
+		switch method {
+		case "initialize":
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":` + string(head["id"]) + `,"result":{"protocolVersion":"2025-11-25","serverInfo":{"name":"opentone","version":"0.2.1"}}}`))
+		case "tools/list":
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":` + string(head["id"]) + `,"result":{"tools":[{"name":"search_songs"}]}}`))
+		case "tools/call":
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":` + string(head["id"]) + `,"result":{"content":[{"type":"text","text":"ok"}]}}`))
+		default:
+			http.Error(w, "nope", 500)
+		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(cfg, []byte{}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rt := filepath.Join(dir, "mcp-runtime.json")
+	writeRT := func(pid int, url string) {
+		t.Helper()
+		raw, _ := json.Marshal(map[string]any{"url": url, "token": "sekret", "pid": pid})
+		if err := os.WriteFile(rt, append(raw, '\n'), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeRT(os.Getpid(), srv.URL)
+
+	in := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_songs","arguments":{"query":"晴天"}}}`,
+	}, "\n") + "\n"
+	var out, errw bytes.Buffer
+	if code := Run(strings.NewReader(in), &out, &errw, cfg); code != 0 {
+		t.Fatalf("exit %d stderr %s", code, errw.String())
+	}
+	lines := splitLines(out.String())
+	if len(lines) != 3 {
+		t.Fatalf("lines %d (notification must be silent)\n%s", len(lines), out.String())
+	}
+	if !strings.Contains(lines[0], `"protocolVersion":"2025-11-25"`) || !strings.Contains(lines[1], "search_songs") || !strings.Contains(lines[2], `"text":"ok"`) {
+		t.Fatalf("stdout %s", out.String())
+	}
+	for _, ln := range lines {
+		if strings.Contains(ln, "\n") {
+			t.Fatalf("embedded newline %q", ln)
+		}
+	}
+
+	if err := os.Remove(rt); err != nil {
+		t.Fatal(err)
+	}
+	var down bytes.Buffer
+	missing := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"Cursor","version":"1"}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_songs"}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+	}, "\n") + "\n"
+	if code := Run(strings.NewReader(missing), &down, &errw, cfg); code != 0 {
+		t.Fatal(code)
+	}
+	ml := splitLines(down.String())
+	if len(ml) != 3 {
+		t.Fatalf("fallback lines %d\n%s", len(ml), down.String())
+	}
+	if !strings.Contains(ml[0], `"protocolVersion":"2025-06-18"`) || !strings.Contains(ml[0], `"name":"opentone"`) {
+		t.Fatalf("init fallback %s", ml[0])
+	}
+	if !strings.Contains(ml[1], `"tools":[]`) {
+		t.Fatalf("list fallback %s", ml[1])
+	}
+	if !strings.Contains(ml[2], `"isError":true`) || !strings.Contains(ml[2], NotRunningText) {
+		t.Fatalf("call fallback %s", ml[2])
+	}
+
+	disabled := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"error":"mcp_disabled"}`))
+	}))
+	defer disabled.Close()
+	writeRT(os.Getpid(), disabled.URL)
+	var off bytes.Buffer
+	one := `{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"search_songs"}}` + "\n"
+	if code := Run(strings.NewReader(one), &off, &errw, cfg); code != 0 {
+		t.Fatal(code)
+	}
+	if !strings.Contains(off.String(), NotRunningText) {
+		t.Fatalf("disabled %s", off.String())
+	}
+
+	if !pidAlive(1 << 30) {
+		writeRT(1<<30, srv.URL)
+		var dead bytes.Buffer
+		if code := Run(strings.NewReader(one), &dead, &errw, cfg); code != 0 {
+			t.Fatal(code)
+		}
+		if !strings.Contains(dead.String(), NotRunningText) {
+			t.Fatalf("dead pid %s", dead.String())
+		}
+	}
+}
+
+func TestBridgeHTTPTimeoutCoversDelete(t *testing.T) {
+	// playlist.delete's agentOpTimeout is 70s. The client has to outlast that wait.
+		if HTTPTimeout < 100*time.Second || HTTPTimeout <= 70*time.Second {
+			t.Fatalf("HTTPTimeout %s", HTTPTimeout)
+		}
+}
+
+func TestBridgeTimeoutSaysNotResponding(t *testing.T) {
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+	}))
+	defer slow.Close()
+
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(cfg, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rt := filepath.Join(dir, "mcp-runtime.json")
+	writeRT := func(url string) {
+		t.Helper()
+		raw, err := json.Marshal(map[string]any{"url": url, "token": "sekret", "pid": os.Getpid()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(rt, append(raw, '\n'), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeRT(slow.URL)
+	client := &http.Client{Timeout: 40 * time.Millisecond}
+	line := []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"delete_playlist"}}`)
+	var out, errw bytes.Buffer
+	handleLine(client, &out, &errw, cfg, line)
+	if !strings.Contains(out.String(), NotRespondingText) || strings.Contains(out.String(), "没有运行") {
+		t.Fatalf("timeout stdout %s stderr %s", out.String(), errw.String())
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+	writeRT("http://" + addr)
+	out.Reset()
+	errw.Reset()
+	handleLine(client, &out, &errw, cfg, line)
+	if !strings.Contains(out.String(), NotRunningText) || strings.Contains(out.String(), NotRespondingText) {
+		t.Fatalf("refused stdout %s stderr %s", out.String(), errw.String())
+	}
+}
+
+func TestBridgeEOF(t *testing.T) {
+	var out, errw bytes.Buffer
+	if code := Run(strings.NewReader(""), &out, &errw, filepath.Join(t.TempDir(), "config.toml")); code != 0 || out.Len() != 0 {
+		t.Fatalf("eof code %d out %q", code, out.String())
+	}
+}
+
+func splitLines(s string) []string {
+	var out []string
+	for _, ln := range strings.Split(strings.TrimSpace(s), "\n") {
+		if ln != "" {
+			out = append(out, ln)
+		}
+	}
+	return out
+}

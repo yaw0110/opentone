@@ -1,0 +1,13 @@
+GET /api/tools?source=cli
+---
+status: 403
+content-type: application/json; charset=utf-8
+---
+{
+  "error": {
+    "code": "source_denied",
+    "hint": "",
+    "message": "浏览器里只能以 app 身份调用工具"
+  },
+  "ok": false
+}

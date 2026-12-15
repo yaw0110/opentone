@@ -1,0 +1,6 @@
+GET /api/playlists/search?platform=qq
+---
+status: 400
+content-type: text/plain; charset=utf-8
+---
+missing q

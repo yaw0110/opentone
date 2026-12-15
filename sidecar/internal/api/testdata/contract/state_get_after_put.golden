@@ -1,0 +1,8 @@
+GET /api/state/player
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "volume": 0.5
+}

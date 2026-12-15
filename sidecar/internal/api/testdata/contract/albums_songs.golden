@@ -1,0 +1,6 @@
+GET /api/albums/songs?platform=qq&id=alb1
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+[]

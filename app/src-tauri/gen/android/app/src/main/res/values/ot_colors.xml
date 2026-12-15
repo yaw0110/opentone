@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- warm-white page ground, as in app/src/styles/tokens.css -->
+    <color name="ot_ground">#FFF8F8F6</color>
+</resources>

@@ -1,0 +1,23 @@
+POST /api/rules
+request-body:
+{
+  "action": "hide",
+  "conditions": [
+    {
+      "field": "title",
+      "op": "regex",
+      "value": "("
+    }
+  ],
+  "enabled": true,
+  "match": "all",
+  "name": "坏正则"
+}
+
+---
+status: 400
+content-type: application/json; charset=utf-8
+---
+{
+  "reason": "正则表达式无效"
+}

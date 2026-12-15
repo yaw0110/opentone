@@ -1,0 +1,29 @@
+POST /api/library/playlists/u1/songs
+request-body:
+{
+  "songs": [
+    {
+      "artist": "World",
+      "id": "1",
+      "name": "Hello",
+      "source": "qq"
+    },
+    {
+      "artist": "World",
+      "id": "1",
+      "name": "Hello",
+      "source": "qq"
+    }
+  ]
+}
+
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "added": 1,
+  "skipped": [
+    "qq:1"
+  ]
+}

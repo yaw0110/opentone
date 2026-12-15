@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Go backend runs in-process and serves plain HTTP on 127.0.0.1 only.
+     Allow cleartext to the loopback address and nothing else (release builds
+     otherwise block it and every API call fails with "Failed to fetch"). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+</network-security-config>

@@ -1,0 +1,191 @@
+/*
+ * Design tokens. Every colour, radius, font and duration in the app comes from here; a theme is
+ * nothing but another set of values for these variables — never a selector that restyles a
+ * component.
+ *
+ * Fastctx's looks (its gui/src/design/tokens.css), the only two themes on every platform: bare
+ * :root is 暖白 (warm-white), [data-theme="ink-black"] is 墨黑; 跟随系统 picks one of them
+ * (stores/settings.ts). A warm paper for the content, the window and sidebar a shade below it on
+ * the desktop; cards and sheets a solid shade off the paper, never an outline; a terracotta
+ * accent (light grey in 墨黑); serif Latin with the system Hei for Chinese; 6/10/16 corners. Only
+ * floating things (sheets, menus, the player card, the composer) cast a shadow.
+ */
+:root {
+  color-scheme: light;
+  --bg: #f1efe9; /* window, sidebar */
+  --surface: #f8f8f6; /* content panel */
+  --raised: #ffffff; /* cards, menus, sheets, toasts */
+  --hover: rgba(60, 55, 40, 0.055);
+  --select: rgba(60, 55, 40, 0.095); /* selected row / tab / chip */
+  --press: var(--select);
+  --line: rgba(60, 55, 40, 0.06);
+  --line-2: rgba(60, 55, 40, 0.1); /* input and chip outlines */
+  --text: #0d0d0d;
+  --text-2: #797569;
+  --text-3: #9a968b;
+  --accent: #bf5d3a;
+  --accent-hover: #8f452b;
+  /* A chosen option (theme, choice row): a wash of the accent. */
+  --accent-soft: rgba(191, 93, 58, 0.16);
+  --on-accent: #f8f8f6;
+  --btn-bg: #bf5d3a; /* primary capsule */
+  --btn-fg: #f8f8f6;
+  --btn-hover: #8f452b;
+  --btn2-bg: rgba(60, 55, 40, 0.055); /* secondary capsule */
+  --btn2-hover: rgba(60, 55, 40, 0.095);
+  --danger: #c92626;
+  --danger-soft: rgba(201, 38, 38, 0.1);
+  --warn: #9a6d1a;
+  --ok: #1c9c1c;
+  --scrim: rgba(0, 0, 0, 0.38);
+  --shadow: 0 12px 36px rgba(60, 55, 40, 0.16), 0 2px 8px rgba(60, 55, 40, 0.1);
+  /* a small lift: a segmented control's thumb */
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.06);
+  --lift: 0 3px 12px rgba(0, 0, 0, 0.12); /* a cover lifting on hover */
+  --shadow-card: 0 6px 24px rgba(0, 0, 0, 0.14); /* floating cards: the phone player, the composer */
+  /* Fields, chips and cards are solid fills with no line (the line width tokens stay for the odd outline). */
+  --field-line-w: 0px;
+  --field-bg: rgba(60, 55, 40, 0.06);
+  --search-bg: rgba(60, 55, 40, 0.06);
+  --chip-bg: var(--btn2-bg);
+  --card-line-w: 0px;
+  --float-shadow: var(--shadow-card); /* the agent composer */
+  --lyric-now: #0d0d0d; /* the line being sung */
+  --bubble: #ecebe5; /* the user's messages in Agent mode */
+  --flash: color-mix(in srgb, var(--accent) 14%, transparent); /* rows an agent just changed */
+  --well: #f1efe9; /* inset panels: step details, code */
+
+  --r-s: 6px; /* controls */
+  --r-m: 10px; /* menus, dialogs */
+  --r-l: 16px; /* the composer, message bubbles */
+  --r-card: 12px; /* cards */
+  --r-panel: 16px; /* the big panels on the window */
+  --r-full: 999px;
+  --border-w: 1px;
+  --pad: 20px; /* inside a card */
+  --gap: 8px;
+
+  --font: "OT Serif", "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-display: var(--font); /* page titles */
+  --font-num: var(--font); /* durations, counts */
+  --fs-xs: 12px;
+  --fs-s: 13px;
+  --fs-body: 15px; /* App mode running text, song titles */
+  --fs-m: 15px;
+  --fs-chat: 15.5px; /* conversation text */
+  --fs-l: 17px; /* section titles */
+  --fs-xl: 22px;
+  --fs-title: 27px; /* page titles: large and light */
+  --fs-hero: 28px; /* Agent mode's empty-state title */
+  --fw-title: 600;
+
+  --fast: 120ms;
+  --slow: 200ms;
+  --enter: 260ms; /* things appearing: messages, steps, panels */
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --flash-ms: 2600ms; /* how long a changed row stays highlighted */
+  --toast-fade: 600ms; /* a toast fading out by itself; how long it stays is TOAST_MS in stores/toast.ts */
+
+  --chat-w: 760px; /* conversation column */
+  --topbar-h: 52px;
+
+  /* Agent mode's names from C2, now plain aliases of the shared tokens above. */
+  --ag-bg: var(--bg);
+  --ag-panel: var(--surface);
+  --ag-card: var(--raised);
+  --ag-line: var(--line);
+  --ag-hover: var(--hover);
+  --ag-select: var(--select);
+  --ag-text: var(--text);
+  --ag-text-2: var(--text-2);
+  --ag-text-3: var(--text-3);
+  --ag-btn-bg: var(--btn-bg);
+  --ag-btn-fg: var(--btn-fg);
+  --ag-btn-hover: var(--btn-hover);
+  --ag-btn2-bg: var(--btn2-bg);
+  --ag-btn2-hover: var(--btn2-hover);
+  --ag-r-card: var(--r-card);
+  --ag-r-panel: var(--r-panel);
+  --ag-pad: var(--pad);
+  --ag-gap: var(--gap);
+
+  --sidebar-w: 216px;
+  --player-h: 72px;
+  /* The whole strip the player takes at the bottom of the window; panels that stop above it use this. */
+  --player-zone: var(--player-h);
+  /* 0 on desktop. The phone floor (status bar) is applied only inside the 640px query in base.css. */
+  --safe-top: 0px;
+  --safe-right: 0px;
+  --safe-bottom: 0px;
+  --safe-left: 0px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --tab-h: 0px;
+}
+
+:root[data-theme="ink-black"] {
+  color-scheme: dark;
+  --bg: #141516; /* window and sidebar a shade off the paper (Fastctx's bg-sunken); the phone resets it below */
+  --surface: #0a0b0b;
+  --raised: #212121;
+  --hover: rgba(255, 255, 255, 0.065);
+  --select: rgba(255, 255, 255, 0.11);
+  --line: rgba(255, 255, 255, 0.08);
+  --line-2: rgba(255, 255, 255, 0.1);
+  --text: #fbfbfc;
+  --text-2: #aaaaab;
+  --text-3: #838484;
+  --accent: #c2c4c7;
+  --accent-hover: #dadce0;
+  --accent-soft: rgba(194, 196, 199, 0.2);
+  --on-accent: #0a0b0b;
+  --btn-bg: #fbfbfc;
+  --btn-fg: #0a0b0b;
+  --btn-hover: #dadce0;
+  --btn2-bg: rgba(255, 255, 255, 0.065);
+  --btn2-hover: rgba(255, 255, 255, 0.11);
+  --danger: #c96a6a;
+  --danger-soft: rgba(201, 106, 106, 0.16);
+  --warn: #d4a85a;
+  --ok: #7cb27c;
+  --shadow: 0 12px 36px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4);
+  --shadow-card: 0 6px 24px rgba(0, 0, 0, 0.5);
+  --lift: 0 3px 12px rgba(0, 0, 0, 0.5);
+  --lyric-now: #fbfbfc;
+  --bubble: #1a1b1c;
+  --well: #141516;
+  --field-bg: rgba(0, 0, 0, 0.35);
+  --search-bg: rgba(255, 255, 255, 0.065);
+}
+
+/* Phone: one paper for everything, the drawer included (base.css's 640px breakpoint). */
+@media (max-width: 640px) {
+  :root {
+    --bg: #f8f8f6;
+  }
+  :root[data-theme="ink-black"] {
+    --bg: #0a0b0b;
+  }
+}
+
+/*
+ * Agent mode used to remap the base tokens onto its own --ag-* set here. Since C4 the base
+ * tokens carry those values for the whole app, so this scope sets nothing that matters; the
+ * class stays on the Agent shell as a hook.
+ */
+.agent-scope {
+  --agent-scope: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --fast: 0ms;
+    --slow: 0ms;
+    --enter: 0ms;
+    --flash-ms: 1ms;
+    --toast-fade: 0ms;
+  }
+}

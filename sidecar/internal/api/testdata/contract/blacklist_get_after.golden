@@ -1,0 +1,18 @@
+GET /api/blacklist
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "keywords": [
+    "伴奏"
+  ],
+  "songs": [
+    {
+      "artist": "World",
+      "id": "1",
+      "name": "Hello",
+      "source": "qq"
+    }
+  ]
+}

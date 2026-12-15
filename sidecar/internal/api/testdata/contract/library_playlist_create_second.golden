@@ -1,0 +1,22 @@
+POST /api/library/playlists
+request-body:
+{
+  "createdAt": "<createdAt>",
+  "id": "u1",
+  "name": "跑步",
+  "sort": "name"
+}
+
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "createdAt": "<createdAt>",
+  "createdBy": "user",
+  "id": "u1",
+  "name": "跑步",
+  "songs": [],
+  "sort": "name",
+  "updatedBy": "user"
+}

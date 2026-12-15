@@ -1,0 +1,39 @@
+GET /api/platforms
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+[
+  {
+    "caps": {
+      "album": true,
+      "download": true,
+      "lyrics": true,
+      "playlist": true,
+      "playlistCategory": true,
+      "playlistSearch": true,
+      "search": true,
+      "toplist": true,
+      "url": true
+    },
+    "defaultEnabled": true,
+    "id": "qq",
+    "name": "QQ"
+  },
+  {
+    "caps": {
+      "album": false,
+      "download": false,
+      "lyrics": false,
+      "playlist": false,
+      "playlistCategory": false,
+      "playlistSearch": false,
+      "search": true,
+      "toplist": false,
+      "url": false
+    },
+    "defaultEnabled": true,
+    "id": "kugou",
+    "name": "酷狗"
+  }
+]

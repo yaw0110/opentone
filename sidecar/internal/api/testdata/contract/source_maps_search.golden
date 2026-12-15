@@ -1,0 +1,34 @@
+GET /api/source-maps/search?q=hello
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "items": [
+    {
+      "fromKey": "qq:1",
+      "fromSong": {
+        "album": "",
+        "album_id": "",
+        "artist": "World",
+        "bitrate": 0,
+        "cover": "",
+        "duration": 0,
+        "ext": "",
+        "extra": {
+          "playable": "false"
+        },
+        "id": "1",
+        "link": "",
+        "name": "Hello",
+        "platform": "qq",
+        "playable": false,
+        "size": 0,
+        "source": "qq",
+        "url": "",
+        "vip": false
+      },
+      "state": "pending"
+    }
+  ]
+}

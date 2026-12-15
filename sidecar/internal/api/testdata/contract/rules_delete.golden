@@ -1,0 +1,24 @@
+DELETE /api/rules/preset-short
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "rules": [
+    {
+      "action": "hide",
+      "conditions": [
+        {
+          "field": "title",
+          "op": "contains",
+          "value": "DJ"
+        }
+      ],
+      "createdAt": "<createdAt>",
+      "enabled": true,
+      "id": "<id>",
+      "match": "any",
+      "name": "不要 DJ"
+    }
+  ]
+}

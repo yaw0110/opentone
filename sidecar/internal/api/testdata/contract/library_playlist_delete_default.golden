@@ -1,0 +1,6 @@
+DELETE /api/library/playlists/default
+---
+status: 409
+content-type: text/plain; charset=utf-8
+---
+默认歌单不能删除

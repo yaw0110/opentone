@@ -1,0 +1,25 @@
+GET /api/toplists/songs?platform=qq&id=top1
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+[
+  {
+    "album": "",
+    "album_id": "",
+    "artist": "World",
+    "bitrate": 0,
+    "cover": "",
+    "duration": 0,
+    "ext": "",
+    "id": "1",
+    "link": "",
+    "name": "Hello",
+    "platform": "qq",
+    "playable": true,
+    "size": 0,
+    "source": "qq",
+    "url": "",
+    "vip": false
+  }
+]

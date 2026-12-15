@@ -1,0 +1,8 @@
+GET /api/plugins
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "plugins": []
+}

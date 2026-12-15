@@ -1,0 +1,19 @@
+POST /api/agent/sessions/nope/notes
+request-body:
+{
+  "kind": "chat",
+  "text": "hi"
+}
+
+---
+status: 400
+content-type: application/json; charset=utf-8
+---
+{
+  "error": {
+    "code": "invalid_args",
+    "hint": "",
+    "message": "kind 只能是 card_action 或 undo"
+  },
+  "ok": false
+}

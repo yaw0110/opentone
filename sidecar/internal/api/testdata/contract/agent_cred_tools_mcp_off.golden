@@ -1,0 +1,14 @@
+POST /api/tools/call
+request-body:
+{
+  "name": "list_platforms",
+  "source": "cli"
+}
+
+---
+status: 403
+content-type: application/json; charset=utf-8
+---
+{
+  "error": "mcp_disabled"
+}

@@ -1,0 +1,38 @@
+GET /api/library
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+[
+  {
+    "createdAt": "<createdAt>",
+    "createdBy": "user",
+    "id": "default",
+    "name": "我的歌单",
+    "songs": [
+      {
+        "artist": "World",
+        "id": "1",
+        "name": "Hello",
+        "source": "qq"
+      }
+    ],
+    "updatedBy": "user"
+  },
+  {
+    "createdAt": "<createdAt>",
+    "createdBy": "user",
+    "id": "u1",
+    "name": "夜跑",
+    "songs": [
+      {
+        "artist": "World",
+        "id": "1",
+        "name": "Hello",
+        "source": "qq"
+      }
+    ],
+    "sort": "artist",
+    "updatedBy": "user"
+  }
+]

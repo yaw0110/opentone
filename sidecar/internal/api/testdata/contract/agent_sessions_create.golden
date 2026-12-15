@@ -1,0 +1,17 @@
+POST /api/agent/sessions
+request-body:
+{
+  "title": "测试"
+}
+
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "createdAt": "<createdAt>",
+  "id": "<id>",
+  "running": false,
+  "title": "测试",
+  "updatedAt": "<updatedAt>"
+}

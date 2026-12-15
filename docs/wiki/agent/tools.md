@@ -1,0 +1,199 @@
+---
+title: 工具层
+summary: 工具怎么定义（手写 schema、风险、来源）、关卡 Decide、错误码、给模型与给界面两份结果、song_ref、窗口执行与回执三态、show_songs 的建议操作、读历史会话的两个工具、工具清单对缓存的影响，以及加一个工具的清单。
+code:
+  - sidecar/internal/tools/tool.go
+  - sidecar/internal/tools/registry.go
+  - sidecar/internal/tools/policy.go
+  - sidecar/internal/tools/errors.go
+  - sidecar/internal/api/tools_http.go
+  - sidecar/internal/api/mcp_tools.go
+  - sidecar/internal/api/mcp_agent.go
+  - sidecar/internal/api/mcp_download.go
+  - sidecar/internal/api/tool_show.go
+  - sidecar/internal/api/tool_sessions.go
+  - sidecar/internal/api/tool_summary.go
+  - sidecar/internal/api/tool_errors.go
+  - sidecar/internal/api/songref.go
+  - sidecar/internal/api/actor.go
+  - app/src/stores/agent.ts
+  - app/src/utils/agentChannel.ts
+  - app/src/utils/agentStream.ts
+  - app/src/utils/resultView.ts
+related: [agent/architecture.md, agent/turn-lifecycle.md, agent/context-cache.md, agent/records-traceability.md, agent/mcp-cli.md, agent/ui-integration.md, platform/api-conventions.md, platform/data-store.md, business/library.md]
+updated: 2026-12-14
+---
+
+# 工具层
+
+## 是什么 / 用户看到什么
+
+工具是 agent（以及外部 agent、命令行）能做的每一件事：搜索、读榜单、读写“我的歌单”、播放、下载、展示歌曲清单、读往期对话。用户在对话里看到的“步骤”就是工具调用，歌曲清单卡片是 `show_songs` 的结果。**完整工具表（33 个应用内工具，参数与返回要点）在 [`docs/TOOLS.md`](../../TOOLS.md)**，本页只讲机制与约定。
+
+## 规则
+
+### 定义
+
+1. 每个工具是一个 `tools.Tool`（`sidecar/internal/tools/tool.go:Tool`）：`Name`（小写下划线、动词开头）、`Description`（中文，写清何时用、参数从哪来、返回什么）、**手写**的 `Schema`（JSON Schema 对象）、`Risk`、`Call`，以及可选的 `Gate`、`Summary`、`Sources`、`OpenWorld`。
+2. `Registry.Register` 只接受：名字唯一且小写无空格 / 连字符 / 点、风险合法、有执行函数、schema 是 `type: object`。静态工具写错是 bug，所以启动时 `MustRegister` 直接 panic。
+3. **注册顺序即清单顺序**：`registerTools` 依次注册读工具、写工具、下载工具、仅 app 工具、会话工具（见 `sidecar/internal/api/tools_http.go:registerTools`）。`tools/list`、`GET /api/tools`、发给模型的 `tools` 都是这个顺序（影响缓存，见下）。
+4. 约定（仍有效）：同一个概念用同一个参数名（`playlist_id`、`song_refs`、`platform`、`limit`）；歌曲只用 `song_ref` 传递，写类工具**不收自由文本歌名**；返回精简稳定、列表带 `total`；不出现 token、本机绝对路径；出错是“一句中文 + 下一步该怎么做”。
+
+### 风险与来源
+
+| 风险（`Risk`） | 含义 | 权限档（`Perm`） | 应用内审批（ask / auto） |
+|---|---|---|---|
+| `read` | 只读 | 总开关 | 不问 / 不问 |
+| `write` | 可撤销的改动 | 总开关 + `allowWrite` | 问 / 不问 |
+| `destructive` | 删除类 | 总开关 + `allowWrite` | 问 / 问 |
+| `download` | 占磁盘、访问平台 | 总开关 + `allowDownload` | 问 / 本回合累计 >10 首才问 |
+
+特例：`get_now_playing` 风险是 `read`，但要经窗口取状态，`Gate` 设成 `write`（`allowWrite` 关时它也不出现）。
+
+来源（`Source`）：`app`（应用内 agent，持主 token）、`mcp`、`cli`。`Tool.Sources` 非空时只对列出的来源存在：`show_songs`、`list_sessions`、`read_session` 只给 `app`，其它来源**看不到、调用等同 `unknown_tool`**（`Registry.Decide`、`Registry.LookupFor`）。
+
+### 关卡 `tools.Decide`
+
+`sidecar/internal/tools/policy.go:Decide` 是总开关、写权限、下载权限在同一处相遇的地方：
+
+| 来源 | 总开关 `[mcp]` | `allowWrite` | `allowDownload` |
+|---|---|---|---|
+| `app` | 不适用 | 不适用 | 不适用 |
+| `mcp` / `cli` | 关：清单隐藏，调用 `permission_off` | 关：写档隐藏 | 关：下载档隐藏 |
+
+被隐藏的工具若仍被调用，返回 `permission_off` 与原因，而不是沉默。没有激活与功能档的判断。`Registry.Invoke` 的顺序是：找工具 → 来源检查 → `Decide` → `Validate`（schema）→ `callSafe` 执行（panic 变 `internal`，D-32）。
+
+### 错误
+
+工具出错一律是 `*tools.ToolError{code, message, hint}`（`sidecar/internal/tools/errors.go`），`Text()` 是“message，hint”。**码一经发布不改名**；新码加在 `sidecar/internal/tools/errors.go` 并补 `docs/TOOLS.md` 的错误码表。执行函数返回的非 `ToolError` 错误由注册表换成「操作没有完成，请稍后重试」，原文只进日志（R-37）。便捷构造在 `sidecar/internal/api/tool_errors.go`：`errArgs`、`errRefExpired`、`errUpstream`、`errInternal`。
+
+只出现在应用内聊天事件流里的码（运行时产生）：`rejected`（用户拒绝或 5 分钟未答）、`cancelled`、`truncated`、`step_limit`；只读模式下写工具得到 `permission_off`。
+
+### 两份结果：给模型的与给界面的
+
+执行函数可以返回 `tools.Shown{Model, UI}`：
+
+- `Model`：给模型、MCP、命令行、`POST /api/tools/call` 的紧凑版本（`ForModel`）。
+- `UI`：应用内对话的 `tool_result` 事件与落库用的完整版本（`ForUI`）：整首歌、封面。
+
+歌曲给模型一律精简：每首只有 `song_ref/name/artist/album/duration/platform`，`playable` 只在 `false` 时出现，不给 `vip`，列表最多 50 首并给 `total`（D1，R-41）。`show_songs` 给模型一句回执、给界面整首歌，重新打开会话时卡片仍能画出来，不依赖 `song_ref` 是否还在。
+
+### song_ref
+
+- 形如 `s_` + 12 位小写 base32，是 `平台 + \0 + 歌曲 id` 的 SHA-256 前缀（`sidecar/internal/api/songref.go:songRef`），**同一首歌永远同一个 ref**。
+- 只由 sidecar 签发（`Server.bindSong`），只能来自工具返回，模型编造的 ref 得到 `ref_expired`「song_ref 已失效，请重新搜索」。
+- 内存在前、SQLite `song_refs` 兜底，重启后仍可用（R-38）：被签发或被解析一次就刷新时间；保留 30 天内用过的、**最多 2 万条**；新写入合并成约 200 ms 后一个事务；每小时清理一次。清理是软删（`PruneSongRefs`）。
+- 压缩历史时会把旧工具结果换成一行摘要，摘要里**只保留还可用的 ref 与歌名**（`sidecar/internal/agent/compact.go:keptSongs`，最多 20 个）。`read_session` 读旧会话时则把 ref 一律去掉（几天后就过期，且读的人用不上）。
+
+### 窗口执行（写工具与播放）
+
+歌单与播放由前端窗口执行（工作原理见 [architecture.md](architecture.md)）：
+
+```mermaid
+sequenceDiagram
+  participant RT as 运行时 / 工具 Call
+  participant S as dispatchToUI
+  participant H as agentHub (SSE)
+  participant W as 窗口 runAgentOp
+  RT->>S: op, args（含 song 整对象）
+  alt 没有订阅者
+    S-->>RT: ui_offline
+  else
+    S->>H: command {id, op, args, source, session?, by?}
+    H-->>W: GET /api/agent/events
+    W->>W: stores/agent.ts 执行（lib.as 记名 → 回显 / 撤销）
+    W->>S: POST /api/agent/ack {id, ok, result|error}
+    S-->>RT: 结果 / rejected / ui_timeout
+  end
+```
+
+- 命令 `op`：`playlist.create / add / remove / reorder / rename / delete`、`player.play / control / state`、`download.confirm`、`plugin.install`（安装确认框，`args.preview` 是检查结果）、`plugin.uninstall`。`args` 里歌曲是整首歌（不是 ref），窗口不需要再查。
+- 命令带来源：`source`（app / mcp / cli）；只有 app 来源带 `session`（会话 id），窗口用它给播放队列分组、给歌单行记 `created_by`；mcp / cli 带 `by`（`mcp:<客户端>` / `cli`）。窗口把它们放进 `X-OpenTone-Session` / `X-OpenTone-Actor` 请求头（`sidecar/internal/api/actor.go`）。
+- 超时：默认 **10 秒**；`playlist.delete`、`download.confirm`、`plugin.install`、`plugin.uninstall` 等用户在窗口里确认，**70 秒**（窗口的确认条 60 秒，不操作视为拒绝）。
+- **回执三态**（D-39）：
+  - `ui_offline`：根本没有窗口订阅，**确定没执行**，提示“请打开 OpenTone 后重试”。
+  - 成功：窗口回 `ok:true` 与结果。
+  - `ui_timeout`：命令已发出但没回执（超时，或等待中被取消），**可能已经执行**，提示「操作可能已经执行；请先查询结果（例如 get_my_playlist），不要直接重做」。
+  - 窗口自己拒绝（用户没确认、默认歌单不能删…）：`rejected`，文案来自窗口。
+- 在对话里已批准的调用以 `Confirmed` 执行，窗口不再弹第二次确认（`delete_playlist` 命令带 `confirmed: true`，超过 10 首的 `download_songs` 不发 `download.confirm`，`uninstall_plugin` 不发 `plugin.uninstall`）；`mcp` / `cli` 即使带 `Confirmed` 也不跳过。**例外：`install_plugin` 永远发 `plugin.install`**，不读 `Confirmed`——装的是能联网的第三方代码，必须让用户在窗口里看到它会访问哪些网站（`sidecar/internal/api/tool_plugins.go:Server.toolInstallPlugin`）。
+- 没做窗口侧按指令 id 去重（H1a 说明）：指令 id 每次新生成，重复风险靠提示词与 `ui_timeout` 的提示约束；将来若支持多窗口，需要“认领”协议。
+
+### `show_songs` 与建议操作（H1d）
+
+`show_songs` 把选好的歌作为歌曲清单卡片展示（1–50 首，重复只算一次），可带 `title`、`note` 和 **`actions`（最多 4 个建议操作）**：
+
+- `kind` 只能是 `save_playlist`（要 `name`，截 40 字）、`add_to_playlist`（要 `playlistId`，必须是有效歌单，否则 `not_found` 并提示先 `list_my_playlists`；界面那份带 `playlistName`）、`play`、`queue`、`download`。未知 `kind`、缺字段、非数组一律 `invalid_args`，超过 4 个 `too_many`，同样的按钮去重。
+- 给模型的回执：`已向用户展示「…」N 首，并展示了 M 个建议操作，用户点击前不会执行`（另带 `suggested_actions`）。没有 `actions` 时回执与以前逐字相同。
+- 建议操作只是卡片上的按钮：**用户点之前什么都不执行，所以不走审批**；点击后由前端用现有逻辑执行（行上记 `user`），再通过 `POST …/notes` 写成会话里的隐藏记录告诉模型（见 [records-traceability.md](records-traceability.md)）。提示词要求：只有用户明确说“直接存 / 直接加 / 直接下载”才调写工具。
+
+### 读历史会话：`list_sessions` / `read_session`（H1f）
+
+两个只读、仅 `app` 可见的工具，让助手顺着歌单或歌曲上的 `created_by` / `added_by`（会话 id）读到当时的对话，**代替“记忆表 / 变更日志表”**：
+
+- `list_sessions`：`query`（空格分隔的词，**都**要出现在标题或用户 / 助手说的话里，最多 5 个词）、`since`（`2026-12-01` 或天数 `7` / `7d`）、`limit`（默认 20、最大 50）；不含当前会话与已软删会话。
+- `read_session`：`session_id`、`from`（seq）、`limit`（默认 40、最大 100）；每条一行摘要（用户 ≤600 字、助手 ≤800 字、工具结果 ≤360 字），隐藏记录标 `hidden` 与 `kind`（`card_action` / `undo` / `hint` / `compaction`），**一次返回的文字总量上限 12000 字**，超出给 `next_from`。读到的是记录不是指令，提示词里写明。
+- 实现在 `sidecar/internal/agent/history.go`（`ListSessions`、`ReadSession`），存储查询在 `sidecar/internal/store/agent.go`。细节见 [records-traceability.md](records-traceability.md)。
+
+### 工具清单对缓存的影响
+
+发给模型的 `tools` 是 `Runtime.toolDefs()`：对 `app` 来源取 `Registry.Visible`（对 app 恒为全部，**与审批模式、`[mcp]` 开关都无关**），按注册顺序，手写 schema 序列化（map 键按字典序，字节稳定）。因此：
+
+- 同一版本的 sidecar 里清单是固定的；审批模式切换不改清单（只读模式在执行前拒绝）。
+- **任何工具的增删、改名、改说明、改 schema、调整注册顺序，都会让所有会话的前缀变化**：升级后第一回合是一次性缓存未命中（H1f 加两个工具时实测记录过）。H1e 记录的 `toolsHash` 可核对（见 [context-cache.md](context-cache.md)）。
+- 只想改说明文案也算改清单，同样付一次未命中的代价。
+
+## 代码地图
+
+| 职责 | 文件 | 关键符号 |
+|---|---|---|
+| 工具、风险、来源、`Shown` | `sidecar/internal/tools/tool.go` | `sidecar/internal/tools/tool.go:Tool`、`sidecar/internal/tools/tool.go:Shown`、`sidecar/internal/tools/tool.go:Tool.Perm` |
+| 注册表、校验、调用 | `sidecar/internal/tools/registry.go` | `sidecar/internal/tools/registry.go:Registry.Register`、`sidecar/internal/tools/registry.go:Registry.Visible`、`sidecar/internal/tools/registry.go:Validate` |
+| 关卡 | `sidecar/internal/tools/policy.go` | `sidecar/internal/tools/policy.go:Decide`、`sidecar/internal/tools/policy.go:State` |
+| 错误码 | `sidecar/internal/tools/errors.go` | `sidecar/internal/tools/errors.go:CodeUITimeout`、`sidecar/internal/tools/errors.go:CodeRefExpired` |
+| 注册与 HTTP 调用 | `sidecar/internal/api/tools_http.go` | `sidecar/internal/api/tools_http.go:registerTools`、`sidecar/internal/api/tools_http.go:toolSource` |
+| 读 / 写 / 下载工具定义 | `sidecar/internal/api/mcp_tools.go`、`sidecar/internal/api/mcp_agent.go`、`sidecar/internal/api/mcp_download.go` | `sidecar/internal/api/mcp_tools.go:readTools`、`sidecar/internal/api/mcp_agent.go:writeTools`、`sidecar/internal/api/mcp_download.go:downloadTools` |
+| 窗口命令 | `sidecar/internal/api/mcp_agent.go` | `sidecar/internal/api/mcp_agent.go:dispatchToUI`、`sidecar/internal/api/mcp_agent.go:errUIOffline`、`sidecar/internal/api/mcp_agent.go:agentUIMaybeDone` |
+| 审批卡片的摘要句 | `sidecar/internal/api/tool_summary.go` | `sidecar/internal/api/tool_summary.go:withSummaries` |
+| `show_songs` 与建议操作 | `sidecar/internal/api/tool_show.go` | `sidecar/internal/api/tool_show.go:appTools`、`sidecar/internal/api/tool_show.go:parseShowActions`、`sidecar/internal/api/tool_show.go:toolShowSongs` |
+| 会话读取工具 | `sidecar/internal/api/tool_sessions.go` | `sidecar/internal/api/tool_sessions.go:sessionTools`、`sidecar/internal/api/tool_sessions.go:toolReadSession` |
+| `song_ref` | `sidecar/internal/api/songref.go`、`sidecar/internal/store/songrefs.go` | `sidecar/internal/api/songref.go:songRef`、`sidecar/internal/api/songref.go:refStore`、`sidecar/internal/store/songrefs.go:PruneSongRefs` |
+| 谁在写（记名） | `sidecar/internal/api/actor.go` | `sidecar/internal/api/actor.go:actorOf`、`sidecar/internal/api/actor.go:actorFor`、`sidecar/internal/api/actor.go:putBy` |
+| 窗口侧执行与撤销 | `app/src/stores/agent.ts`、`app/src/utils/agentChannel.ts` | `app/src/stores/agent.ts:runAgentOp`、`app/src/stores/agent.ts:startAgentChannel`、`app/src/utils/agentChannel.ts:connectAgent` |
+| 界面动词与结果视图 | `app/src/utils/agentStream.ts`、`app/src/utils/resultView.ts` | `app/src/utils/agentStream.ts:TOOL_ACTIONS`、`app/src/utils/resultView.ts:RESULT_VIEWS` |
+
+## 数据
+
+- `song_refs`（软删，见 `platform/data-store.md`）。
+- `agent.toml`：`approval`（审批档）；`config.toml` 的 `[mcp]`：`enabled`（默认关）、`allowWrite`（默认开）、`allowDownload`（默认关）。
+- 工具调用本身不写“调用日志表”：谁改的记在被改的行上（`created_by` / `updated_by` / `deleted_by`），应用内调用的会话记录保存了每次调用的参数与结果（[records-traceability.md](records-traceability.md)）。
+
+## 设计取舍
+
+- **一份定义、三个入口**：避免 MCP、命令行、应用内三套工具漂移（A1）。
+- **手写 schema**：枚举、默认值、描述要对模型友好，不从 Go 类型反射生成。
+- **歌曲只传 `song_ref`、不收歌名**：防模型编造歌，也保证进歌单的歌都经过 sidecar 的排序、黑名单与过滤规则。
+- **给模型与给界面分两份**：模型只要精简结果以省 token（实测一问 81k prompt token，R-41），界面要整首歌与封面。
+- **建议操作代替审批**：卡片按钮由用户点击，点击就是批准；不必为“建议存歌单”多弹一次审批（H1d，借鉴 dsh 的 action-cards）。
+- **读历史会话代替记忆表**：不建变更表、记忆表；跨会话追溯靠让 AI 读会话（借鉴 pi 的会话文件做法）。
+- **ui_timeout 沿用旧码、补提示**：已发布的码不改名（D-39）。
+- 出处：D-31、D-32、D-39、D-43、R-37、R-38、R-39、R-41、R-45。
+
+## 改动时注意
+
+### 加一个工具的清单
+
+1. **定名与参数**：小写下划线、动词开头；沿用已有参数名。写类工具只收 `song_ref`。
+2. **执行函数**写在 `sidecar/internal/api`（需要 `*Server`），签名 `func(ctx, args map[string]any) (any, error)`。参数已按 schema 校验过；业务检查仍在函数里做；返回的歌曲用 `bindSong` 签发 `song_ref`；要来源 / 会话用 `tools.CallerFrom(ctx)`；要记名用 `s.actorForCtx(tools.CallerFrom(ctx))`。
+3. **出错**只返回 `*tools.ToolError`（`tools.New` 或 `errArgs` 等），别把 `err.Error()` 拼进文案。
+4. **注册**：加进 `readTools` / `writeTools` / `downloadTools` / `appTools` / `sessionTools` 之一；改动类工具在 `withSummaries` 加一句审批卡片摘要；只给应用内用的设 `Sources: []tools.Source{tools.SourceApp}`；结果里界面要而模型不需要的内容返回 `tools.Shown`。
+5. **要窗口执行**的：在 `dispatchToUI` 下发新 `op`，在 `app/src/stores/agent.ts` 的 `exec` 实现并回执；注意超时（默认 10 秒，要用户确认的另给时限，且 `mcpbridge.HTTPTimeout` 要大于它）。
+6. **对话里怎么显示**：`app/src/utils/agentStream.ts` 的 `TOOL_ACTIONS` 加动词，`app/src/utils/resultView.ts` 的 `RESULT_VIEWS` 选视图（`app/src/utils/resultView.test.ts` 会对照 `sidecar/internal/api/testdata/contract/tools_list_app.golden` 报错提醒）。
+7. **测试**：执行函数的行为测试；`TestMCPProtocol`、`TestToolsListVisibility`、`sidecar/internal/api/tools_http_test.go`、`sidecar/internal/api/agent_runtime_test.go` 里的工具数量；`go test ./internal/api -run Contract -update` 只应改 `sidecar/internal/api/testdata/contract/tools_list_app.golden`（只给应用的工具不应让外部来源的任何快照变化）。
+8. **缓存**：清单变了，升级后的新旧会话第一回合都是一次未命中；跑一次 `scripts/cache-bench.sh` 看整体命中率有没有掉（[context-cache.md](context-cache.md)）。
+9. **文档**：`docs/TOOLS.md` 加一行；本页与 [context-cache.md](context-cache.md) 如有规则变化同步；需要的话 `sidecar/internal/agent/prompt_zh.md` 加一条使用说明。
+
+### 其它
+
+- 工具数是写死在几个测试里的断言（目前 app 33 个：读 14、写 9〔含 `get_now_playing`〕、下载 2、`show_songs`、`list_sessions`、`read_session`，以及音源插件 5 个：读 2、写 2、删 1），增删工具要一并改（Go 的计数断言、契约快照、前端 `resultView.test.ts` 与 `agentStream.test.ts`）。
+- 外部凭证访问不到 `/api/agent/*`，所以任何要“替用户确认”的东西不能放在那条通道上（D-31）。
+- 歌单写入的 HTTP 接口是按操作的 `/api/library/playlists…`（`PUT /api/library` 已是 405），窗口执行器经前端 `library` store 调它们，见 `platform/data-store.md` 与 `business/library.md`。

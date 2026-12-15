@@ -1,0 +1,7 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Base application theme. -->
+    <style name="Theme.opentone" parent="Theme.Material3.DayNight.NoActionBar">
+        <!-- Fastctx's warm paper behind the page until it paints (warm-white / ink-black). -->
+        <item name="android:windowBackground">@color/ot_ground</item>
+    </style>
+</resources>

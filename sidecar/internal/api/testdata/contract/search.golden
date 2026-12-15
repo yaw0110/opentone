@@ -1,0 +1,55 @@
+GET /api/search?q=test&platforms=qq,kugou&limit=5
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "rank": {
+    "groups": [
+      [
+        0
+      ]
+    ],
+    "order": [
+      [
+        "qq",
+        0
+      ]
+    ]
+  },
+  "results": [
+    {
+      "error": "",
+      "hasMore": false,
+      "ms": "<ms>",
+      "platform": "qq",
+      "songs": [
+        {
+          "album": "",
+          "album_id": "",
+          "artist": "World",
+          "bitrate": 0,
+          "cover": "",
+          "duration": 0,
+          "ext": "",
+          "id": "1",
+          "link": "",
+          "name": "Hello",
+          "platform": "qq",
+          "playable": true,
+          "size": 0,
+          "source": "qq",
+          "url": "",
+          "vip": false
+        }
+      ]
+    },
+    {
+      "error": "boom",
+      "hasMore": false,
+      "ms": "<ms>",
+      "platform": "kugou",
+      "songs": []
+    }
+  ]
+}

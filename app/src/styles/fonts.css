@@ -1,0 +1,24 @@
+/*
+ * The Fastctx-style themes (warm-white / ink-black in tokens.css) read in IBM Plex
+ * Serif for Latin (SIL OFL 1.1, licence beside the files) and the system's Hei face for Chinese:
+ * a Song face's hairline horizontals break up at phone sizes. Only Latin ranges are claimed, so
+ * CJK falls through to the next family in --font. Both real weights ship, so 600 is never faked.
+ */
+@font-face {
+  font-family: "OT Serif";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/ibm-plex-serif/IBMPlexSerif-400.woff2") format("woff2");
+  unicode-range: U+0000-024F, U+1E00-1EFF, U+2000-206F, U+2070-209F, U+20A0-20CF, U+2100-214F, U+2190-21FF,
+    U+2200-22FF;
+}
+@font-face {
+  font-family: "OT Serif";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("./fonts/ibm-plex-serif/IBMPlexSerif-600.woff2") format("woff2");
+  unicode-range: U+0000-024F, U+1E00-1EFF, U+2000-206F, U+2070-209F, U+20A0-20CF, U+2100-214F, U+2190-21FF,
+    U+2200-22FF;
+}

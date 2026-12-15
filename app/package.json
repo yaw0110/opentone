@@ -1,0 +1,37 @@
+{
+  "name": "opentone",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "prepare:sidecar": "bash ../scripts/build-sidecar.sh host",
+    "prepare:sidecar:desktop": "bash ../scripts/build-sidecar.sh desktop",
+    "verify:sidecar": "bash ../scripts/verify-sidecar-artifacts.sh host",
+    "verify:sidecar:desktop": "bash ../scripts/verify-sidecar-artifacts.sh desktop",
+    "prepare:mobile-lib": "bash ../scripts/build-mobile-lib.sh host",
+    "prepare:mobile-lib:android": "bash ../scripts/build-mobile-lib.sh android",
+    "sync:android-jni": "bash ../scripts/sync-android-jni.sh",
+    "build": "vue-tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@tauri-apps/plugin-notification": "^2.8.1",
+    "@tauri-apps/plugin-opener": "^2",
+    "pinia": "^4.1.0",
+    "vue": "^3.5.13",
+    "vue-router": "^5.6.1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2",
+    "@vitejs/plugin-vue": "^6.0.7",
+    "typescript": "~6.0.3",
+    "vite": "^8.0.16",
+    "vitest": "^5.1.2",
+    "vue-tsc": "^3.3.5"
+  }
+}

@@ -1,0 +1,10 @@
+PUT /api/state/player
+request-body:
+{
+  "volume": 0.5
+}
+
+---
+status: 204
+content-type: 
+---

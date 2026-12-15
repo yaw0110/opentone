@@ -1,0 +1,16 @@
+POST /api/blacklist/keywords
+request-body:
+{
+  "keyword": "伴奏"
+}
+
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "keywords": [
+    "伴奏"
+  ],
+  "songs": []
+}

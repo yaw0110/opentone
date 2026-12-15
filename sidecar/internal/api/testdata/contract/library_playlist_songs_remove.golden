@@ -1,0 +1,16 @@
+POST /api/library/playlists/u1/songs/remove
+request-body:
+{
+  "keys": [
+    "qq:1",
+    "qq:404"
+  ]
+}
+
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "removed": 1
+}

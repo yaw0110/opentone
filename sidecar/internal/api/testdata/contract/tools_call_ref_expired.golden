@@ -1,0 +1,22 @@
+POST /api/tools/call
+request-body:
+{
+  "arguments": {
+    "song_ref": "s_zzzzzzzzzzzz"
+  },
+  "name": "get_lyrics",
+  "source": "app"
+}
+
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "error": {
+    "code": "ref_expired",
+    "hint": "请重新搜索",
+    "message": "song_ref 已失效"
+  },
+  "ok": false
+}

@@ -1,0 +1,12 @@
+POST /api/library/playlists
+request-body:
+{
+  "id": "default",
+  "name": "我的歌单"
+}
+
+---
+status: 409
+content-type: text/plain; charset=utf-8
+---
+playlist id already used

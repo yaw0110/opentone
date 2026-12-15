@@ -1,0 +1,14 @@
+POST /api/plugins
+request-body:
+{
+  "stageId": "nope"
+}
+
+---
+status: 400
+content-type: application/json; charset=utf-8
+---
+{
+  "error": "invalid_plugin",
+  "message": "检查结果已过期或已经用过，请重新检查后再安装"
+}

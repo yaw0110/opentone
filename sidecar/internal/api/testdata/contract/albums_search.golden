@@ -1,0 +1,6 @@
+GET /api/albums/search?platform=qq&q=test
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+[]

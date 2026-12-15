@@ -1,0 +1,10 @@
+GET /api/rank/weights
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "original": 30,
+  "platform": 20,
+  "title": 50
+}

@@ -1,0 +1,16 @@
+DELETE /api/blacklist/keywords?k=%E4%BC%B4%E5%A5%8F
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "keywords": [],
+  "songs": [
+    {
+      "artist": "World",
+      "id": "1",
+      "name": "Hello",
+      "source": "qq"
+    }
+  ]
+}

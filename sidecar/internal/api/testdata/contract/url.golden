@@ -1,0 +1,19 @@
+POST /api/url
+request-body:
+{
+  "song": {
+    "artist": "World",
+    "id": "1",
+    "name": "Hello",
+    "source": "qq"
+  }
+}
+
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "preview": false,
+  "url": "http://127.0.0.1:9/nope.mp3"
+}

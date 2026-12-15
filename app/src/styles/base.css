@@ -1,0 +1,1002 @@
+/* Reset, typography and the handful of shared building blocks. Component-specific rules live
+   in each component's <style scoped>. */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: var(--fs-s) / 1.5 var(--font);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  user-select: none;
+  cursor: default;
+}
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+/* Page titles are large and light; section titles 16–18px. */
+h1 {
+  font: var(--fw-title) var(--fs-title) / 1.25 var(--font-display);
+  letter-spacing: -0.015em;
+}
+h2 {
+  font-size: var(--fs-l);
+  font-weight: 500;
+  letter-spacing: -0.005em;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
+img {
+  display: block;
+}
+input,
+textarea,
+select,
+button {
+  font: inherit;
+  color: inherit;
+}
+input,
+textarea {
+  user-select: text;
+}
+::selection {
+  background: var(--accent-soft);
+}
+:focus {
+  outline: none;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--press);
+  border: 3px solid transparent;
+  border-radius: var(--r-full);
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--text-3);
+}
+
+/* ---- text helpers ---- */
+.muted {
+  color: var(--text-2);
+}
+.faint {
+  color: var(--text-3);
+}
+.num {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+.ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* ---- buttons: one capsule system ----
+ * .btn            secondary: quiet grey capsule
+ * .btn.primary    light-on-dark (dark theme) / dark-on-light (light themes) capsule
+ * .btn.ghost      no fill until hovered
+ * .btn.danger     red text, red tint on hover
+ * .cap is the same thing under its Agent-mode name (30px tall there). */
+.btn,
+.cap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 15px;
+  border: 0;
+  border-radius: var(--r-full);
+  background: var(--btn2-bg);
+  color: var(--text);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--fast) var(--ease), opacity var(--fast) var(--ease), transform var(--fast) var(--ease);
+}
+.cap {
+  height: 30px;
+  padding: 0 14px;
+}
+.btn:hover,
+.cap:hover {
+  background: var(--btn2-hover);
+}
+.btn:active,
+.cap:active {
+  transform: scale(0.98);
+}
+.btn.primary,
+.cap.primary {
+  background: var(--btn-bg);
+  color: var(--btn-fg);
+}
+.btn.primary:hover,
+.cap.primary:hover {
+  background: var(--btn-hover);
+}
+.btn.danger,
+.cap.danger {
+  color: var(--danger);
+}
+.btn.danger:hover {
+  background: var(--danger-soft);
+}
+.btn.ghost {
+  background: none;
+  color: var(--text-2);
+}
+.btn.ghost:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.btn.sm,
+.cap.sm {
+  height: 26px;
+  padding: 0 11px;
+  font-size: var(--fs-xs);
+}
+.btn:disabled,
+.cap:disabled,
+.icon-btn:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+/* square, icon-only */
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: calc(var(--r-s) + 2px);
+  background: none;
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+.icon-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.icon-btn:active {
+  background: var(--press);
+}
+/* A toggled tool (lyrics open, shuffle on): grey fill, not colour. */
+.icon-btn.on {
+  background: var(--select);
+  color: var(--text);
+}
+/* The saved heart is one of the few things that stays brand blue. */
+.icon-btn.fav.on {
+  background: none;
+  color: var(--accent);
+}
+.icon-btn.fav.on:hover {
+  background: var(--hover);
+}
+.icon-btn.danger:hover {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+}
+.link:hover {
+  text-decoration: underline;
+}
+/* status capsule: 「● 进行中」 */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: var(--r-full);
+  background: var(--btn2-bg);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+.pill::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+.pill.danger::before {
+  background: var(--danger);
+}
+.pill.ok::before {
+  background: var(--ok);
+}
+.pill.info::before {
+  background: var(--accent);
+}
+.pill.idle::before {
+  background: var(--text-3);
+}
+/* a link that does not shout */
+.quiet {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.quiet:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+/* ---- form controls ---- */
+.input,
+.select {
+  height: 34px;
+  padding: 0 12px;
+  border: var(--field-line-w) solid var(--line-2);
+  border-radius: calc(var(--r-s) + 2px);
+  background: var(--field-bg);
+  transition: border-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease);
+}
+.select {
+  padding-right: 8px;
+}
+.select option {
+  background: var(--raised);
+}
+textarea.input {
+  height: auto;
+  padding: 8px 12px;
+  resize: vertical;
+}
+.input::placeholder {
+  color: var(--text-3);
+}
+.input:hover,
+.select:hover {
+  border-color: var(--text-3);
+}
+.input:focus,
+.select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+/* Ticks are neutral: the primary capsule's colour, not brand blue. */
+input[type="checkbox"],
+input[type="radio"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--btn-bg);
+}
+/* An on/off setting drawn as a switch: <input type="checkbox" class="switch">. */
+input[type="checkbox"].switch {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 32px;
+  height: 18px;
+  border-radius: var(--r-full);
+  background: var(--btn2-hover);
+  cursor: pointer;
+  transition: background var(--fast) var(--ease);
+}
+input[type="checkbox"].switch::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--text-3);
+  transition: transform var(--slow) var(--ease-out), background var(--fast) var(--ease);
+}
+input[type="checkbox"].switch:checked {
+  background: var(--btn-bg);
+}
+input[type="checkbox"].switch:checked::before {
+  background: var(--btn-fg);
+  transform: translateX(14px);
+}
+input[type="checkbox"].switch:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 16px;
+  margin: 0;
+  background: none;
+  cursor: pointer;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: var(--r-full);
+  background: linear-gradient(to right, var(--accent) var(--fill, 0%), var(--press) var(--fill, 0%));
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 11px;
+  height: 11px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity var(--fast);
+}
+input[type="range"]:hover::-webkit-slider-thumb,
+input[type="range"]:focus-visible::-webkit-slider-thumb {
+  opacity: 1;
+}
+
+/* ---- segmented control, underline tabs, chips ---- */
+/* A small either/or switch next to a control (单曲 / 歌单 / 专辑). */
+.seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: calc(var(--r-s) + 5px);
+  background: var(--hover);
+}
+.seg > button,
+.seg > a {
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: calc(var(--r-s) + 2px);
+  background: none;
+  color: var(--text-2);
+  font-weight: 500;
+  line-height: 26px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--fast), background var(--fast);
+}
+.seg > button:hover,
+.seg > a:hover {
+  color: var(--text);
+}
+.seg > .active {
+  background: var(--select);
+  color: var(--text);
+}
+/* Page and section tabs: a row of words, the chosen one underlined, a hairline under the row. */
+.tab-row {
+  display: flex;
+  gap: 4px 22px;
+  border-bottom: var(--border-w) solid var(--line);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tab-row::-webkit-scrollbar {
+  display: none;
+}
+.tab-row > button,
+.tab-row > a {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font-size: var(--fs-body);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--fast) var(--ease);
+}
+.tab-row > button:hover,
+.tab-row > a:hover {
+  color: var(--text);
+}
+.tab-row > .active {
+  color: var(--text);
+}
+.tab-row > .active::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--text);
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 12px;
+  border: var(--field-line-w) solid var(--line-2);
+  border-radius: var(--r-full);
+  background: var(--chip-bg);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all var(--fast) var(--ease);
+}
+.chip:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+.chip.active {
+  border-color: transparent;
+  background: var(--select);
+  color: var(--text);
+}
+.chip.err {
+  color: var(--danger);
+}
+.chip .count {
+  opacity: 0.65;
+}
+/* Small label capsule (platform, VIP, status). Colour only where it carries a state. */
+.tag {
+  display: inline-block;
+  padding: 0 7px;
+  border-radius: var(--r-full);
+  background: var(--select);
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.tag.accent {
+  color: var(--text);
+}
+.tag.warn {
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  color: var(--warn);
+}
+.tag.danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.tag.ok {
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+  color: var(--ok);
+}
+/* A count: the primary capsule's colours, small. */
+.badge {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: var(--r-full);
+  background: var(--btn-bg);
+  color: var(--btn-fg);
+  font: 600 11px/18px var(--font-num);
+  text-align: center;
+}
+
+/* ---- page scaffolding ---- */
+/* Shown only at phone width (revealed in the 640px block below). */
+.phone-only,
+.page-head.phone-only {
+  display: none;
+}
+.page {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 36px 40px 48px;
+}
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  margin-bottom: 24px;
+}
+/* A title with page tabs underneath: the tabs sit close to it, the content further down. */
+.page-head.has-tabs {
+  margin-bottom: 10px;
+}
+.page-head + .tab-row {
+  margin-bottom: 24px;
+}
+.page-head h1 {
+  margin-right: auto;
+}
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+.spacer {
+  flex: 1;
+}
+/* Cards sit one step lighter than the panel, with a hairline that is barely there. */
+.card {
+  border: var(--card-line-w) solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--raised);
+}
+/* A titled section card (settings, activation). */
+.block {
+  padding: var(--pad) 24px 24px;
+  margin-bottom: 16px;
+}
+.block h2 {
+  margin-bottom: 14px;
+}
+.blurb {
+  margin-bottom: 12px;
+  font-size: var(--fs-s);
+  line-height: 1.55;
+  max-width: 600px;
+}
+/* Label / value rows inside a block. */
+.kv {
+  margin: 0;
+  display: grid;
+  gap: 10px;
+}
+.kv > div {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 12px;
+  align-items: baseline;
+}
+.kv dt {
+  color: var(--text-3);
+  font-size: var(--fs-s);
+}
+.kv dd {
+  margin: 0;
+  min-width: 0;
+}
+.mono {
+  font-family: var(--font-num);
+  font-size: var(--fs-xs);
+  user-select: text;
+  word-break: break-all;
+}
+.state {
+  display: grid;
+  place-items: center;
+  gap: 6px;
+  padding: 64px 24px;
+  color: var(--text-3);
+  text-align: center;
+}
+.state strong {
+  color: var(--text-2);
+  font-weight: 500;
+}
+.spinner {
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--select);
+  border-top-color: var(--text-2);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.progress {
+  height: 3px;
+  border-radius: var(--r-full);
+  background: var(--press);
+  overflow: hidden;
+}
+.progress > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width var(--slow) linear;
+}
+
+/* ---- cover grid (playlists, albums, toplists) ---- */
+.cover-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 20px 16px;
+}
+.cover-card {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.cover-card .art {
+  aspect-ratio: 1;
+  width: 100%;
+  border-radius: var(--r-card);
+  background: var(--hover);
+  object-fit: cover;
+  transition: transform var(--slow) var(--ease), box-shadow var(--slow) var(--ease);
+}
+.cover-card:hover .art {
+  transform: translateY(-2px);
+  box-shadow: var(--lift);
+}
+.cover-card strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.cover-card span {
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+}
+
+/* ---- overlays: modal dialog, side sheet, popover menu ---- */
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  background: var(--scrim);
+  animation: fade var(--slow) var(--ease);
+}
+.dialog {
+  width: min(440px, calc(100vw - 32px));
+  max-height: calc(100vh - 64px);
+  overflow: auto;
+  padding: 24px;
+  border-radius: var(--r-card);
+  background: var(--raised);
+  box-shadow: var(--shadow);
+  animation: pop var(--slow) var(--ease);
+}
+.dialog h2 {
+  margin-bottom: 8px;
+}
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+.menu {
+  position: fixed;
+  z-index: 50;
+  min-width: 200px;
+  max-height: 60vh;
+  overflow: auto;
+  padding: 5px;
+  border-radius: calc(var(--r-m) + 2px);
+  background: var(--raised);
+  box-shadow: var(--shadow);
+  animation: pop var(--fast) var(--ease);
+}
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: calc(var(--r-s) + 1px);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.menu-item:hover {
+  background: var(--hover);
+}
+.field {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.field > span:first-child {
+  color: var(--text-2);
+  font-size: var(--fs-s);
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+
+/*
+ * Phone layout. One breakpoint for the whole app: max-width: 640px.
+ * Custom media queries are not used — Vue scoped styles cannot share them —
+ * so every `@media (max-width: 640px)` is this same width. Do not add another.
+ * --safe-top keeps a 24px floor here only: a desktop window is 0, and an Android
+ * WebView that drops env() still clears the status bar. The bottom inset stays
+ * env() on desktop. Android WebView reports that env() as 0 while still drawing
+ * under the gesture bar, so html[data-android] (set in main.ts) floors it at
+ * 24px, which is 24dp — this emulator's navigation inset. A real env() larger
+ * than that still wins.
+ */
+html[data-android] {
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), 24px);
+}
+@media (max-width: 640px) {
+  :root {
+    --player-h: 60px;
+    /* the floating card: 8px above it, 10px below it, then the gesture bar */
+    --player-zone: calc(var(--player-h) + 18px + var(--safe-bottom));
+    --tab-h: 0px;
+    --safe-top: 24px;
+    --safe-top: max(env(safe-area-inset-top, 0px), 24px);
+  }
+  .page {
+    max-width: 100%;
+    padding: 0 16px 28px;
+    overflow-wrap: break-word;
+  }
+  /*
+   * The page head is Fastctx's: a 52px bar under the status bar that stays at the top while the page
+   * scrolls, the title in the emphasis weight, room on the left for the menu button (App.vue), the
+   * page's own actions at the right. A head that starts with its own back button (.head-back) takes
+   * the menu button's place and lets its extras wrap below instead of sticking.
+   */
+  .page-head {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 8px;
+    min-height: calc(52px + var(--safe-top));
+    margin: 0 -16px 12px;
+    padding: var(--safe-top) 12px 0 60px;
+    background: var(--bg);
+  }
+  .page-head h1 {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font: 600 18px / 1.3 var(--font-display);
+    letter-spacing: 0;
+  }
+  .page-head:has(> .head-back:first-child) {
+    position: static;
+    flex-wrap: wrap;
+    padding-left: 6px;
+    padding-bottom: 4px;
+  }
+  .page-head:has(> .head-back:first-child) h1 {
+    flex: 1 1 calc(100% - 60px);
+  }
+  /* A title with page tabs: the tabs are the head, as pills beside the menu button (Fastctx's 此刻 / 近况). */
+  .page-head.has-tabs {
+    display: none;
+  }
+  .page-head.has-tabs + .tab-row {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    align-items: center;
+    gap: 4px;
+    min-height: calc(52px + var(--safe-top));
+    margin: 0 -16px 12px;
+    padding: var(--safe-top) 12px 0 60px;
+    border: 0;
+    background: var(--bg);
+  }
+  .page-head.has-tabs + .tab-row > a,
+  .page-head.has-tabs + .tab-row > button {
+    height: 38px;
+    line-height: 38px;
+    padding: 0 16px;
+    border-radius: var(--r-m);
+    color: var(--text-2);
+    font-size: var(--fs-m);
+  }
+  .page-head.has-tabs + .tab-row > .active {
+    background: var(--select);
+    color: var(--text);
+  }
+  .page-head.has-tabs + .tab-row > .active::after {
+    display: none;
+  }
+  .phone-only {
+    display: revert;
+  }
+  .page-head.phone-only {
+    display: flex;
+  }
+  .kv > div {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .field > .input,
+  .field > .select,
+  .field > textarea,
+  .input,
+  .select,
+  textarea.input {
+    max-width: 100%;
+    min-width: 0;
+  }
+  .toolbar,
+  .page-head,
+  .seg {
+    max-width: 100%;
+  }
+  .seg {
+    flex-wrap: wrap;
+  }
+  h1 {
+    font-size: var(--fs-xl);
+  }
+  .btn,
+  .btn.sm,
+  .seg > button,
+  .seg > a,
+  .tab-row > button,
+  .tab-row > a {
+    height: 44px;
+    line-height: 44px;
+  }
+  input[type="checkbox"].switch {
+    width: 44px;
+    height: 26px;
+  }
+  input[type="checkbox"].switch::before {
+    width: 22px;
+    height: 22px;
+  }
+  input[type="checkbox"].switch:checked::before {
+    transform: translateX(18px);
+  }
+  .icon-btn {
+    width: 44px;
+    height: 44px;
+  }
+  .cap,
+  .cap.sm {
+    height: 40px;
+  }
+  .chip {
+    height: 44px;
+    padding: 0 12px;
+  }
+  .check {
+    min-height: 44px;
+  }
+  input[type="checkbox"],
+  input[type="radio"] {
+    width: 22px;
+    height: 22px;
+  }
+  input[type="range"] {
+    height: 44px;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    width: 20px;
+    height: 20px;
+    margin-top: -8px;
+    opacity: 1;
+  }
+  .menu-item {
+    height: 44px;
+  }
+  .scrim {
+    align-items: end;
+    justify-items: stretch;
+    padding: 0;
+  }
+  .dialog {
+    width: 100%;
+    max-width: 100%;
+    max-height: calc(100% - var(--safe-top) - 12px);
+    border-radius: var(--r-card) var(--r-card) 0 0;
+    padding-bottom: calc(20px + var(--safe-bottom));
+  }
+  .menu {
+    max-width: calc(100vw - 16px);
+  }
+  .cover-grid {
+    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+    gap: 16px 12px;
+  }
+}
+
+/*
+ * macOS desktop: the title bar is an overlay (tauri.macos.conf.json, trafficLightPosition 18,32: the buttons sit on the Agent top bar's centre line), so there is
+ * no white strip on top. html.mac-titlebar (platform.ts setupMacTitlebar) leaves room for the window buttons
+ * at the top left; html.fullscreen drops it again because fullscreen hides the buttons. Elements with
+ * data-tauri-drag-region move the window.
+ */
+.titlebar-room,
+.drag-strip {
+  display: none;
+}
+html.mac-titlebar:not(.fullscreen) .titlebar-room {
+  display: block;
+  flex: none;
+  height: 36px;
+}
+html.mac-titlebar:not(.fullscreen) .drag-strip {
+  display: block;
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 8px;
+}
+html.mac-titlebar:not(.fullscreen) .agent .top {
+  padding-left: 86px;
+}
+html.mac-titlebar:not(.fullscreen) .gate > .brand {
+  padding-top: 56px;
+}
+@media (max-width: 640px) {
+  html.mac-titlebar:not(.fullscreen) {
+    --safe-top: 50px;
+  }
+  html.mac-titlebar:not(.fullscreen) .titlebar-room {
+    display: none;
+  }
+  html.mac-titlebar:not(.fullscreen) .agent .top {
+    padding-left: 18px;
+  }
+}

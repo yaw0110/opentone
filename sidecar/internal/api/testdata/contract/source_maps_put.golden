@@ -1,0 +1,20 @@
+PUT /api/source-maps
+request-body:
+{
+  "from": {
+    "artist": "World",
+    "id": "1",
+    "name": "Hello",
+    "source": "qq"
+  },
+  "to": {
+    "id": "9",
+    "name": "Hello",
+    "source": "kuwo"
+  }
+}
+
+---
+status: 204
+content-type: 
+---

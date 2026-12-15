@@ -1,0 +1,18 @@
+POST /api/library/playlists/nope/songs
+request-body:
+{
+  "songs": [
+    {
+      "artist": "World",
+      "id": "1",
+      "name": "Hello",
+      "source": "qq"
+    }
+  ]
+}
+
+---
+status: 404
+content-type: text/plain; charset=utf-8
+---
+没有这个歌单

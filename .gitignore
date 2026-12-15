@@ -1,0 +1,14 @@
+node_modules/
+dist/
+target/
+app/src-tauri/binaries/
+app/src-tauri/mobile-libs/
+app/src-tauri/gen/schemas/
+sidecar/bin/
+sidecar/mobile/libopentone.h
+**/ed25519.key
+**/opentone-issuer/
+*.log
+.DS_Store
+target-*/
+app/src-tauri/target-*/

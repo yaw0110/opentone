@@ -1,0 +1,18 @@
+PUT /api/agent/config
+request-body:
+{
+  "approval": "yolo"
+}
+
+---
+status: 400
+content-type: application/json; charset=utf-8
+---
+{
+  "error": {
+    "code": "invalid_args",
+    "hint": "",
+    "message": "approval 只能是 readonly、ask 或 auto"
+  },
+  "ok": false
+}

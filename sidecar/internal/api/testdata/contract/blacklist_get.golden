@@ -1,0 +1,9 @@
+GET /api/blacklist
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "keywords": [],
+  "songs": []
+}

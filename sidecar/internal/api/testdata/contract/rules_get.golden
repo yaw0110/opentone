@@ -1,0 +1,24 @@
+GET /api/rules
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "rules": [
+    {
+      "action": "demote",
+      "conditions": [
+        {
+          "field": "duration",
+          "op": "lt",
+          "value": 60
+        }
+      ],
+      "createdAt": "<createdAt>",
+      "enabled": true,
+      "id": "preset-short",
+      "match": "all",
+      "name": "时长少于 60 秒的片段"
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+PUT /api/agent/config
+request-body:
+{
+  "apiKey": "sk-contract",
+  "approval": "auto",
+  "baseURL": "https://api.example.com/v1",
+  "model": "m1"
+}
+
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "active": "<id>",
+  "approval": "auto",
+  "baseURL": "https://api.example.com/v1",
+  "hasKey": true,
+  "model": "m1",
+  "services": [
+    {
+      "baseURL": "https://api.example.com/v1",
+      "hasKey": true,
+      "id": "<id>",
+      "model": "m1"
+    }
+  ]
+}

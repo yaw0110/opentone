@@ -1,0 +1,74 @@
+GET /api/search?q=clip&platforms=qq&limit=5
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "rank": {
+    "groups": [
+      [
+        0,
+        1
+      ]
+    ],
+    "order": [
+      [
+        "qq",
+        1
+      ],
+      [
+        "qq",
+        0
+      ]
+    ]
+  },
+  "results": [
+    {
+      "error": "",
+      "hasMore": false,
+      "ms": "<ms>",
+      "platform": "qq",
+      "ruleHits": [
+        "qq:short"
+      ],
+      "songs": [
+        {
+          "album": "",
+          "album_id": "",
+          "artist": "周杰伦",
+          "bitrate": 0,
+          "cover": "",
+          "duration": 30,
+          "ext": "",
+          "id": "short",
+          "link": "",
+          "name": "晴天",
+          "platform": "qq",
+          "playable": true,
+          "size": 0,
+          "source": "qq",
+          "url": "",
+          "vip": false
+        },
+        {
+          "album": "",
+          "album_id": "",
+          "artist": "周杰伦",
+          "bitrate": 0,
+          "cover": "",
+          "duration": 269,
+          "ext": "",
+          "id": "full",
+          "link": "",
+          "name": "晴天",
+          "platform": "qq",
+          "playable": true,
+          "size": 0,
+          "source": "qq",
+          "url": "",
+          "vip": false
+        }
+      ]
+    }
+  ]
+}

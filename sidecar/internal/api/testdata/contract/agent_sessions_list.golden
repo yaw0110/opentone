@@ -1,0 +1,16 @@
+GET /api/agent/sessions
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "sessions": [
+    {
+      "createdAt": "<createdAt>",
+      "id": "<id>",
+      "running": false,
+      "title": "测试",
+      "updatedAt": "<updatedAt>"
+    }
+  ]
+}

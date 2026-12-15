@@ -1,0 +1,8 @@
+GET /api/source-maps/search?q=zzznone
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "items": []
+}

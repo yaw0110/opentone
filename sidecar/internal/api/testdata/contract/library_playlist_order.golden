@@ -1,0 +1,12 @@
+PUT /api/library/playlists/u1/order
+request-body:
+{
+  "keys": [
+    "qq:1"
+  ]
+}
+
+---
+status: 204
+content-type: 
+---

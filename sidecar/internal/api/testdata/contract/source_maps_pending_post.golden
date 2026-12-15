@@ -1,0 +1,20 @@
+POST /api/source-maps/pending
+request-body:
+{
+  "songs": [
+    {
+      "artist": "World",
+      "id": "1",
+      "name": "Hello",
+      "source": "qq"
+    }
+  ]
+}
+
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "added": 1
+}

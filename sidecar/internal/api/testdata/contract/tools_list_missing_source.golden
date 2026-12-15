@@ -1,0 +1,13 @@
+GET /api/tools
+---
+status: 400
+content-type: application/json; charset=utf-8
+---
+{
+  "error": {
+    "code": "invalid_args",
+    "hint": "来源只能是 app、mcp 或 cli",
+    "message": "缺少调用来源 source"
+  },
+  "ok": false
+}

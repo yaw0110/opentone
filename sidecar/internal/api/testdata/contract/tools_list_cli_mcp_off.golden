@@ -1,0 +1,9 @@
+GET /api/tools?source=cli
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "ok": true,
+  "tools": []
+}

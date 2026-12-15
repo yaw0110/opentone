@@ -1,0 +1,6 @@
+GET /api/platforms
+---
+status: 401
+content-type: text/plain; charset=utf-8
+---
+unauthorized

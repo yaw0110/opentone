@@ -1,0 +1,13 @@
+DELETE /api/agent/sessions/nope/pending
+---
+status: 404
+content-type: application/json; charset=utf-8
+---
+{
+  "error": {
+    "code": "no_turn",
+    "hint": "",
+    "message": "这个对话现在没有进行中的回合"
+  },
+  "ok": false
+}

@@ -1,0 +1,11 @@
+POST /api/blacklist/keywords
+request-body:
+{
+  "keyword": " "
+}
+
+---
+status: 400
+content-type: text/plain; charset=utf-8
+---
+empty keyword

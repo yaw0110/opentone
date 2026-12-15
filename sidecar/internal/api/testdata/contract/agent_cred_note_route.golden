@@ -1,0 +1,12 @@
+POST /api/agent/sessions/nope/notes
+request-body:
+{
+  "kind": "undo",
+  "text": "用户撤销了：向《夜跑》加入 3 首"
+}
+
+---
+status: 401
+content-type: text/plain; charset=utf-8
+---
+unauthorized

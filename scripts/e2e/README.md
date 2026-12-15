@@ -1,0 +1,152 @@
+# 浏览器端到端测试（scripts/e2e）
+
+Playwright 驱动**浏览器里的前端 + 真实编译的 sidecar + 假模型**，双内核（Chromium 用本机 Chrome，WebKit 用 Playwright 自带）。
+Go 单测直接调处理器，发现不了 CORS 预检（D-42）、WebKit/Chromium 差异（D-36）、流式与重连时序、折叠与焦点这类问题，这里补上。
+背景与写法见 `docs/wiki/platform/testing.md` 的「浏览器 E2E」。**改了界面行为就跑，发版必跑，WebKit 必测。**
+
+## 前置条件
+
+- macOS（只在这里验证过；Linux 理论可行，Chrome 要自己对）。
+- 命令：`node`（20+）、`npm`、`go`、`sqlite3`、`lsof`、`curl`；本机装了 Google Chrome。
+- 前端依赖：`cd app && npm ci`（脚本用 `app/node_modules/.bin/vite`）。
+- 端口 1420、18951、18952、18996 必须空闲（1420 是 vite 的固定端口：sidecar 的 CORS 只放行 `http://localhost:1420`，所以**所有套件只能串行**）。被占用时脚本拒绝启动并告诉你是谁；`E2E_FORCE_KILL=1` 让它直接结束占用者。
+
+## 安装（一次）
+
+```bash
+scripts/e2e/install.sh          # npm ci（playwright 1.65.1，见 package-lock.json）+ playwright install webkit
+# 本机下载浏览器要走代理：
+HTTPS_PROXY=<代理地址> scripts/e2e/install.sh
+```
+
+浏览器装到 `PLAYWRIGHT_BROWSERS_PATH`（默认 `$E2E_WORK/browsers`，在仓库外）。`run.sh` 发现缺依赖或缺 WebKit 会自己调 `install.sh`。
+`node_modules/` 在 `scripts/e2e/` 下，被仓库根 `.gitignore` 的 `node_modules/` 忽略。已经有一份浏览器缓存就设 `PLAYWRIGHT_BROWSERS_PATH` 指过去，免得重下。
+不想用本机 Chrome：`E2E_CHROMIUM_CHANNEL= INSTALL_CHROMIUM=1 scripts/e2e/install.sh`，之后跑的时候同样设 `E2E_CHROMIUM_CHANNEL=`（置空，改用自带 Chromium）。
+
+## 怎么跑
+
+```bash
+scripts/e2e/run.sh                          # 默认集合，两个内核，跑完汇总，退出码 = 失败条数（上限 125）
+scripts/e2e/run.sh h1c q1                   # 只跑这几个套件
+scripts/e2e/run.sh --browser webkit h1c     # 只用一个内核（chromium | webkit | both）
+scripts/e2e/run.sh prod                     # 生产构建检查（不在默认集合里，要点名）
+scripts/e2e/run.sh --list                   # 列出套件
+ONLY='B0[1-3]' scripts/e2e/run.sh --browser chromium agent   # 只跑 app/agent/phone 里 id 匹配的用例
+```
+
+每个「套件 × 内核」各起一套**全新**环境：`<工作目录>/run/<套件>-<内核>/{cfg,data,dl,shots,*.log}`，起 sidecar（普通 `go build`，编到 `<工作目录>/bin`）、vite（dev，1420）、假模型，跑完全部杀掉。
+全默认集合两个内核约 20 分钟（大部分是套件里的等待，env 启停每次约 10 秒）。
+
+- 实时输出在终端，同时存 `<工作目录>/logs/<套件>-<内核>.log`；汇总存 `<工作目录>/last-summary.tsv`；截图在 `run/<套件>-<内核>/shots/`。
+- 失败的用例（app / agent / phone）自动截一张 `…-FAIL.png`。
+- 脚本崩溃（没有 FAIL 行但退出码非 0）、没有任何检查输出、套件超时（`E2E_SUITE_TIMEOUT`，默认 900 秒）都按 1 条失败算。
+- 中断（Ctrl-C）也会收尾：sidecar、vite、假模型都结束。检查：`lsof -iTCP:1420 -sTCP:LISTEN` 应为空。
+
+## 套件
+
+「PASS/FAIL」按行统计：app / agent / phone 一条用例一行（失败的用例下面缩进列出具体哪条检查不成立），其余套件一条检查一行。
+
+| 套件 | 假模型 | 测什么 |
+|---|---|---|
+| `app` | 要（A10 的配置检查） | App 模式 A01-A13：模式切换持久化、搜索与合并重复、平台胶囊行、换版本弹层、加入歌单菜单与新建歌单、歌单详情、发现/榜单、下载与待映射页、三套主题、MCP 开关与接入配置、助手模型表单（Key 不回显、留空不改、非 https 远程被拒）、播放条与队列抽屉、提示堆叠与清除、歌单广场没有启用平台时的空状态（不请求任何平台，R-46） |
+| `agent` | 要（通用剧情） | Agent 模式 B01-B20：空状态、一轮对话（并行工具/分片参数/清单卡/Markdown/脚注）、步骤折叠、清单卡操作、「更多」菜单锚定、写操作审批（⌘↵ 条件、拒绝、10 秒恢复）、单轮上限、流式与停止、刷新恢复待确认、续接失败、发送失败回填、模型报错、会话标签、工具面板与审批模式、模型设置弹层焦点、音乐区标签与分隔条、窄窗口抽屉 |
+| `phone` | 要 | 手机宽度（400）：底部标签栏、搜索平台行、「更多」底部面板、Agent 全屏与音乐区抽屉、深色总览（C01-C03、D01） |
+| `q1` | 不要 | Q1 播放队列分组：三套主题的组标题/当前组高亮/长标题省略、键盘「播放这组」与「移除这组」、榜单页「追加到播放队列」去重与新建组 |
+| `q1b` | 不要 | Q1 补充：「播放这组」先跳到该组第一首；手机上队列在全屏正在播放页 |
+| `h1b` | 要（建歌单） | H1b：界面建/改/删歌单与 `created_by/updated_by/deleted_by`、连续 30 加 5 删重排改名后库与界面一致、软删级联、同名再建是新行、助手建的歌单与歌 `created_by`=会话 id、撤销、浏览器导出会话 JSON 不含 Key、删除确认文案。直接 `sqlite3` 查库 |
+| `local` | 不要 | P4 本地音乐 L01-L05：设置里手填路径加文件夹（错路径报错）、扫描出 3 首、本地音乐排到优先级第一；「我的 → 本地音乐」列出、筛选、封面、没有下载按钮、真的在播（时间在走、总长 0:03）；搜索里的本地结果；删文件后重新扫描、移出文件夹后音源消失；手机宽度不溢出。音频复制自 `sidecar/internal/local/testdata` |
+| `h1c` | 要（多步/无限任务） | H1c：回合中插话（待发送条、合并、撤回、被取走、接续回合）、步数用完的「继续」、Esc 停止后待发送文字退回输入框、三主题与手机宽度外观 |
+| `h1d` | 要（卡片任务） | H1d：`show_songs` 的建议操作按钮（ask 模式不弹审批、建歌单 `created_by=user`、按钮变「已存为歌单」、刷新仍在）、隐藏的卡片会话记录、下一次请求带上记录、回合中点卡片不当插话 |
+| `h1e` | 要（重试任务） | H1e：模型两次 503 后成功、页脚「重试过 2 次」与展开明细、刷新后仍在；sidecar 日志落盘且脱敏（503 响应体里带着假的 Bearer/token） |
+| `h1f` | **真模型** | H1f：读往期会话的工具 `list_sessions` / `read_session`。需要 `OT_KEY` `OT_UPSTREAM` `OT_MODEL`，没设就 SKIP，见下 |
+| `plugins` | 要（安装测试插件） | P2 音源插件：设置里「音源」一节、从文件导入与安装确认框（网站、功能、设置项、第三方警示）、取消不装、http 链接被拒、平台列表的「插件」标记与默认启用、设置项（密码只回「已填写」）、搜索与播放插件的歌且上游收到插件的请求头、停用后不出现、审批「自动」下 AI 安装仍弹确认框（取消不装、确认才装、`created_by` 是会话）、卸载、手机宽度底部面板。测试插件只有假数据（`fake/plugins.mjs`），音频是假服务器的静音 WAV，sidecar 带隐藏参数 `--plugin-allow-loopback` |
+| `prod` | 要（卡片任务） | 生产构建：构建后的前端逐页打开、搜索、榜单追加队列、Agent 卡片，无脚本错误、无失败的 sidecar 请求。需点名运行，见下 |
+
+## 环境变量与端口
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `E2E_WORK` | `${TMPDIR:-/tmp}/opentone-e2e` | 所有运行产物（cfg/data/dl、日志、截图、sidecar 二进制、浏览器、生产构建）都在这里，仓库里不留东西 |
+| `E2E_API_PORT` | 18951 | 测试 sidecar（令牌 `E2E_TOKEN`，默认 `e2e`） |
+| `E2E_FAKE_PORT` | 18952 | 假模型 |
+| `E2E_PROXY_PORT` | 18996 | 真模型的回环代理（keyproxy） |
+| （固定）1420 | | vite（dev / preview） |
+| `E2E_SIDECAR_BIN` | 空 | 用现成的 sidecar 二进制，不编译（例如发版前对着包里的 sidecar 跑 `prod`） |
+| `E2E_SUITE_TIMEOUT` | 900 | 单个套件单个内核的超时秒数 |
+| `E2E_FORCE_KILL` | 0 | 端口被占时直接结束占用者 |
+| `E2E_CHROMIUM_CHANNEL` | `chrome` | 置空 = 用 Playwright 自带 Chromium |
+| `PLAYWRIGHT_BROWSERS_PATH` | `$E2E_WORK/browsers` | 浏览器缓存 |
+| `ONLY` | 空 | 正则，app/agent/phone 只跑 id 匹配的用例 |
+| `OT_KEY` `OT_UPSTREAM` `OT_MODEL` `OT_CONTEXT_WINDOW` | 无 | 真模型套件，见下；**没有默认值** |
+
+run.sh 传给套件脚本的：`OT_API`（`http://127.0.0.1:<API 端口>`）、`OT_TOKEN`、`OT_URL`（`http://localhost:1420/`）、`FAKE_PORT`、`SHOTS`（截图目录）、`DB`（测试库路径）、`OT_DATA`（数据目录，含 `logs/sidecar.log`）、`PHASE`（仅 h1f）。套件脚本不写死任何路径或端口，读 `lib/harness.mjs` 导出的 `API / TOKEN / URL0 / SHOTS / DB / DATA`。
+
+## 假模型（fake/model.mjs）
+
+OpenAI 兼容的流式接口，无 Key、不联网，一个文件，按**最近一条用户消息**里的关键词选剧情。`run.sh` 写进临时 `agent.toml` 的只有占位 Key `sk-fake`。
+
+通用剧情（`agent` / `phone` / `h1b` 用）：
+
+| 消息里含 | 模型做什么 |
+|---|---|
+| `报错` | HTTP 500 |
+| `慢` | 一大段慢速流式文字（测流式增长与停止） |
+| `断流` | 说到一半把连接断掉 |
+| `很多` | 一轮发出 14 个 `list_platforms`（测单轮 12 个上限） |
+| `建歌单` | `search_songs` → `create_playlist`（「E2E歌单」，3 首）→「歌单**E2E歌单**建好了。」 |
+| `播放` | `search_songs` → `play`（立即播放 2 首） |
+| `删除歌单` | `list_my_playlists` → `delete_playlist` |
+| `安装测试插件` | `install_plugin`（代码是 `fake/plugins.mjs` 的测试插件，id `e2eai`）→ 按工具结果说「测试音源装好了。」或「没有装上：…」。假服务器另有 `GET /plugin-audio/<id>.wav`（静音 WAV，记下请求头）与 `GET /plugin-audio-last`（最近一次的请求头） |
+| 其他（默认） | `search_songs` + `find_songs` → `show_songs`（「周杰伦精选」12 首）→ Markdown 总结 |
+
+H1 期剧情（以「最近一条含『任务』的用户消息」为触发，`h1c` / `h1d` / `h1e` / `prod` 用）：
+
+| 消息 | 模型做什么 |
+|---|---|
+| `多步任务` | 两步慢速 `list_platforms`，最后说「完成了。收到的补充：<回合中插话>」（慢，方便在中途插话） |
+| `无限任务` | 每步都调 `list_platforms`，直到步数用完；收尾（`tool_choice:none`）说「步数用完了，先停在这里。」；之后用户发「继续」→「好的，接着做完了。」 |
+| `卡片任务` | `search_songs` → `show_songs`（「夜跑推荐」3 首，建议操作：存为歌单「夜跑」+ 加入队列）→「给你列好了，可以直接存成歌单。」 |
+| `重试任务` | 前两次请求回 503（响应体里故意带假的 `Bearer sk-fake-echo-123456 token=abc123`，测日志脱敏），第三次成功「第三次成功了。」 |
+| `这几首怎么样` | 把请求里「用户在歌曲卡片上…」「用户撤销了…」的记录原样复述：「我看到了：…」 |
+
+新功能需要新剧情就在 `plan()` 里加关键字；注意 H1 剧情节奏（100ms 一片、工具参数一次给全）是时序用例依赖的，改之前先看 `h1c`。
+
+## 真模型套件（h1f）
+
+不在 CI 或日常里跑，不落盘任何 Key：
+
+```bash
+OT_KEY=<Key> OT_UPSTREAM=https://<网关>/api/v1 OT_MODEL=<模型名> [OT_CONTEXT_WINDOW=1048576] scripts/e2e/run.sh h1f
+```
+
+`run.sh` 起 `fake/keyproxy.mjs`（回环 18996，把 `Bearer $OT_KEY` 加到转发请求上，Key 只在进程环境里，不打印），`agent.toml` 里只写占位 Key `sk-placeholder`、`baseURL` 指向代理。三个变量缺一个就打印 `SKIP` 并不起任何环境。
+两个内核共用一套环境：第一个内核（`PHASE=real`）用真模型走三段对话（建歌单 → 问来历 → 普通找歌）并查库，第二个内核（`PHASE=look`）只看界面、复用前者留下的会话。真模型会花钱，别随手跑。
+
+## 生产构建检查（prod）
+
+```bash
+scripts/e2e/run.sh prod                              # 构建（同发布包）→ vite preview 1420 → 两个内核
+E2E_SIDECAR_BIN=<包里的 sidecar> scripts/e2e/run.sh prod   # 同时对着发布包里的 sidecar 测
+```
+
+构建用 `vite build --outDir <工作目录>/prod-dist`（不含 `vue-tsc`，类型检查另跑）。页面里没有 Tauri，所以脚本用 `addInitScript` 注入假的 `__TAURI_INTERNALS__.invoke("sidecar_info")` 指向临时 sidecar。
+发版前这一条必须过（见 `CLAUDE.md`「发 Release」）。
+
+## 写新套件
+
+1. `suites/<名>.mjs`，`import … from "../lib/harness.mjs"`：`check(条件, 描述)` 每条一行 `PASS/FAIL`；INFO 行不计数；结尾 `finish()`。按用例分组（带自动截图）用 `runner()`，见 `app.mjs`。第一个命令行参数是内核（`chromium|webkit`）。
+2. Agent 界面的公共操作在 `lib/agent-ui.mjs`（`open` 进入 Agent 模式、`say`、`waitIdle`…）。
+3. 在 `run.sh` 里把名字加进 `DEFAULT_SUITES`（和 `desc()`），需要的话在 `suite_cfg()` 里写它用不用假模型、审批模式。
+4. 造状态用 `api("/api/state/…")`，验落库用 `sql()`；等待用条件，不用固定睡眠。
+
+## 常见坑
+
+1. **1420 端口**：vite 必须在 1420，所以只能串行；残留的 vite / 你自己开着的 dev 服务会让脚本拒绝启动。
+2. **sidecar 的 stdin 一关就退出**：脚本用 FIFO 撑着（脚本退出时 sidecar 随之退出，不留 `tail`）。手工起 sidecar 用 `tail -f /dev/null | sidecar …`，收尾时 `tail` 不会自己退，要按端口杀 sidecar 再杀 `tail`。
+3. **WebKit 必测**：D-42 里预检失败 WebKit 抛 `Fetch API cannot load … access control checks`，Chromium 只是静默失败；「Chromium 过了」不代表过了。
+4. **先等回合开始，再等回合结束**（`waitIdle`）：发出消息后立刻查「停止」按钮在不在，会误以为已结束。
+5. **步骤组默认折叠**：断言写在步骤里的文字要先点开，或直接查库里的 `agent_messages`。
+6. **测试音源**：OpenTone 不自带平台。除 `plugins` 外，每套环境起来后 `run.sh` 用 `fake/seed-sources.mjs` 装上 8 个假的目录音源（`fake/plugins.mjs:catalogPlugin`，id `e2ea`…`e2eh`，搜索 / 榜单 / 歌单 / 专辑按关键词确定地生成，音频是假服务器上的静音 WAV，所以 sidecar 带 `--plugin-allow-loopback`）。整个 e2e 不联网。`plugins` 套件从零开始，P00 检查一个音源都没有时的「去导入音源」空状态。
+7. **假模型的 `fails` 计数是进程内的**：`重试任务` 只在每套环境里从头计，所以每个「套件 × 内核」要全新起；别手工复用环境。
+8. **选择器用角色与可访问名**：界面改名（如「工作区」→「音乐区」、`menuitem` → `menuitemcheckbox`）会立刻让对应用例失败，这时改脚本，不是产品坏了。
+9. `sqlite3` 命令行是必需的：`h1b`、`h1d`、`h1f` 直接查测试库。

@@ -1,0 +1,11 @@
+POST /api/downloads/no-such-id/notified
+request-body:
+{
+  "status": "done"
+}
+
+---
+status: 409
+content-type: text/plain; charset=utf-8
+---
+task not in that status

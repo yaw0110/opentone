@@ -1,0 +1,19 @@
+POST /api/downloads
+request-body:
+{
+  "song": {
+    "artist": "World",
+    "id": "locked",
+    "name": "Locked",
+    "playable": false,
+    "source": "qq"
+  }
+}
+
+---
+status: 409
+content-type: application/json; charset=utf-8
+---
+{
+  "error": "mapping_required"
+}

@@ -1,0 +1,6 @@
+GET /api/history
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+[]
