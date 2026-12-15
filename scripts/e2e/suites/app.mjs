@@ -328,8 +328,8 @@ await T("A13", "歌单广场：没有启用平台时显示空状态，不请求�
 });
 
 await T("A14", "外部 agent（mcp）用 present_songs 把清单卡投到窗口，点存为歌单建出歌单（B1）", async ({ check, shot }) => {
-  // 开外部 agent 开关（上一次设置页测完把它关了）
-  await api("/api/config", { method: "PUT", body: JSON.stringify({ mcp: { enabled: true, allowWrite: true } }) });
+  // 开外部 agent 开关（上一次设置页测完把它关了）；下载档也要开，下面要断言下载按钮在
+  await api("/api/config", { method: "PUT", body: JSON.stringify({ mcp: { enabled: true, allowWrite: true, allowDownload: true } }) });
   const mcp = async (method, params) => {
     const r = await apiRaw("/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
     return await r.json();
@@ -343,8 +343,9 @@ await T("A14", "外部 agent（mcp）用 present_songs 把清单卡投到窗口�
   const bad = await mcp("tools/call", { name: "show_songs", arguments: { song_refs: refs } });
   check(bad.error?.code === -32602 && /unknown tool: show_songs/.test(bad.error?.message || ""), "mcp 调 show_songs 仍是未知工具：" + JSON.stringify(bad).slice(0, 160));
 
-  await p.goto(URL0 + "#/search"); await p.waitForTimeout(1000);
-  await setMode(p, "App"); await p.waitForTimeout(800);
+  await p.goto(URL0 + "#/search");
+  await p.getByRole("radio", { name: "App", exact: true }).waitFor({ timeout: 8000 });
+  await setMode(p, "App");
   const title = PL + "-外部卡";
   const before = +sql(`SELECT count(*) FROM playlists WHERE name='${title}' AND deleted_at IS NULL`);
   const pr = await mcp("tools/call", {
@@ -366,17 +367,60 @@ await T("A14", "外部 agent（mcp）用 present_songs 把清单卡投到窗口�
   await card.getByRole("button", { name: "存为歌单" }).click();
   for (let i = 0; i < 50 && !(await card.getByRole("button", { name: "已存为歌单" }).isVisible().catch(() => false)); i++) await sleep(150);
   check(await card.getByRole("button", { name: "已存为歌单" }).isVisible().catch(() => false), "点击后按钮变「已存为歌单」");
-  await sleep(1500); // 音乐库按操作串行写库，等它落完
-  const row = sql(`SELECT id, name, created_by FROM playlists WHERE name='${title}' AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1`);
-  const [plId, , by] = row.split("|");
+  // 音乐库按操作串行写库：轮询等歌单与 2 首歌真的落库，不睡固定时长
+  let row = "", plId = "", by = "", n = 0;
+  for (let i = 0; i < 50; i++) {
+    row = sql(`SELECT id, name, created_by FROM playlists WHERE name='${title}' AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1`);
+    [plId, , by] = row ? row.split("|") : [];
+    n = plId ? +(sql(`SELECT count(*) FROM playlist_songs WHERE playlist_id='${plId}' AND deleted_at IS NULL`) || 0) : 0;
+    if (row && n === 2) break;
+    await sleep(100);
+  }
   check(!!plId && before + 1 === +sql(`SELECT count(*) FROM playlists WHERE name='${title}' AND deleted_at IS NULL`), `应新建歌单（${row}）`);
   check(by === "mcp:WorkBuddy", `歌单 created_by 应为 mcp:WorkBuddy（${by}）`);
-  const n = plId ? +(sql(`SELECT count(*) FROM playlist_songs WHERE playlist_id='${plId}' AND deleted_at IS NULL`) || 0) : 0;
   check(n === 2, `歌单里应有 2 首歌，实际 ${n}`);
   check(await p.locator(".agent .thread").count() === 0, "呈现不碰会话：没有打开任何对话");
   await shot("present-saved");
-  await p.getByRole("button", { name: "关闭清单卡" }).click(); await p.waitForTimeout(300);
-  check(!(await card.isVisible().catch(() => false)), "关闭后清单卡消失");
+  await p.getByRole("button", { name: "关闭清单卡" }).click();
+  const closed = await card.waitFor({ state: "hidden", timeout: 5000 }).then(() => true).catch(() => false);
+  check(closed, "关闭后清单卡消失");
+});
+
+// B1 权限边界：present_songs 是只读工具，但卡片上的建议按钮要按 [mcp] 开关过滤。
+// allowDownload 关时清单照常投到窗口，只是没有下载按钮，回执里说明被隐去了什么。
+await T("A15", "外部 agent 的清单卡按 [mcp] 开关隐去被禁按钮（B1）", async ({ check, shot }) => {
+  await api("/api/config", { method: "PUT", body: JSON.stringify({ mcp: { enabled: true, allowWrite: true, allowDownload: false } }) });
+  const mcp = async (method, params) => {
+    const r = await apiRaw("/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+    return await r.json();
+  };
+  await mcp("initialize", { protocolVersion: "2025-11-25", clientInfo: { name: "WorkBuddy", version: "5.12.3" } });
+  const sr = await mcp("tools/call", { name: "search_songs", arguments: { query: "晴天", limit: 2 } });
+  const groups = sr.result?.structuredContent?.songs || [];
+  const refs = groups.slice(0, 2).map((g) => g.versions?.[0]?.song_ref).filter(Boolean);
+  check(refs.length === 2, `search_songs 应给出 2 个 song_ref，实际 ${refs.length}`);
+  await p.goto(URL0 + "#/search");
+  await p.getByRole("radio", { name: "App", exact: true }).waitFor({ timeout: 8000 });
+  await setMode(p, "App");
+  const title = PL + "-无下载卡";
+  const pr = await mcp("tools/call", {
+    name: "present_songs",
+    arguments: { song_refs: refs, title, note: "下载权限已关", actions: [{ kind: "download" }, { kind: "play" }] },
+  });
+  const rec = pr.result?.structuredContent || {};
+  check(!pr.result?.isError && rec.shown === 2, "present_songs 仍应成功投卡：" + JSON.stringify(pr).slice(0, 200));
+  check(JSON.stringify(rec.dropped_actions) === JSON.stringify(["download"]), "回执应说明隐去了 download：" + JSON.stringify(rec).slice(0, 240));
+  check(/下载按钮已按用户的设置隐去/.test(rec.message || ""), "回执 message 应写明下载按钮已隐去：" + (rec.message || ""));
+  const card = p.getByRole("region", { name: title });
+  await card.waitFor({ timeout: 8000 }).catch(() => {});
+  check(await card.isVisible().catch(() => false), "清单本身照常投到窗口");
+  check(await card.getByRole("button", { name: "播放这些歌" }).isVisible().catch(() => false), "未受影响的建议按钮仍在（播放）");
+  const hasDownload = await card.getByRole("button", { name: "下载这些歌" }).isVisible().catch(() => false);
+  check(!hasDownload, "allowDownload 关时卡片上没有下载按钮");
+  await shot("present-no-download");
+  await p.getByRole("button", { name: "关闭清单卡" }).click();
+  const closed = await card.waitFor({ state: "hidden", timeout: 5000 }).then(() => true).catch(() => false);
+  check(closed, "关闭后清单卡消失");
 });
 
 finish();

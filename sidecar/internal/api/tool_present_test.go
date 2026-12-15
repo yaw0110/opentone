@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/yaw0110/opentone/sidecar/internal/sse"
+	"github.com/yaw0110/opentone/sidecar/internal/store"
 	"github.com/yaw0110/opentone/sidecar/internal/tools"
 )
 
@@ -187,6 +190,165 @@ func TestPresentSongsDispatchAndAttribution(t *testing.T) {
 	}
 	if m := out.res.(map[string]any); m["message"] != "已在 OpenTone 窗口向用户展示 1 首" {
 		t.Fatalf("cli model %v", m)
+	}
+}
+
+// actionKinds reads the kinds of the actions a songs.present payload carries, in order.
+func actionKinds(raw any) []string {
+	list, _ := raw.([]any)
+	var out []string
+	for _, item := range list {
+		if m, ok := item.(map[string]any); ok {
+			out = append(out, argString(m, "kind"))
+		}
+	}
+	return out
+}
+
+// presentOnce pushes one present_songs card as mcp, answers the window command, and returns both
+// what the window was asked to draw and the receipt the model read.
+func presentOnce(t *testing.T, srv *Server, sub *sse.Subscriber, ref string, actions []any) (map[string]any, map[string]any) {
+	t.Helper()
+	resCh := make(chan presentResult, 1)
+	go func() {
+		res, terr := srv.toolReg.Invoke(context.Background(), tools.Caller{Source: tools.SourceMCP}, "present_songs", map[string]any{
+			"song_refs": []any{ref},
+			"actions":   actions,
+		})
+		resCh <- presentResult{res, terr}
+	}()
+	ev := nextCommand(sub.C)
+	var cmd struct {
+		ID   string         `json:"id"`
+		Args map[string]any `json:"args"`
+	}
+	if err := json.Unmarshal(ev.Data, &cmd); err != nil || cmd.ID == "" {
+		t.Fatalf("cmd %s", ev.Data)
+	}
+	srv.finishAgent(cmd.ID, agentAck{OK: true, Result: json.RawMessage(`{}`)})
+	out := <-resCh
+	if out.terr != nil {
+		t.Fatalf("present_songs: %+v", out.terr)
+	}
+	return cmd.Args, out.res.(map[string]any)
+}
+
+// B1: present_songs is RiskRead, so the [mcp] switches never stop the call. They must still bound
+// the card's suggested buttons: allowWrite hides the playlist/playback ones, allowDownload hides
+// download, the list is presented either way, and the receipt tells the model what was hidden.
+func TestPresentSongsActionsFollowMCPPermissions(t *testing.T) {
+	writeKinds := []string{"save_playlist", "add_to_playlist", "play", "queue"}
+	writeActions := []any{
+		map[string]any{"kind": "save_playlist", "name": "夜跑"},
+		map[string]any{"kind": "add_to_playlist", "playlistId": "pl1"},
+		map[string]any{"kind": "play"},
+		map[string]any{"kind": "queue"},
+	}
+	writeMsg := "存为歌单按钮、加入歌单按钮、播放按钮、加入队列按钮已按用户的设置隐去"
+	for _, tc := range []struct {
+		name                      string
+		allowWrite, allowDownload bool
+		wantWrite, wantDownload   []string
+		droppedWrite, droppedDown []string
+		msgWrite, msgDownload     string
+	}{
+		{"allowWrite on, allowDownload on", true, true,
+			writeKinds, []string{"download"}, nil, nil, "", ""},
+		{"allowWrite off, allowDownload on", false, true,
+			nil, []string{"download"}, writeKinds, nil, writeMsg, ""},
+		{"allowWrite on, allowDownload off", true, false,
+			writeKinds, nil, nil, []string{"download"}, "", "下载按钮已按用户的设置隐去"},
+		{"both off", false, false,
+			nil, nil, writeKinds, []string{"download"}, writeMsg, "下载按钮已按用户的设置隐去"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := toolServer(t, t.TempDir())
+			rr := gateDo(t, srv, http.MethodPut, "/api/config", map[string]any{"mcp": map[string]any{
+				"enabled": true, "allowWrite": tc.allowWrite, "allowDownload": tc.allowDownload,
+			}})
+			if rr.Code != 200 {
+				t.Fatalf("config %d %s", rr.Code, rr.Body.String())
+			}
+			if _, err := srv.db.CreatePlaylist(store.NewPlaylist{ID: "pl1", Name: "通勤", Index: -1}, "user"); err != nil {
+				t.Fatal(err)
+			}
+			ref := seedRef(srv, "q1", true)
+			sub := srv.agentHub.Subscribe()
+			defer srv.agentHub.Unsubscribe(sub)
+
+			// A card with all four write actions (schema max is 4), then one with download.
+			for _, card := range []struct {
+				actions []any
+				want    []string
+				dropped []string
+				msg     string
+			}{
+				{writeActions, tc.wantWrite, tc.droppedWrite, tc.msgWrite},
+				{[]any{map[string]any{"kind": "download"}}, tc.wantDownload, tc.droppedDown, tc.msgDownload},
+			} {
+				args, model := presentOnce(t, srv, sub, ref, card.actions)
+				// The list itself is always presented, even when every button was dropped.
+				if songs, _ := args["songs"].([]any); len(songs) != 1 {
+					t.Fatalf("songs in payload: %v", args)
+				}
+				if got := actionKinds(args["actions"]); !slices.Equal(got, card.want) {
+					t.Fatalf("window actions = %v, want %v", got, card.want)
+				}
+				if model["shown"] != 1 {
+					t.Fatalf("model %v", model)
+				}
+				msg, _ := model["message"].(string)
+				if !strings.HasPrefix(msg, "已在 OpenTone 窗口向用户展示 1 首") {
+					t.Fatalf("message %q", msg)
+				}
+				if len(card.want) > 0 {
+					if model["suggested_actions"] != len(card.want) || !strings.Contains(msg, "用户点击前不会执行") {
+						t.Fatalf("model %v msg %q", model, msg)
+					}
+				} else if _, ok := model["suggested_actions"]; ok || strings.Contains(msg, "用户点击前不会执行") {
+					t.Fatalf("no actions kept, model %v msg %q", model, msg)
+				}
+				gotDropped, _ := model["dropped_actions"].([]string)
+				if !slices.Equal(gotDropped, card.dropped) {
+					t.Fatalf("dropped_actions = %v, want %v (model %v)", gotDropped, card.dropped, model)
+				}
+				if card.dropped == nil {
+					if _, ok := model["dropped_actions"]; ok {
+						t.Fatalf("unexpected dropped_actions: %v", model)
+					}
+				} else if card.msg == "" || !strings.Contains(msg, card.msg) {
+					t.Fatalf("message %q should mention %q", msg, card.msg)
+				}
+			}
+		})
+	}
+}
+
+// Filtering happens before validation, so a forbidden button whose playlist is gone cannot fail
+// the whole call (the list is read-only and still goes to the window).
+func TestPresentSongsDroppedButtonNeverFailsTheCall(t *testing.T) {
+	srv := toolServer(t, t.TempDir())
+	rr := gateDo(t, srv, http.MethodPut, "/api/config", map[string]any{"mcp": map[string]any{
+		"enabled": true, "allowWrite": false, "allowDownload": false,
+	}})
+	if rr.Code != 200 {
+		t.Fatalf("config %d %s", rr.Code, rr.Body.String())
+	}
+	ref := seedRef(srv, "q1", true)
+	sub := srv.agentHub.Subscribe()
+	defer srv.agentHub.Unsubscribe(sub)
+	args, model := presentOnce(t, srv, sub, ref, []any{
+		map[string]any{"kind": "add_to_playlist", "playlistId": "pl_gone"},
+		map[string]any{"kind": "download"},
+	})
+	if songs, _ := args["songs"].([]any); len(songs) != 1 {
+		t.Fatalf("card not presented: %v", args)
+	}
+	if _, ok := args["actions"]; ok {
+		t.Fatalf("forbidden actions reached the window: %v", args)
+	}
+	if got, _ := model["dropped_actions"].([]string); !slices.Equal(got, []string{"add_to_playlist", "download"}) {
+		t.Fatalf("dropped_actions = %v", model["dropped_actions"])
 	}
 }
 

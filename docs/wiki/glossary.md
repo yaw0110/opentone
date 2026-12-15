@@ -75,10 +75,10 @@ updated: 2026-12-16
 - **终止原因 `reason`**：`completed` / `limit`（步数用完，界面显示「继续」）/ `truncated`（回复被截断）/ `cancelled` / `failed`。
 - **待处理输入 / 插话**：回合进行中用户再发的消息：不报错，进入该会话**唯一的一条待处理输入**（只在 sidecar 内存里），在模型下一轮请求前作为普通用户消息落库，或在回合结束时开启新回合；用户按停止则退回输入框。
 - **隐藏记录**：写进对话但不在聊天界面显示的记录：收尾提示、用户在歌曲卡片上的操作（`card_action`）、用户撤销（`undo`）。模型下一次请求时读到，界面据此恢复卡片状态。
-- **建议操作（`actions`）**：`show_songs` / `present_songs` 卡片上模型建议的按钮（存为歌单、加入歌单、播放、加入队列、下载，最多 4 个）；用户点击前什么都不执行，所以不走审批。
+- **建议操作（`actions`）**：`show_songs` / `present_songs` 卡片上模型建议的按钮（存为歌单、加入歌单、播放、加入队列、下载，最多 4 个）；用户点击前什么都不执行，所以不走审批。`present_songs` 的按钮按调用来源的 `[mcp]` 开关过滤（`allowWrite` / `allowDownload`），被禁的不下发。
 - **审批模式**：应用内助手的写操作策略：`readonly`（只给读工具）、`ask`（默认，改动都在对话里确认）、`auto`（写直接执行，删除类和大批下载仍确认）。5 分钟不答视为拒绝。
 - **窗口执行与回执**：歌单与播放的写工具把指令经 `/api/agent/events` 下发给窗口，窗口执行后 `POST /api/agent/ack`。回执三态：成功、确定没执行（`ui_offline`）、可能已执行（`ui_timeout`，不要直接重做，D-39）。
-- **呈现（`present_songs`）**：外部来源（`mcp` / `cli`）把一批歌作为清单卡投到 OpenTone 窗口的工具；窗口用与 `show_songs` 同款的卡片显示，不携带、不读写任何会话，按钮仍由用户点击（R-51）。见 [agent/tools.md](agent/tools.md)。
+- **呈现（`present_songs`）**：外部来源（`mcp` / `cli`）把一批歌作为清单卡投到 OpenTone 窗口的工具；窗口用与 `show_songs` 同款的卡片显示，不携带、不读写任何会话，按钮仍由用户点击（R-51）；`[mcp]` 开关关掉的建议按钮不下发，回执的 `dropped_actions` 说明。见 [agent/tools.md](agent/tools.md)。
 - **受限凭证**：外部 agent（MCP 桥、命令行）用的凭证，每次启动随机、不是主口令；只能访问 `/mcp` 与 `/api/tools*`，来源固定为 `mcp` / `cli`，不能自称 `app`（D-31）。存在 `mcp-runtime.json`（0600）。见 [agent/mcp-cli.md](agent/mcp-cli.md)。
 - **MCP 桥**：`opentone-sidecar mcp` 子命令，把外部 agent 的 stdio JSON-RPC 转给正在运行的 sidecar 的 `/mcp`。
 - **上下文窗口 / 压缩（compaction）**：按模型上下文窗口把更早的历史成块压缩（预计输入超过窗口 75% 时压到 40% 以下；回合中超过 95% 紧急压缩），以 `role=compaction` 记录落库。历史只追加，系统提示和工具清单会话内固定，以最大化缓存命中。见 [agent/context-cache.md](agent/context-cache.md)。
