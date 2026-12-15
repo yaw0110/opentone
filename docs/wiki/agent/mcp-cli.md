@@ -21,7 +21,7 @@ code:
   - app/src/views/SettingsView.vue
   - app/src/utils/mcpSetup.ts
 related: [agent/architecture.md, agent/tools.md, agent/records-traceability.md, platform/api-conventions.md, platform/logging-security.md, business/settings-data.md]
-updated: 2026-12-15
+updated: 2026-12-16（WorkBuddy 真机实测）
 ---
 
 # 外部 agent：MCP 与命令行
@@ -117,6 +117,8 @@ sequenceDiagram
 - **停用状态**：不替用户改 `disabled`；合并后条目的 `disabled` 为 `true` 时，`Result` 带 `disabled: true`（JSON 里同名字段），设置页据此多显示一句提示，命令行 `mcp --install workbuddy` 也在结果行后打印同一句（`sidecar/internal/clientsetup/workbuddy.go:WorkBuddyDisabledNote`），让用户去 WorkBuddy 里启用。
 - **设置页按钮**：WorkBuddy 页签的「写入 ~/.workbuddy/mcp.json」调 `POST /api/mcp/install`（body `{client: "workbuddy"}`，走 `auth` 主令牌，外部 agent 凭证被拒），与命令行调同一份实现 `sidecar/internal/clientsetup/workbuddy.go:InstallWorkBuddy`，返回 `{path, status, backup?, disabled?}`，`status` 是 `created` / `added` / `updated` / `unchanged`。
 - **为什么走自定义 MCP 服务**：WorkBuddy 的三种扩展形态里，官方连接器目录（`~/.workbuddy/connectors/default/mcp.json`，多为 `streamableHttp` + 远程 `url`）要公网服务与上架审核，Skill（`~/.workbuddy/connectors/skills/`）本期不做；自定义 MCP 服务就是本机 stdio 桥，直接复用现成工具，不需要改架构。
+- **真机实测（WorkBuddy 5.12.3 + OpenTone 1.0.0）**：三个开关全开时 `tools/list` 给出 **30 个**工具（33 减去 3 个只有 `app` 能看见的）；WorkBuddy 按一句「从某个歌单里挑一首放来听」自行调用 `list_my_playlists` → `get_my_playlist` → `play`，OpenTone 窗口真的开始播放并排好队列，`get_now_playing` / `get_recent_plays` 能读回同一状态。链路：客户端 → `mcp.json` → stdio 桥 → `/mcp`（受限凭证）→ 工具注册表 → `dispatchToUI` → 窗口。
+- **已知现象**：外部 agent 直接 `play` 一批歌时，不能播的版本（会员曲、`playable:false`）也会进队列，要等播到才暴露——模型只看工具返回的字段，看不出能不能出声。先把候选摆给用户看再执行，比直接灌进队列更合适。
 
 ## 代码地图
 
