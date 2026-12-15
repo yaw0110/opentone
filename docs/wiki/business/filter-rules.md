@@ -50,7 +50,6 @@ updated: 2026-12-13
    - **搜索词或原曲标题里已经有这个词则这条规则不生效**（`Context.Query`）：黑名单里有「伴奏」，搜「晴天 伴奏」仍然搜得到；对「晴天（伴奏）」换源时同理。
    - 每首被拉黑的歌：`平台:id` 相等 → 隐藏（`rules.SongRule`）。
 7. 在换源提示里点「不是这首」的那个替代版本就是一条歌曲条目（`sourceMap.decline`）。
-8. 启动时若 kv 里还有旧的 `blacklist` 状态，就导入这两张表并删掉那个键；同一份内容再导入一次不会多出条目（`importBlacklistState`，R-29）。
 
 ### 作用位置
 
@@ -82,7 +81,7 @@ flowchart LR
 | 规则模型、校验、评估（纯函数） | `sidecar/internal/rules/rules.go` | `sidecar/internal/rules/rules.go:Rule`、`sidecar/internal/rules/rules.go:Validate`、`sidecar/internal/rules/rules.go:Engine.Evaluate`、`sidecar/internal/rules/rules.go:KeywordRule`、`sidecar/internal/rules/rules.go:SongRule`、`sidecar/internal/rules/rules.go:PresetShort` |
 | 规则接口、引擎装配 | `sidecar/internal/api/rules.go` | `sidecar/internal/api/rules.go:Server.engine`、`sidecar/internal/api/rules.go:applySearchRules`、`sidecar/internal/api/rules.go:handleRulePut`、`sidecar/internal/api/rules.go:writeRuleErr` |
 | 黑名单接口 | `sidecar/internal/api/blacklist.go` | `sidecar/internal/api/blacklist.go:handleBlacklistKeywords`、`sidecar/internal/api/blacklist.go:handleBlacklistSongs` |
-| 存储与播种 | `sidecar/internal/store/store.go` | `sidecar/internal/store/store.go:ListFilterRules`、`sidecar/internal/store/store.go:seedFilterRules`、`sidecar/internal/store/store.go:Blacklist`、`sidecar/internal/store/store.go:importBlacklistState` |
+| 存储与播种 | `sidecar/internal/store/store.go` | `sidecar/internal/store/store.go:ListFilterRules`、`sidecar/internal/store/store.go:seedFilterRules`、`sidecar/internal/store/store.go:Blacklist` |
 | 规则表单 | `app/src/rulesForm.ts` | `app/src/rulesForm.ts:buildRule`、`app/src/rulesForm.ts:ruleSummary`、`app/src/rulesForm.ts:ruleError` |
 | 黑名单状态 | `app/src/stores/blacklist.ts` | `app/src/stores/blacklist.ts:addKeyword`、`app/src/stores/blacklist.ts:addSong` |
 | 设置页「过滤规则」「黑名单」 | `app/src/views/SettingsView.vue` | 组件本身 |

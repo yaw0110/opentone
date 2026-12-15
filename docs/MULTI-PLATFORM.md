@@ -34,7 +34,7 @@ npm run tauri -- build --bundles nsis
 
 产物大致在：`app/src-tauri/target/release/bundle/nsis/` 或 `msi/`。
 
-配置目录：`os.UserConfigDir()/opentone`（Windows 为 `%AppData%\opentone`）。首次启动会从旧 `~/.config/opentone` / MusicHub 路径迁移。
+配置目录：`os.UserConfigDir()/opentone`（Windows 为 `%AppData%\opentone`）。
 
 ## Android
 

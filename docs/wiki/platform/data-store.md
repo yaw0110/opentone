@@ -9,7 +9,6 @@ code:
   - sidecar/internal/store/agent.go
   - sidecar/internal/store/candidates.go
   - sidecar/internal/store/songrefs.go
-  - sidecar/internal/store/relocate.go
   - sidecar/internal/store/softdelete_test.go
   - sidecar/internal/api/actor.go
   - sidecar/internal/api/songref.go
@@ -45,7 +44,7 @@ updated: 2026-12-14
 7. **所有删除走 `softDelete` / `softDeleteN`**（`sidecar/internal/store/softdelete.go`）：它同时写 `deleted_at / deleted_by / updated_at / updated_by`，且只命中 `deleted_at IS NULL` 的行。新代码不要自己拼 `DELETE FROM`，测试会拦（见「守卫测试」）。
 8. **歌单按操作写**（H1b）：新建、改名 / 排序、删除、加歌（带位置）、移歌、重排各是一次操作（`sidecar/internal/store/playlists.go`），不存在“整表覆盖”；`PUT /api/library` 已是 405（[api-conventions.md](api-conventions.md)）。显示顺序（默认 / 最近添加 / 歌名 / 歌手 / 时长）是 `playlists.sort` 列，只影响显示，不改存储顺序（`sidecar/internal/store/playlist_sort.go:SortSongs`）。
 9. **时间单位不统一，用之前看清**：`deleted_at` 与 `*_at`（`updated_at` 等）一般是 Unix **毫秒**；但 `match_candidates.matched_at`、`source_map_trials.created_at`、`song_refs.created_at / updated_at` 是 Unix **秒**（同一行里 `created_at` 秒、`updated_at` 毫秒并存的情况存在，见 `sidecar/internal/store/candidates.go`、`sidecar/internal/store/songrefs.go`）。
-10. **库文件的位置**：桌面默认在配置目录（`~/Library/Application Support/opentone/opentone.db`），显式 `--data` 时在 data 目录；手机在 `<app_data_dir>/data/`。从旧的缓存目录搬到配置目录用 `store.RelocateDB`：先 WAL 检查点、复制到临时文件、`PRAGMA integrity_check`、改名；旧文件改名为 `opentone.db.migrated-<日期>` 保留；**任何一步失败都留在旧库继续用**（R-32）。
+10. **库文件的位置**：桌面默认在配置目录（`~/Library/Application Support/opentone/opentone.db`），显式 `--data` 时在 data 目录；手机在 `<app_data_dir>/data/`。
 
 ## 流程：一次升级
 
@@ -55,7 +54,7 @@ flowchart LR
   B --> C{"v < len(migrations)?"}
   C -- 是 --> D["事务：执行 migrations[v]<br/>PRAGMA user_version = v+1"]
   D --> C
-  C -- 否 --> E["importBlacklistState<br/>seedFilterRules"]
+  C -- 否 --> E["seedFilterRules"]
   E --> F["就绪"]
 ```
 
@@ -121,7 +120,6 @@ flowchart LR
 | 会话与消息 | `sidecar/internal/store/agent.go` | `DB.AppendAgentMessage`、`DB.DeleteAgentSession`、`DB.FindAgentSessions` |
 | 候选与试用 | `sidecar/internal/store/candidates.go` | `DB.GetMatchCandidates`、`DB.PutMatchCandidates`、`DB.UpsertSourceMapTrial`、`DB.SearchSourceMaps` |
 | `song_ref` 落库 | `sidecar/internal/store/songrefs.go`、`sidecar/internal/api/songref.go` | `DB.PutSongRefs`、`DB.PruneSongRefs`、`refStore` |
-| 搬库 | `sidecar/internal/store/relocate.go` | `RelocateDB`、`verifyIntegrity`、`backupOld` |
 | 默认位置 | `sidecar/internal/config/config.go` | `DesktopDBPath`、`DefaultDataDir`、`DefaultConfigPath` |
 
 ## 守卫测试

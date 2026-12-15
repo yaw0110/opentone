@@ -47,8 +47,6 @@ type Config struct {
 	APIKey   string `toml:"apiKey,omitempty"`
 	Model    string `toml:"model,omitempty"`
 	Approval string `toml:"approval"`
-	// ContextChars is legacy; no longer used for compaction (ignored).
-	ContextChars int `toml:"contextChars,omitempty"`
 	// ContextWindow is the model context size in tokens; 0 = auto from model name.
 	ContextWindow int `toml:"contextWindow,omitempty"`
 	// Step limits of one turn; 0 means the runtime's default (DefaultMaxRounds,
@@ -265,9 +263,6 @@ func (c Config) normalized() Config {
 	c.Model = strings.TrimSpace(c.Model)
 	if !validApproval(c.Approval) {
 		c.Approval = ApprovalAsk
-	}
-	if c.ContextChars < 0 {
-		c.ContextChars = 0
 	}
 	c.ContextWindow = clampWindow(c.ContextWindow)
 	c.syncServices()

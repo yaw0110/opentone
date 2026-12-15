@@ -88,30 +88,6 @@ func TestPutPersists0600(t *testing.T) {
 	}
 }
 
-func TestDefaultDownloadDirKeepsMusicHub(t *testing.T) {
-	SetPublicMusicDir("")
-	SetRootDir("")
-	t.Cleanup(func() { SetPublicMusicDir("") })
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	old := filepath.Join(home, "Music", "MusicHub")
-	if err := os.MkdirAll(old, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(old, "a.mp3"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := DefaultDownloadDir(); got != old {
-		t.Fatalf("got %s want %s", got, old)
-	}
-	neu := filepath.Join(home, "Music", "OpenTone")
-	_ = os.MkdirAll(neu, 0o755)
-	_ = os.WriteFile(filepath.Join(neu, "b.mp3"), []byte("x"), 0o644)
-	if got := DefaultDownloadDir(); got != neu {
-		t.Fatalf("got %s want %s", got, neu)
-	}
-}
-
 func TestPublicMusicDirBecomesDefault(t *testing.T) {
 	root := t.TempDir()
 	music := filepath.Join(t.TempDir(), "Music")
@@ -137,13 +113,13 @@ func TestPublicMusicDirBecomesDefault(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write(filepath.Join(root, "downloads"), "mp3")
+	write("", "mp3")
 	s, err := Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := s.Get(); got.DownloadDir != want || got.DownloadFormat != "original" {
-		t.Fatalf("legacy upgrade %+v", got)
+		t.Fatalf("empty dir gets the default %+v", got)
 	}
 
 	write("/sdcard/Keep", "mp3")

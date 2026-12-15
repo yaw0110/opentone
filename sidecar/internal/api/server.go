@@ -36,9 +36,6 @@ type Options struct {
 	Registry *provider.Registry // optional; for tests
 	// DBPath, when set, is the sqlite file. Empty keeps it at DataDir/opentone.db.
 	DBPath string
-	// MigrateDBFrom is copied to DBPath when DBPath does not exist yet.
-	// A failed copy keeps the process on MigrateDBFrom.
-	MigrateDBFrom string
 }
 
 type Server struct {
@@ -116,11 +113,6 @@ func New(opts Options) (*Server, error) {
 	dbPath := opts.DBPath
 	if dbPath == "" {
 		dbPath = filepath.Join(dataDir, "opentone.db")
-	} else if opts.MigrateDBFrom != "" {
-		if err := store.RelocateDB(opts.MigrateDBFrom, dbPath); err != nil {
-			log.Printf("db relocate: %v; keeping %s", err, opts.MigrateDBFrom)
-			dbPath = opts.MigrateDBFrom
-		}
 	}
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
 		return nil, err

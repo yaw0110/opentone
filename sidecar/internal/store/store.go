@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
@@ -380,10 +379,6 @@ func Open(path string) (*DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrate %s: %w", path, err)
 	}
-	if err := s.importBlacklistState(); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("blacklist %s: %w", path, err)
-	}
 	if err := s.seedFilterRules(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("filter rules %s: %w", path, err)
@@ -752,8 +747,6 @@ func (s *DB) DeleteSourceMap(key string) error {
 
 // ---------- blacklist ----------
 
-const blacklistStateKey = "blacklist"
-
 var (
 	ErrEmptyKeyword = errors.New("empty keyword")
 	ErrNeedSong     = errors.New("song needs id and source")
@@ -856,42 +849,6 @@ func (s *DB) DeleteBlacklistSong(key string) error {
 		return ErrNeedKey
 	}
 	return softDelete(s.db, `blacklist_songs`, `song_key = ?`, ActorUser, key)
-}
-
-// importBlacklistState copies a legacy /api/state "blacklist" blob into the tables and deletes
-// the key. Running it again inserts nothing new. An unreadable blob is logged and left in place:
-// a damaged blacklist must not keep the app from starting.
-func (s *DB) importBlacklistState() error {
-	raw, err := s.GetState(blacklistStateKey)
-	if err != nil || len(raw) == 0 {
-		return err
-	}
-	var saved struct {
-		Keywords []string        `json:"keywords"`
-		Songs    []BlacklistSong `json:"songs"`
-	}
-	if err := json.Unmarshal(raw, &saved); err != nil {
-		log.Printf("store: legacy blacklist state unreadable, not imported: %v", err)
-		return nil
-	}
-	for _, k := range saved.Keywords {
-		if normKeyword(k) == "" {
-			continue
-		}
-		if err := s.addBlacklistKeyword(k, ActorSystem); err != nil {
-			return err
-		}
-	}
-	for _, song := range saved.Songs {
-		if strings.TrimSpace(song.ID) == "" || strings.TrimSpace(song.Source) == "" {
-			continue
-		}
-		if err := s.addBlacklistSong(song, ActorSystem); err != nil {
-			return err
-		}
-	}
-	_, err = s.db.Exec(`DELETE FROM kv WHERE key = ?`, blacklistStateKey)
-	return err
 }
 
 // ---------- filter rules ----------

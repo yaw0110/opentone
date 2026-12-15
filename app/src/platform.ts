@@ -264,12 +264,12 @@ export async function requestLegacyStorage(): Promise<string | undefined> {
  * Android window, after Fastctx's `WorldWindow`: MainActivity.kt adds an `OpenToneWindow` object to
  * the page. The page tells it whether the theme is light (the status and navigation bars' icons
  * go dark on light) and the page colour, which the window and WebView paint before and around the
- * page. Off Android, or with an older shell, nothing happens.
+ * page. Off Android nothing happens.
  */
 interface OpenToneWindow {
   paint(light: boolean, background: string): void;
-  armBack?(): void;
-  systemDark?(): boolean;
+  armBack(): void;
+  systemDark(): boolean;
 }
 
 export function paintSystemBars(): void {
@@ -278,11 +278,7 @@ export function paintSystemBars(): void {
   const cs = getComputedStyle(document.documentElement);
   const light = !/dark/.test(cs.getPropertyValue("color-scheme"));
   const background = cs.getPropertyValue("--bg").trim();
-  try {
-    w.paint(light, background);
-  } catch {
-    /* an older shell */
-  }
+  w.paint(light, background);
 }
 
 /**
@@ -292,21 +288,13 @@ export function paintSystemBars(): void {
  */
 export function onSystemBack(handler: () => boolean): void {
   (globalThis as { __otBack?: () => boolean }).__otBack = handler;
-  try {
-    (globalThis as { OpenToneWindow?: OpenToneWindow }).OpenToneWindow?.armBack?.();
-  } catch {
-    /* an older shell */
-  }
+  (globalThis as { OpenToneWindow?: OpenToneWindow }).OpenToneWindow?.armBack();
 }
 
-/** Android: whether the system is in night mode, as the shell sees it; null elsewhere or on an older shell. */
+/** Android: whether the system is in night mode, as the shell sees it; null elsewhere. */
 export function shellSystemDark(): boolean | null {
   const w = (globalThis as { OpenToneWindow?: OpenToneWindow }).OpenToneWindow;
-  try {
-    return typeof w?.systemDark === "function" ? !!w.systemDark() : null;
-  } catch {
-    return null;
-  }
+  return w ? !!w.systemDark() : null;
 }
 
 /** Android: MainActivity.kt calls `__otSystemDark(dark)` whenever the system's night mode changes. */

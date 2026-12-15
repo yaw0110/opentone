@@ -631,7 +631,6 @@ var removeAllowed = map[string]string{
 	"internal/api/local.go":        "the half-written m4a of a local file being transcoded for playback (stream cache)",
 	"internal/api/mcp_runtime.go":  "the mcp-runtime.json credential file when MCP is switched off (and its temp file)",
 	"internal/plugin/manager.go":   "the JS file of a 音源插件 the user uninstalled (its row is soft-deleted), and the temp file of a failed install",
-	"internal/store/relocate.go":   "temp copy of the database while relocating it (the old database file is renamed, never removed)",
 }
 
 func goFiles(t *testing.T) map[string]string {

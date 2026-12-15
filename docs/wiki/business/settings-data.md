@@ -65,9 +65,8 @@ kv 键的格式 `^[a-z][a-z0-9_-]{0,63}$`（`sidecar/internal/api/userdata.go:st
 | 数据库 `opentone.db`（下载记录、歌单、播放历史、播放器状态、映射、规则、黑名单、助手会话） | 同上（`config.DesktopDBPath`）；显式 `--data` 时在 data 目录 | `<根>/data/` |
 | 播放缓存 `stream-cache/`（上限 1 GiB） | `~/Library/Caches/opentone/`（`DefaultDataDir`） | `<根>/data/` |
 | 日志 `logs/sidecar.log` | `~/Library/Caches/opentone/logs/`；超过 5 MB 轮转，共 3 份（`.1`、`.2`），写出前脱敏 | `<根>/data/logs/` |
-| 下载的音乐 | `~/Music/OpenTone`（旧库仍在 `~/Music/MusicHub` 且新目录为空时继续用旧目录） | 系统音乐目录 `…/OpenTone`；无权限时退到 `<根>/downloads` |
+| 下载的音乐 | `~/Music/OpenTone` | 系统音乐目录 `…/OpenTone`；无权限时退到 `<根>/downloads` |
 
-- **数据库搬家**：桌面端没传 `--data` 时，库放在与配置同目录；新位置没有库而旧的缓存目录里有时，先把 WAL 写回主库、复制并 `integrity_check`、再换过去，旧文件留作 `opentone.db.migrated-<日期>`；失败则继续用旧库启动（R-31、R-32、D-16；`sidecar/internal/boot/boot.go:Start` 传入 `DBPath` 与 `MigrateDBFrom`）。显式 `--data` 与移动端仍在 data 目录。
 - 日志位置与脱敏规则见 platform/logging-security.md；命令行子命令（`tool`、`mcp`）不写这个文件。
 - 清缓存目录只会清掉播放缓存与日志，不会清掉映射和播放记录（数据库在配置目录，R-31）。
 

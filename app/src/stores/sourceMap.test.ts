@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import type { MatchCandidate, Song, SourceMapPendingRow, SourceMapSearchItem, TrialRow } from "../api";
-import { toastMsg } from "./toast";
+import { toasts } from "./toast";
 
 const song = (id: string, source: string, extra: Partial<Song> = {}): Song => ({ id, name: id, artist: "a", source, ...extra });
 const pendingRows: SourceMapPendingRow[] = [
@@ -149,7 +149,7 @@ describe("source map form", () => {
 
     await maps.remap("netease:9", song("alt-9", "kugou", { name: "江南" }));
     expect(maps.mappedOf(from)).toMatchObject({ id: "alt-9", source: "kugou" });
-    expect(toastMsg.value).toBe("已改为：江南 → kugou");
+    expect(toasts.value.at(-1)?.message).toBe("已改为：江南 → kugou");
   });
 
   it("loads only the selected row, and confirm does not match the rest", async () => {

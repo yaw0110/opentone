@@ -141,9 +141,9 @@ func TestBridgeForwardAndFallback(t *testing.T) {
 
 func TestBridgeHTTPTimeoutCoversDelete(t *testing.T) {
 	// playlist.delete's agentOpTimeout is 70s. The client has to outlast that wait.
-		if HTTPTimeout < 100*time.Second || HTTPTimeout <= 70*time.Second {
-			t.Fatalf("HTTPTimeout %s", HTTPTimeout)
-		}
+	if HTTPTimeout < 100*time.Second || HTTPTimeout <= 70*time.Second {
+		t.Fatalf("HTTPTimeout %s", HTTPTimeout)
+	}
 }
 
 func TestBridgeTimeoutSaysNotResponding(t *testing.T) {

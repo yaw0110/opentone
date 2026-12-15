@@ -54,7 +54,7 @@ updated: 2026-12-14
 - 分布：`sidecar/internal/*` 每个包都有（`api` 最多），共约 90 个测试文件。`-race` 必开：回合、下载队列、SSE 中心都是并发代码。
 - **替身**：`sidecar/internal/provider/fake.go:Fake` 是内存里的平台（可注入 `SearchFn`、`URLFn` 等），契约快照和绝大多数 API 测试用它。
 - **起一个完整的 sidecar**：`sidecar/internal/api/server_test.go:newTestServer`、`sidecar/internal/api/tools_http_test.go:toolServer`；`t.TempDir()` 做配置与数据目录；`t.Cleanup` 关服务。
-- **时间**：不要 `time.Sleep` 等到期。`Server` 有可注入的 `nowFn`（换源试用到期）；`store.SetRelocateHooksForTest` 注入搬库的复制与校验失败。
+- **时间**：不要 `time.Sleep` 等到期。`Server` 有可注入的 `nowFn`（换源试用到期）。
 - **下载测试**用本地 `httptest` 服务伺服假音频，不碰网络；ffmpeg 相关的在没有 ffmpeg 的环境里应跳过或走缺失分支。
 - **有些测试会访问真实平台**（真实的搜索基准、`cache_bench`），默认用环境变量门控，不会在普通 `go test` 里跑。
 

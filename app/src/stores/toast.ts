@@ -30,9 +30,6 @@ const KEEP = 30;
 
 export const toasts = ref<ToastItem[]>([]);
 
-/** @deprecated single-message compat for existing call sites */
-export const toastMsg = ref("");
-
 let seq = 0;
 const timers = new Map<number, ReturnType<typeof setTimeout>>();
 const paused = new Set<number>();
@@ -63,7 +60,6 @@ export function toastDuration(t: { kind: ToastKind; sticky?: boolean; actions?: 
 export function dismissToast(id: number) {
   forget(id);
   toasts.value = toasts.value.filter((t) => t.id !== id);
-  if (!toasts.value.length) toastMsg.value = "";
 }
 
 /** "全部清除": every toast, sticky ones too. */
@@ -71,7 +67,6 @@ export function clearToasts() {
   for (const id of [...timers.keys()]) forget(id);
   paused.clear();
   toasts.value = [];
-  toastMsg.value = "";
 }
 
 /** Hold the countdown while the pointer or focus is on the toast. */
@@ -99,7 +94,6 @@ export function toast(
   const all = [...toasts.value, item];
   for (const old of all.slice(0, Math.max(0, all.length - KEEP))) forget(old.id);
   toasts.value = all.slice(-KEEP);
-  toastMsg.value = message;
   const ms = toastDuration(item, opts?.ms);
   if (ms !== null) schedule(id, ms);
   return id;

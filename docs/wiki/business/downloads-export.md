@@ -38,7 +38,7 @@ updated: 2026-12-13
 ### 执行与后处理（`Queue.downloadOne`）
 
 6. **同源重试**：第一次失败后，用 `standard` 音质在**同一平台**再试一次；两次都失败报**第一次**的错。**不会换平台**（`downloadWithRetry`，绕过平台自己的访问限制是不允许的）。被取消（重试 / 删除 / 退出）不开始第二次。
-7. **落盘**：文件名「歌手 - 歌名.扩展名」（`sidecar/internal/util/filename.go:BuildDownloadPath`，缺歌手 / 歌名写 Unknown，重名加 (2)），存到设置的下载目录（桌面默认 `~/Music/OpenTone`，旧目录 `~/Music/MusicHub` 里还有文件而新目录没有时继续用旧的；手机是系统音乐目录 `…/OpenTone`）。目录不可写且是权限类错误时退到应用私有目录并给警告「没有存储权限，已保存到应用私有目录」。
+7. **落盘**：文件名「歌手 - 歌名.扩展名」（`sidecar/internal/util/filename.go:BuildDownloadPath`，缺歌手 / 歌名写 Unknown，重名加 (2)），存到设置的下载目录（桌面默认 `~/Music/OpenTone`；手机是系统音乐目录 `…/OpenTone`）。目录不可写且是权限类错误时退到应用私有目录并给警告「没有存储权限，已保存到应用私有目录」。
 8. **转码 / 标签 / 歌词**（遵从设置页）：
    - 设置格式 `mp3`（默认）且源不是 mp3 → 用 ffmpeg 转 mp3（阶段 `converting`），码率 128/192/320（默认 320，并按源码率封顶 `transcode.EffectiveBitrate`）。没有 ffmpeg：保留原格式并警告（手机版固定保存原始格式，警告「手机版保存原始格式」）。
    - 写入标题 / 歌手 / 专辑 / 封面 / 歌词标签（`embedLyrics`，歌词去时间戳）；封面写入失败自动重来一次不带封面，并警告。

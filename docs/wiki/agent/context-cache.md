@@ -50,7 +50,7 @@ updated: 2026-12-13
 
 ### 压缩（N4）
 
-1. **预算按模型的上下文窗口**，不用固定字符数。窗口来源（`ContextWindow`）：`agent.toml` / 设置里的 `contextWindow`（**下限 16384**，低于会钳到 16384）→ 内置表（`builtinContextWindow`：DeepSeek V4 / flash / pro 1048576、`deepseek-chat` / `deepseek-reasoner` 131072、gpt-4.1 1047576、gpt-4o 128000、qwen3 / max / plus / turbo 131072、kimi / moonshot 131072、glm-4 128000）→ 兜底 131072。旧的 `contextChars` 已不再使用。
+1. **预算按模型的上下文窗口**，不用固定字符数。窗口来源（`ContextWindow`）：`agent.toml` / 设置里的 `contextWindow`（**下限 16384**，低于会钳到 16384）→ 内置表（`builtinContextWindow`：DeepSeek V4 / flash / pro 1048576、`deepseek-chat` / `deepseek-reasoner` 131072、gpt-4.1 1047576、gpt-4o 128000、qwen3 / max / plus / turbo 131072、kimi / moonshot 131072、glm-4 128000）→ 兜底 131072。
 2. **三个触发**（`maybeCompact` 的 `compactTurnStart` / `compactEmergency` / `compactForce`）：
 
    | 触发 | 时机 | 条件 | 目标 |
@@ -162,4 +162,4 @@ sequenceDiagram
 
 - 改了提示词或工具后，跑 `scripts/cache-bench.sh <上一版提交>` 对比，整体命中率不应低于基线 1 个百分点以上。
 - 新增会在回合中产生记录的功能（隐藏记录、插话）：只能追加，并确认 `modelMessages` 的位置规则；加 `sidecar/internal/agent/prefix_invariant_test.go` 的用例。
-- 压缩阈值与窗口的单位都是 token 估算，不是字符；`contextChars` 配置项遗留在 `agent.toml` 里但已被忽略。
+- 压缩阈值与窗口的单位都是 token 估算，不是字符。

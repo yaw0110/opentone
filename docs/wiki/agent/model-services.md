@@ -30,7 +30,7 @@ updated: 2026-12-13
 2. 结构：顶层 `approval`、`active`、步数 / 并发上限（`maxRounds`、`maxCallsPerRound`、`maxCalls`、`maxTurns`）、`cacheKey`，加若干 `[[services]]`（`id`、`baseURL`、`apiKey`、`model`、`contextWindow`）。**手改时顶层键要写在 `[[services]]` 之前**（TOML 规则）。
 3. 顶层的 `baseURL / apiKey / model / contextWindow` 只是**当前服务的镜像**，运行时照旧读它们；落盘时只有 `[[services]]` 带这些字段，不存第二份 Key。旧的单服务 `agent.toml`（只有顶层字段）读入时自动迁成一个服务（`stableServiceID`，Key 保留）。
 4. 切换服务走 `Activate` / `SaveService` / `DeleteService`，它们保持镜像一致；删掉正在用的服务则第一个剩下的变成当前，没有剩下的就是“未配置”。保存服务默认同时设为当前（`activate` 缺省为真）。
-5. 校验（`normalized`）：`approval` 不合法回 `ask`；`contextWindow` 非 0 时钳到 ≥16384；步数上限钳在 [1, 30 / 40 / 300]；`maxTurns` ≤20；`cacheKey` 非 `off` 一律 `auto`。`contextChars` 是遗留项，已忽略。
+5. 校验（`normalized`）：`approval` 不合法回 `ask`；`contextWindow` 非 0 时钳到 ≥16384；步数上限钳在 [1, 30 / 40 / 300]；`maxTurns` ≤20；`cacheKey` 非 `off` 一律 `auto`。
 6. **非 https 的接口地址只允许回环地址**（`SecureBaseURL`：`https` 任意主机；`http` 仅 `localhost`、`127.0.0.1`、`::1`，给 Ollama 等本地模型用）。否则 Key 会明文走到别的机器：保存与测试都会被拒，`invalid_args`「请使用 https 地址」+ 提示（测试接口仍回 HTTP 200 + `{ok:false, error}`，保存回 400）。地址还必须以 `http://` 或 `https://` 开头。**手改 `agent.toml` 写入非回环的 http 地址时运行时不拦**，只管保存与测试。
 7. “已配置”只要求有接口地址和模型名；**Key 可以为空**（本地模型），此时请求不带 `Authorization` 头。
 8. **每个回合开头取一次当前配置**并据此建模型客户端；回合中改设置从下一回合起生效，所以同一个会话可以中途换服务。每条助手记录记着是哪个 `service` / `model` 产生的（见 [records-traceability.md](records-traceability.md)）。

@@ -73,11 +73,10 @@ func Start(opts Options) (*Ready, error) {
 		current = nil
 	}
 
-	dbPath, migrateFrom := "", ""
+	dbPath := ""
 	// Desktop default only. An explicit --data, or mobile RootDir, keeps the db in the data dir.
 	if opts.RootDir == "" && opts.DataDir == "" && config.RootDir() == "" {
 		dbPath = config.DesktopDBPath()
-		migrateFrom = filepath.Join(config.DefaultDataDir(), "opentone.db")
 	}
 	opts = opts.resolve()
 	prevRoot := config.RootDir()
@@ -96,12 +95,11 @@ func Start(opts Options) (*Ready, error) {
 		log.Printf("log file unavailable: %v", logErr)
 	}
 	srv, err := api.New(api.Options{
-		Port:          opts.Port,
-		Token:         opts.Token,
-		Config:        opts.Config,
-		DataDir:       opts.DataDir,
-		DBPath:        dbPath,
-		MigrateDBFrom: migrateFrom,
+		Port:    opts.Port,
+		Token:   opts.Token,
+		Config:  opts.Config,
+		DataDir: opts.DataDir,
+		DBPath:  dbPath,
 	})
 	if err != nil {
 		restoreRoot()

@@ -168,8 +168,6 @@ func DefaultDataDir() string {
 // DefaultDownloadDir is ~/Music/OpenTone on desktop. On Android the shell passes
 // PublicMusicDir and the library is <that>/OpenTone. With only RootDir set (no public
 // dir), files stay in the app-private downloads folder.
-// A library still living in ~/Music/MusicHub (the app's former name) keeps being used while
-// the new directory is empty, so the rename never orphans downloads.
 func DefaultDownloadDir() string {
 	if publicMusicDir != "" {
 		return filepath.Join(publicMusicDir, "OpenTone")
@@ -181,16 +179,7 @@ func DefaultDownloadDir() string {
 	if err != nil || home == "" {
 		return "OpenTone"
 	}
-	neu, old := filepath.Join(home, "Music", "OpenTone"), filepath.Join(home, "Music", "MusicHub")
-	if !dirHasEntries(neu) && dirHasEntries(old) {
-		return old
-	}
-	return neu
-}
-
-func dirHasEntries(path string) bool {
-	entries, err := os.ReadDir(path)
-	return err == nil && len(entries) > 0
+	return filepath.Join(home, "Music", "OpenTone")
 }
 
 // CleanFolders cleans, de-duplicates and drops empty entries, keeping the order.
@@ -213,19 +202,12 @@ func CleanFolders(in []string) []string {
 
 func normalize(f *File) {
 	f.LocalFolders = CleanFolders(f.LocalFolders)
+	if f.DownloadDir == "" {
+		f.DownloadDir = DefaultDownloadDir()
+	}
 	if publicMusicDir != "" {
-		legacy := ""
-		if rootDir != "" {
-			legacy = filepath.Join(rootDir, "downloads")
-		}
-		// The old mobile default was saved explicitly once the settings form was written.
-		if f.DownloadDir == "" || (legacy != "" && f.DownloadDir == legacy) {
-			f.DownloadDir = DefaultDownloadDir()
-		}
 		// No ffmpeg on the phone: downloads keep the source file.
 		f.DownloadFormat = "original"
-	} else if f.DownloadDir == "" {
-		f.DownloadDir = DefaultDownloadDir()
 	}
 	if f.DownloadFormat != "original" {
 		f.DownloadFormat = "mp3"

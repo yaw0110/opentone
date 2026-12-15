@@ -10,8 +10,8 @@ import (
 
 	"github.com/yaw0110/opentone/sidecar/internal/provider"
 
-	_ "modernc.org/sqlite"
 	"github.com/yaw0110/opentone/sidecar/internal/model"
+	_ "modernc.org/sqlite"
 )
 
 func songHit(id, source string, duration int) model.Song {

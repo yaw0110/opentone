@@ -21,7 +21,7 @@ updated: 2026-12-14（0.6.0）
 
 ## 是什么 / 用户看到什么
 
-OpenTone（旧名 MusicHub）是一个**本机运行的多平台音乐应用**：同时搜索用户导入的多个音源（JS 音源插件；主程序不自带任何音乐平台），播放、下载、转码导出，管理自己的歌单和播放队列。某个音源不能播的歌，会按规则找别的音源的同一首歌来替换（换源）。应用里还有一个**音乐 agent**：用户用自然语言让它找歌、建歌单、播放、下载；外部 agent（Claude Code、Codex 等）也能通过 MCP 或命令行控制同一个应用。
+OpenTone 是一个**本机运行的多平台音乐应用**：同时搜索用户导入的多个音源（JS 音源插件；主程序不自带任何音乐平台），播放、下载、转码导出，管理自己的歌单和播放队列。某个音源不能播的歌，会按规则找别的音源的同一首歌来替换（换源）。应用里还有一个**音乐 agent**：用户用自然语言让它找歌、建歌单、播放、下载；外部 agent（Claude Code、Codex 等）也能通过 MCP 或命令行控制同一个应用。
 
 当前版本 1.0.0：开源首发（GPL-3.0）。界面有 跟随系统 / 暖白 / 墨黑 三种主题，手机是左侧抽屉导航（[platform/phone-shell.md](platform/phone-shell.md)）；没有授权与付费，装上就能用全部功能；主程序不带在线音乐平台，音源是用户导入的插件（[platform/plugins.md](platform/plugins.md)），唯一内置的音源是本地音乐（[business/local-library.md](business/local-library.md)）。
 
@@ -91,7 +91,7 @@ flowchart LR
 | 数据库 `opentone.db` | 同上 | 歌单、历史、下载记录、映射、黑名单、规则、agent 会话……（[platform/data-store.md](platform/data-store.md)）。显式 `--data` 启动时库留在 data 目录 |
 | 外部 agent 凭证 `mcp-runtime.json` | 同上 | 只在设置里打开「外部 agent」时存在 |
 | 试听缓存、日志、下载暂存 | `~/Library/Caches/opentone/`（`stream-cache/`、`logs/sidecar.log`） | 可随时清理；日志已脱敏 |
-| 下载的音乐 | `~/Music/OpenTone`（可在设置里改；旧的 `~/Music/MusicHub` 有内容而新目录为空时继续用旧的） | 用户的文件，应用不会无故删除 |
+| 下载的音乐 | `~/Music/OpenTone`（可在设置里改） | 用户的文件，应用不会无故删除 |
 | 前端的小偏好 | 浏览器 `localStorage`（主题 `mh:theme` 等）与库里的 `kv` 表（播放队列、模式、工作区布局） | |
 
 Android 签名密钥**不在仓库也不在应用里**，由发布者保管，从不打印、不提交（[platform/build-release.md](platform/build-release.md)）。
