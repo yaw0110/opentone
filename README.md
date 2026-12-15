@@ -260,6 +260,8 @@ agent 的设计（工具注册表、审批与来源关卡、会话与续接、�
 
 主要依赖：[Tauri](https://tauri.app/)、[Vue](https://vuejs.org/)、[goja](https://github.com/dop251/goja)、[modernc.org/sqlite](https://gitlab.com/cznic/sqlite)、[dhowden/tag](https://github.com/dhowden/tag)。手机界面的风格参考了 [Fastctx](https://github.com/yc-duan/fastctx)。
 
+音源接入的做法（各平台怎么搜索、怎么取歌词与播放地址）参考了 [guohuiyuan/music-lib](https://github.com/guohuiyuan/music-lib)（AGPL-3.0）：OpenTone 开源之前的闭源版本内置过这个库，本仓库**不包含它的任何代码**（`go list -deps ./...` 里没有它），只是歌曲与榜单的 JSON 字段名仍沿用它的约定，以便老数据能直接读。由它改写而来的各平台插件是独立的 AGPL-3.0 文件，不随本仓库分发。
+
 ---
 
 ## English
@@ -271,4 +273,4 @@ agent 的设计（工具注册表、审批与来源关卡、会话与续接、�
 - **Everything stays on your machine.** SQLite for playlists/queue/downloads/sessions, the backend listens on `127.0.0.1` only; no account, sync, telemetry or update check.
 - **Drive it from your own agent.** Claude Code, Codex, Cursor… can control the app through a local MCP server or CLI with restricted credentials.
 
-Download from [Releases](https://github.com/yaw0110/opentone/releases/latest); build from source with the commands above. The UI is currently Chinese only. Licensed under GPL-3.0. We do not provide, review or endorse any third-party plugin: install only what you trust and are entitled to use, and follow local law and the terms of the services you access.
+Download from [Releases](https://github.com/yaw0110/opentone/releases/latest); build from source with the commands above. The UI is currently Chinese only. Licensed under GPL-3.0. Credits: the phone UI style follows [Fastctx](https://github.com/yc-duan/fastctx), and the way sources are accessed (how each platform is searched, how lyrics and stream URLs are obtained) draws on [guohuiyuan/music-lib](https://github.com/guohuiyuan/music-lib) (AGPL-3.0), which earlier closed-source versions embedded — this repository contains none of its code; only the song/chart JSON field names still follow its convention. We do not provide, review or endorse any third-party plugin: install only what you trust and are entitled to use, and follow local law and the terms of the services you access.
