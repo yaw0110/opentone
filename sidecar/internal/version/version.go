@@ -3,7 +3,7 @@
 // app/src-tauri/tauri.conf.json and app/src-tauri/Cargo.toml.
 package version
 
-const App = "1.0.0"
+const App = "1.0.1"
 
 // MCPInstructions is the initialize hint: search first, then use song_ref.
 const MCPInstructions = "先用 search_songs 搜索，拿到每首歌的 song_ref，再调用其它工具。不要编造 song_ref。"
