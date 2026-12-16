@@ -153,9 +153,29 @@ WorkBuddy 也用同一个本机 MCP 服务（写在 `~/.workbuddy/mcp.json`）�
 
 ## 快速开始
 
-1. **加音源**：设置 → 音源 → 添加音源，从文件或链接导入一个 `.js` 插件。确认框会列出插件要访问的网站和需要你填的设置项。一个音源都没有时，搜索页会引导你来这里。**或者**设置 → 本地音乐 → 添加文件夹。
-2. **配 agent**：设置 → 助手模型，填模型服务的地址、模型名与 Key。
+1. **有别人给的配置文件？直接导入**：设置 → 导入配置，选文件、粘贴一段文本或贴一个链接。应用自己认出里面的音源插件与模型服务，一个确认框逐项列出（插件要访问的网站、需要你填的设置项、哪个模型带 Key），勾选后一次装好。认的格式都是现成的：单个插件 `.js`、插件清单 `.json`（见下）、`zip`（里面可以同时放插件与模型配置）、`.env`、LiteLLM 的 `model_list`、OpenTone 自己的 `agent.toml`。细节见 [`docs/PLUGIN-SPEC.md`](docs/PLUGIN-SPEC.md) §7.6。
+2. **没有配置文件，就一个一个加**：设置 → 音源 → 添加音源，从文件或链接导入一个 `.js` 插件；设置 → 助手模型，选服务商、填模型名与 Key。**或者**设置 → 本地音乐 → 添加文件夹。
 3. 切到 **Agent** 模式，说一句「帮我找几首适合夜跑的歌」。或者回到 App 模式，搜一首歌，双击播放。
+
+插件清单最短的样子（一个地址列出多个插件，形状沿用 MusicFree 的订阅清单）：
+
+```json
+{
+  "desc": "我的一套音源",
+  "plugins": [
+    { "name": "示例 A", "url": "https://example.com/a.js", "version": "1.0.0" },
+    { "name": "示例 B", "url": "https://example.com/b.js" }
+  ]
+}
+```
+
+模型服务的一段 `.env`（服务商与地址按变量名认，`DEEPSEEK_API_KEY` 就知道是 DeepSeek）：
+
+```bash
+# 也可以写成 OPENAI_API_KEY=… 加 OPENAI_BASE_URL=https://…/v1
+DEEPSEEK_API_KEY=sk-…
+# OPENAI_MODEL=deepseek-chat   # 可选：不写就在确认框里选模型
+```
 
 ## 音源插件
 
@@ -179,6 +199,8 @@ module.exports = {
 - 写插件：[`docs/PLUGIN-API.md`](docs/PLUGIN-API.md)（给作者的指南）、[`docs/PLUGIN-SPEC.md`](docs/PLUGIN-SPEC.md)（规格）、[`docs/plugin-examples/`](docs/plugin-examples/)（示例）。
 - 写完后可以用 `opentone-plugin-check` 对真实接口逐项检查：`cd sidecar && go run ./cmd/opentone-plugin-check -q <关键词> /path/to/plugin.js`。
 - **安全边界**：插件在沙箱（[goja](https://github.com/dop251/goja)）里运行，只能访问它在 `@hosts` 里声明的网站，拒绝本机与内网地址，有时间与资源上限；你为插件填的 Cookie / token 只存在本机，不进日志、不给模型看。安装与升级一定会弹确认框，AI 也不例外。
+
+**批量导入的注意事项**：插件清单里的 `integrity`（可选，`sha256-<base64>`，与网页子资源完整性同一个写法）给了就必须相符，否则那一项不导入；zip 里的 `.env` 或 YAML 如果你填了 Key，就等于把 Key 给了拿到这个文件的人——分享前把它去掉。导入只做一次安装，**不会**替你检查或拉取插件的新版本；插件头里的 `@updateURL` / `@downloadURL` 只是记下来。
 
 **本仓库不附带任何商业音乐平台的插件，OpenTone 也不提供、不审核、不推荐任何第三方插件。** 插件是第三方代码，请只安装你信任的、并且你有权使用其访问的接口与内容的插件。请遵守所在地法律与各平台的服务条款；不要用于破解、绕过或削弱任何平台的登录、付费、地区、版权或其它访问限制。
 
@@ -264,6 +286,8 @@ agent 的设计（工具注册表、审批与来源关卡、会话与续接、�
 
 [GPL-3.0](LICENSE)。第三方依赖各自的许可证见各自的包；内置字体 IBM Plex Serif 为 OFL-1.1。
 
+**内置的模型服务商目录**（`sidecar/internal/agent/catalog/`）是 [models.dev](https://models.dev) 的 `api.json` 的裁剪快照，按 [MIT 许可证](sidecar/internal/agent/catalog/LICENSE-models.dev) 使用：Copyright (c) 2025 models.dev。快照由 `scripts/gen-model-catalog.py` 生成，来源地址与抓取日期见该目录的 `README.md`。
+
 主要依赖：[Tauri](https://tauri.app/)、[Vue](https://vuejs.org/)、[goja](https://github.com/dop251/goja)、[modernc.org/sqlite](https://gitlab.com/cznic/sqlite)、[dhowden/tag](https://github.com/dhowden/tag)。手机界面的风格参考了 [Fastctx](https://github.com/yc-duan/fastctx)。
 
 音源接入的做法（各平台怎么搜索、怎么取歌词与播放地址）参考了 [guohuiyuan/music-lib](https://github.com/guohuiyuan/music-lib)（AGPL-3.0）：OpenTone 开源之前的闭源版本内置过这个库，本仓库**不包含它的任何代码**（`go list -deps ./...` 里没有它），只是歌曲与榜单的 JSON 字段名仍沿用它的约定，以便老数据能直接读。由它改写而来的各平台插件是独立的 AGPL-3.0 文件，不随本仓库分发。
@@ -279,4 +303,4 @@ agent 的设计（工具注册表、审批与来源关卡、会话与续接、�
 - **Everything stays on your machine.** SQLite for playlists/queue/downloads/sessions, the backend listens on `127.0.0.1` only; no account, sync, telemetry or update check.
 - **Drive it from your own agent.** Claude Code, Codex, Cursor… can control the app through a local MCP server or CLI with restricted credentials.
 
-Download from [Releases](https://github.com/yaw0110/opentone/releases/latest); build from source with the commands above. The UI is currently Chinese only. Licensed under GPL-3.0. Credits: the phone UI style follows [Fastctx](https://github.com/yc-duan/fastctx), and the way sources are accessed (how each platform is searched, how lyrics and stream URLs are obtained) draws on [guohuiyuan/music-lib](https://github.com/guohuiyuan/music-lib) (AGPL-3.0), which earlier closed-source versions embedded — this repository contains none of its code; only the song/chart JSON field names still follow its convention. We do not provide, review or endorse any third-party plugin: install only what you trust and are entitled to use, and follow local law and the terms of the services you access.
+Download from [Releases](https://github.com/yaw0110/opentone/releases/latest); build from source with the commands above. The UI is currently Chinese only. Licensed under GPL-3.0. Credits: the phone UI style follows [Fastctx](https://github.com/yc-duan/fastctx), and the way sources are accessed (how each platform is searched, how lyrics and stream URLs are obtained) draws on [guohuiyuan/music-lib](https://github.com/guohuiyuan/music-lib) (AGPL-3.0), which earlier closed-source versions embedded — this repository contains none of its code; only the song/chart JSON field names still follow its convention. We do not provide, review or endorse any third-party plugin: install only what you trust and are entitled to use, and follow local law and the terms of the services you access. The built-in model service catalog is a trimmed snapshot of [models.dev](https://models.dev)'s `api.json`, used under the MIT licence, Copyright (c) 2025 models.dev.

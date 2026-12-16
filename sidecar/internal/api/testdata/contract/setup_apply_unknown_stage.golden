@@ -1,0 +1,18 @@
+POST /api/setup/apply
+request-body:
+{
+  "stageId": "nope"
+}
+
+---
+status: 400
+content-type: application/json; charset=utf-8
+---
+{
+  "error": {
+    "code": "invalid_args",
+    "hint": "",
+    "message": "这次导入的检查结果已过期或已经用过，请重新检查后再导入"
+  },
+  "ok": false
+}

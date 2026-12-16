@@ -89,6 +89,9 @@ MCP 这条路由浏览器 E2E 覆盖不到（它走 stdio 桥，不开端口）�
 | `sidecar/internal/store/softdelete_test.go:TestUpgradeIsIdempotentAndAFreshDatabaseHasTheSameSchema` | 新库与升级库的列一致 |
 | `sidecar/internal/api/downloaddir_guard_test.go:TestEveryTestServerGetsATempDownloadDir` | 测试里直接 `New(Options{...})` 的地方必须给 `downloadDir` 指到临时目录，否则回落到 `~/Music/OpenTone`（D-49） |
 | `sidecar/internal/api/downloaddir_guard_test.go:TestTestServerGetsATempDownloadDir` | 共享辅助建出的 server 读回来的 `downloadDir` 确实在临时目录内（D-49） |
+| `sidecar/internal/api/routes_auth_test.go:TestEveryRouteIsAuthenticated` | 新路由必须挂在 `s.auth` / `s.toolAuth` 下；缺令牌一律 401（列表里点名了设置导入的两个接口） |
+| `sidecar/internal/api/setup_test.go:TestSetupRoutesAreAppOnly` | 设置导入只认主令牌：外部 agent 受限凭证与错误令牌都 401，也没有 agent 工具能调到它们（[setup-import.md](setup-import.md)） |
+| `sidecar/internal/api/setup_test.go:TestSetupInspectNeverReturnsTheKey` | 设置导入的响应里永远没有 Key，只有 `hasKey`（对序列化后的响应做字符串断言） |
 
 ### wiki-check
 

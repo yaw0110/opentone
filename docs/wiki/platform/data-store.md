@@ -7,6 +7,7 @@ code:
   - sidecar/internal/store/playlists.go
   - sidecar/internal/store/playlist_sort.go
   - sidecar/internal/store/agent.go
+  - sidecar/internal/store/plugins.go
   - sidecar/internal/store/candidates.go
   - sidecar/internal/store/songrefs.go
   - sidecar/internal/store/softdelete_test.go
@@ -14,7 +15,7 @@ code:
   - sidecar/internal/api/songref.go
   - sidecar/internal/config/config.go
 related: [00-overview.md, platform/api-conventions.md, platform/logging-security.md, business/library.md, business/source-maps.md, agent/records-traceability.md]
-updated: 2026-12-14
+updated: 2026-12-16
 ---
 
 # 数据存储
@@ -26,7 +27,7 @@ updated: 2026-12-14
 ## 规则
 
 1. **一个库、一条连接**：`store.Open` 打开 `file:<路径>?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)`，`SetMaxOpenConns(1)`，用同一条连接串行化所有写，自己的 goroutine 之间不会 `SQLITE_BUSY`。**因此一个事务里不能再调另一个会拿连接的方法**（`seedFilterRules` 的注释写了这个死锁）。
-2. **迁移只追加**（`sidecar/internal/store/store.go:migrations`）：每一项把 `PRAGMA user_version` 升一级，在事务里执行；**发布过的项永远不改**。当前 11 项，所以 `user_version = 11`（第 10 项是 P2 的 `plugins` 表 `migrationPlugins`，第 11 项是 P4 的 `local_tracks` 表 `migrationLocalTracks`）。新库从头依次跑完，旧库从自己的版本继续，两者最终的列必须一致（`TestUpgradeIsIdempotentAndAFreshDatabaseHasTheSameSchema`）。
+2. **迁移只追加**（`sidecar/internal/store/store.go:migrations`）：每一项把 `PRAGMA user_version` 升一级，在事务里执行；**发布过的项永远不改**。当前 12 项，所以 `user_version = 12`（第 10 项是 P2 的 `plugins` 表 `migrationPlugins`，第 11 项是 P4 的 `local_tracks` 表 `migrationLocalTracks`，第 12 项是 O1a 给 `plugins` 加的 `update_url` / `download_url` 两列 `migrationPluginUpdateURL`）。新库从头依次跑完，旧库从自己的版本继续，两者最终的列必须一致（`TestUpgradeIsIdempotentAndAFreshDatabaseHasTheSameSchema`）。
 3. **业务删除一律软删**（D-41、R-43）：`UPDATE … SET deleted_at = ?, deleted_by = ?`，读取处一律加 `deleted_at IS NULL`。**只有 `source_maps` 物理删除**（映射表）；`kv` 里的内部标记可以删（一次性导入黑名单后删掉旧键；音源插件的 `ot.store` 键 `plugin:<id>:<key>`，卸载插件时整批删掉）。删除下载记录时勾选「同时删除文件」，记录仍是软删，**音频与歌词文件**才从磁盘物理删除。
 4. **级联**：删歌单连同其中的歌、删会话连同其消息，用**同一个 `deleted_at`**（`sidecar/internal/store/playlists.go:DeletePlaylist`、`sidecar/internal/store/agent.go:DeleteAgentSession`），一个事务内完成。
 5. **软删的数据不恢复，再添加是新行。** 有自然键的表（歌单里的歌、黑名单、`song_refs`、`source_map_pending` / `trials`）都重建成「自增 `id` + 只对**有效行**唯一的部分索引」，所以删掉再加一首同样的歌是新行、新的 `created_by`、新的时间。歌单自己的 `id` 是主键，**软删后不能复用**（`ErrPlaylistExists`），前端「撤销删歌单」因此是用新 id 重建（R-43）。
@@ -80,7 +81,7 @@ flowchart LR
 | `song_refs` | `id` 自增；`ref` 对有效行唯一 | `ref`（`s_` + 12 位 base32）、`song`、`updated_at`（**秒**） | 给 agent 的歌曲引用；保留 30 天、最多 2 万条，超出的最久未用的被 `system` 软删（`sidecar/internal/api/songref.go`） |
 | `agent_sessions` | `id` TEXT | `title`、`created_at`、`updated_at`（毫秒） | 助手会话 |
 | `agent_messages` | `(session_id, seq)` | `role`（user / assistant / tool / compaction…）、`payload`（JSON：OpenAI 消息 + `ui` 部分） | `seq` 连软删的行一起计，所以不重复 |
-| `plugins` | `seq` 自增；`plugin_id` 对有效行唯一（`plugins_live`） | `plugin_id`、`name`、`version`、`api`、`hosts`（JSON）、`sha256`、`origin`（file / url / text）、`source_url`、`enabled`、`installed_at` | 已安装的音源插件（user_version 10）。升级 / 重装 / 降级就地更新有效行；卸载 = 软删，再装是新行。文件本身在 `<库所在目录>/plugins/<id>.js`，`sha256` 对不上就不加载（`sidecar/internal/store/plugins.go`，见 [plugins.md](plugins.md)） |
+| `plugins` | `seq` 自增；`plugin_id` 对有效行唯一（`plugins_live`） | `plugin_id`、`name`、`version`、`api`、`hosts`（JSON）、`sha256`、`origin`（file / url / text）、`source_url`、`update_url` / `download_url`（`@updateURL` / `@downloadURL`，空表示没有，只存不用）、`enabled`、`installed_at` | 已安装的音源插件（user_version 10；两列来自 12）。升级 / 重装 / 降级就地更新有效行；卸载 = 软删，再装是新行。文件本身在 `<库所在目录>/plugins/<id>.js`，`sha256` 对不上就不加载（`sidecar/internal/store/plugins.go`，见 [plugins.md](plugins.md)） |
 | `local_tracks` | `seq` 自增；`track_id` 对有效行唯一（`local_tracks_live`） | `track_id`（路径的 sha1 前 16 位）、`path`、`size`、`mtime`、`title`、`artist`、`album`、`duration`、`ext`（按内容判断的格式）、`has_cover`、`lyrics_file` | 本地音乐库（user_version 11）。扫描器写，`*_by` 是 `system`；文件不见了软删，回来是新行（`sidecar/internal/store/local.go`，见 [local-library.md](../business/local-library.md)） |
 
 ### 例外表（无软删列）

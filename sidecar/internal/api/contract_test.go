@@ -29,10 +29,13 @@ var (
 
 var serviceIDRe = regexp.MustCompile(`^s[0-9a-f]{8}$`)
 
+var stageIDRe = regexp.MustCompile(`^[0-9a-f]{24}$`) // plugin / setup stage ids (plugin.randomID, setup.randomID)
+
 var scrubKeys = map[string]bool{
 	"deviceId": true, "createdAt": true, "updatedAt": true, "matchedAt": true,
 	"startedAt": true, "finishedAt": true, "iat": true, "playedAt": true,
 	"ms": true, "downloadDir": true,
+	"expiresAt": true, // staged checks: a time ten minutes from now
 }
 
 type contractCase struct {
@@ -262,6 +265,15 @@ func TestContractSnapshots(t *testing.T) {
 			body: map[string]any{"kind": "undo", "text": "用户撤销了：向《夜跑》加入 3 首"}},
 		{name: "agent_cred_tools_mcp_off", method: "POST", path: "/api/tools/call", token: "agent",
 			body: map[string]any{"name": "list_platforms", "source": "cli"}},
+		// O1a: one import in two steps. The confirmation itself needs a real plugin check and key
+		// values, so the contract covers the shapes and the refusals; setup_test.go covers the rest.
+		{name: "setup_inspect_model", method: "POST", path: "/api/setup/inspect",
+			body: map[string]any{"text": "DEEPSEEK_API_KEY=sk-contract\n", "filename": ".env"}},
+		{name: "setup_inspect_junk", method: "POST", path: "/api/setup/inspect", body: map[string]any{"text": "今天天气不错。"}},
+		{name: "setup_inspect_missing_input", method: "POST", path: "/api/setup/inspect", body: map[string]any{}},
+		{name: "setup_apply_unknown_stage", method: "POST", path: "/api/setup/apply", body: map[string]any{"stageId": "nope"}},
+		{name: "setup_apply_missing_stage", method: "POST", path: "/api/setup/apply", body: map[string]any{}},
+		{name: "setup_agent_cred", method: "POST", path: "/api/setup/inspect", token: "agent", body: map[string]any{"text": "DEEPSEEK_API_KEY=sk-x"}},
 	}
 
 	for _, tc := range cases {
@@ -395,8 +407,8 @@ func scrubJSON(v any, tmpRoot string) any {
 				out[k] = "<" + k + ">"
 				continue
 			}
-			if k == "id" || k == "active" { // saved model services get random ids
-				if s, ok := val.(string); ok && (taskIDRe.MatchString(s) || ruleIDRe.MatchString(s) || serviceIDRe.MatchString(s)) {
+			if k == "id" || k == "active" || k == "stageId" { // saved services and staged checks get random ids
+				if s, ok := val.(string); ok && (taskIDRe.MatchString(s) || ruleIDRe.MatchString(s) || serviceIDRe.MatchString(s) || stageIDRe.MatchString(s)) {
 					out[k] = "<id>"
 					continue
 				}

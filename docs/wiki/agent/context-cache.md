@@ -15,7 +15,7 @@ code:
   - scripts/cache-bench.sh
   - app/src/utils/toolSteps.ts
 related: [agent/architecture.md, agent/turn-lifecycle.md, agent/tools.md, agent/records-traceability.md, agent/model-services.md, agent/design-decisions.md, platform/testing.md]
-updated: 2026-12-13
+updated: 2026-12-16
 ---
 
 # 上下文、缓存与压缩
@@ -50,7 +50,7 @@ updated: 2026-12-13
 
 ### 压缩（N4）
 
-1. **预算按模型的上下文窗口**，不用固定字符数。窗口来源（`ContextWindow`）：`agent.toml` / 设置里的 `contextWindow`（**下限 16384**，低于会钳到 16384）→ 内置表（`builtinContextWindow`：DeepSeek V4 / flash / pro 1048576、`deepseek-chat` / `deepseek-reasoner` 131072、gpt-4.1 1047576、gpt-4o 128000、qwen3 / max / plus / turbo 131072、kimi / moonshot 131072、glm-4 128000）→ 兜底 131072。
+1. **预算按模型的上下文窗口**，不用固定字符数。窗口来源（`ContextWindow`）：`agent.toml` / 设置里的 `contextWindow`（**下限 16384**，低于会钳到 16384）→ 内置目录里该服务商该模型的 `limit.context`（`sidecar/internal/agent/catalog/catalog.go:ContextWindow`，按接口地址认服务商；见 [model-services.md](model-services.md)「内置服务商目录」）→ 按模型名的内置表（`builtinContextWindow`：DeepSeek V4 / flash / pro 1048576、`deepseek-chat` / `deepseek-reasoner` 131072、gpt-4.1 1047576、gpt-4o 128000、qwen3 / max / plus / turbo 131072、kimi / moonshot 131072、glm-4 128000）→ 兜底 131072。
 2. **三个触发**（`maybeCompact` 的 `compactTurnStart` / `compactEmergency` / `compactForce`）：
 
    | 触发 | 时机 | 条件 | 目标 |

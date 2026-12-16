@@ -1,0 +1,31 @@
+POST /api/setup/inspect
+request-body:
+{
+  "filename": ".env",
+  "text": "DEEPSEEK_API_KEY=sk-contract\n"
+}
+
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "expiresAt": "<expiresAt>",
+  "models": [
+    {
+      "baseURL": "https://api.deepseek.com",
+      "contextWindow": 0,
+      "hasKey": true,
+      "host": "api.deepseek.com",
+      "index": 0,
+      "local": false,
+      "model": "",
+      "name": "DeepSeek",
+      "needsModel": true
+    }
+  ],
+  "name": ".env",
+  "plugins": [],
+  "skipped": [],
+  "stageId": "<id>"
+}

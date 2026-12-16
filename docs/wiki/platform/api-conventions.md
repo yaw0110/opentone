@@ -18,7 +18,7 @@ code:
   - sidecar/internal/sse/hub.go
   - app/src/api.ts
 related: [00-overview.md, platform/architecture.md, platform/logging-security.md, platform/testing.md, agent/tools.md]
-updated: 2026-12-14
+updated: 2026-12-16
 ---
 
 # HTTP 接口约定
@@ -44,6 +44,8 @@ sidecar 在 `127.0.0.1:<随机端口>` 上提供一个本地 HTTP 接口，前�
 4. **外部 agent 受限凭证**（D-31）只被 `/mcp` 与 `/api/tools*` 接受；其它所有接口对它一律 401，也不接受它放在 `?token=`。用它调 `/api/tools/call` 时声明 `source:"app"` 会得到 403 `source_denied`；总开关「外部 agent」关闭时得到 403 `mcp_disabled`。详见 [logging-security.md](logging-security.md)。
 5. **`/mcp` 不是浏览器接口**：带 `Origin` 头的请求一律 403，CORS 中间件对它**不回应预检**（`withCORS` 里 `/mcp` 直接放行到下游），所以网页不可能跨域调它。
 6. **来源 `source`**：工具接口的调用者分 `app`、`mcp`、`cli`。带 `Origin` 的请求（浏览器）只能是 `app`，否则 403 `source_denied`（`sidecar/internal/api/tools_http.go:toolSource`）。
+
+6a. **设置导入只给界面**（O1a）：`POST /api/setup/inspect` 与 `POST /api/setup/apply`（`sidecar/internal/api/setup.go:Server.setupRoutes`）只认主令牌，也不做成 agent 工具：改了模型服务或拿到 Key 就等于拿到了用户的账号，模型与外部 agent 都不许。两个接口的响应永远不含 Key（只有 `hasKey`），请求体从不记日志。见 [setup-import.md](setup-import.md)。
 
 ### CORS
 

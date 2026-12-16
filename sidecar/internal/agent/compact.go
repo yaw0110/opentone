@@ -9,6 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/yaw0110/opentone/sidecar/internal/agent/catalog"
 	"github.com/yaw0110/opentone/sidecar/internal/agent/provider"
 	"github.com/yaw0110/opentone/sidecar/internal/store"
 )
@@ -40,13 +41,17 @@ var listTools = map[string]bool{
 	"get_album_songs": true, "get_my_playlist": true, "get_recent_plays": true,
 }
 
-// ContextWindow resolves the model context window in tokens: explicit config, builtin table, fallback.
+// ContextWindow resolves the model context window in tokens: explicit config, the built-in catalog's
+// limit.context for this service and model, the builtin table, fallback.
 func ContextWindow(cfg Config) int {
 	if cfg.ContextWindow > 0 {
 		w := cfg.ContextWindow
 		if w < MinContextWindow {
 			w = MinContextWindow
 		}
+		return w
+	}
+	if w := catalog.ContextWindow(cfg.BaseURL, cfg.Model); w > 0 {
 		return w
 	}
 	return builtinContextWindow(cfg.Model)

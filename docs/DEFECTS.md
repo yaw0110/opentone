@@ -831,3 +831,50 @@ D-07 到 D-10 的复现方式相同：把下面列出的新测试原样放到旧
 **采用** 方案 1。工具层：`sidecar/internal/tools/idem.go`（`Replays`，`Replays.Do` 一人执行、其余等同一个结果；冲突检测也在 `Do` 里，按 `argFingerprint` 比对，先于等待和收尾，所以冲突的请求既不改第一次的结果也不占执行）、`argFingerprint`（`json.Marshal` 规范化——对象键有序、数组保序、`1`/`1.0`/`json.Number` 同值——再 SHA-256，只存 64 位十六进制哈希，原始参数不落表）、`tool.go` 的 `Tool.Idempotent` / `addIdemKey` / `idemKey`、`registry.go` 的 `Invoke`（任务不传 key 给执行函数）；13 个写类工具标了 `Idempotent: true`。窗口层：`sidecar/internal/api/mcp_command_key.go`（`command`/`commandJoin`/`commandStart`/`commandEnd`/`commandLeave`），`mcp_agent.go` 的 `dispatchToUI` 先 `commandJoin` 再决定发不发，命令带 `idempotency_key`。应用内：`agent/runtime.go` 的 `runtimeKey` 与 `toolDefs`（用 `tools.SchemaForModel`，清单里去掉这个参数，模型给的 key 不作数）。窗口确认与超时的语义没改。
 
 **留痕** `internal/tools/idem_test.go`（同 key 只执行一次且返回同一结果、不同 key / 不同来源各执行一次、过期后再执行、超长与非法字符被拒、不带 key 行为不变、并发同 key 只执行一次 -race、失败是第一次结果、被拒的调用不占 key、上限与清理、schema）；`internal/api/idempotency_test.go`（`/mcp` 经窗口回执整条路、超时后重试不发第二条命令、下载同 key 只入队一次、非法 key 到不了窗口、并发、应用内对话带 / 补 key）；e2e `scripts/e2e/suites/idem.mjs`（两内核）；契约快照只改了 `tools_list_app.golden`（每个写工具多一个可选属性）；`docs/TOOLS.md`、`docs/wiki/agent/tools.md`、`docs/wiki/agent/mcp-cli.md`。
+
+## D-51 一次导入 20 个以上的插件，先检查的那几个装不上（暂存互相挤掉）
+
+**现象** 批量导入（O1a 之前没有这个入口，是用 `Manager.Inspect` 一个接一个检查拼出来的那套流程）要把同一批插件全部检查完才能弹出确认框。插件检查的结果放在内存的 stage 表里，`Manager.pruneStagesLocked` 在**每一次**检查之后都把表裁到 20 个（`maxStages`）、丢最旧的。第 21 个检查完时第 1 个的 stage 已经没了：确认框里列着它、点了「导入」，`Manager.Install` 返回 `ErrStageGone`（「检查结果已过期或已经用过」），用户得再检查一遍。一次最多导入 32 个，所以 21～32 个的导入必然有几项失败。
+
+**复现** `sidecar/internal/plugin/manager_test.go`「TestInspectBatchIsNotCrowdedOut」：25 个插件一批检查完，逐个安装——修复前第 1～5 个是 `ErrStageGone`；「TestInspectBatchSurvivesSingleInspections」：一批 22 个检查完，中间又来 30 个单个检查，这批的 stage 也要都还在。接口层是 `sidecar/internal/api/setup_test.go`「TestSetupInspectBatchOf25AllInstallable」与「TestSetupInspectBatchOf32AfterSingleChecks」（32 个一批 + 20 个遗留的单个检查）。
+
+**方案**
+1. 批量检查单独占暂存：`Manager.InspectBatch` 给这一批一个批次号，单个检查只按 `maxStages` 裁自己的，一批在检查过程中从不删自己的 stage；最多同时留着 `MaxBatches`（4）批，**再来一批就整批拒绝**（`ErrTooManyBatches`，可读理由「还有几次导入没有确认」）。任何一批都不会因为别的批次而被淘汰：用户确认的永远是他看到的那一份。
+2. 把 `maxStages` 调大到 ≥ 32：所有检查共用一张表，AI 工具连续检查也能把用户的批量挤掉（每个检查都要在沙箱里跑一遍插件代码，表越大内存越多）；而且「单次检查最多 20 个」是已有行为，调大等于改了它的语义。
+3. 确认框改用「重新检查一遍再装」：确认框与安装之间多一次沙箱执行，插件代码可以按次返回不同内容，用户确认的和装上的就不一定是同一份字节，违反 PLUGIN-SPEC §7.3「装的就是检查过的那份」。
+
+**采用** 方案 1。理由：单个检查（手动装、AI 工具的 `inspect_plugin`）的语义不变；批量的大小与暂存的上限解耦；「确认的就是装上的字节」仍然成立。stage 多记了 `stagedAt`，清理按它排序而不是按过期时间（同一时刻创建的 stage 过期时间相同，原先的「最旧」等于随机）。
+
+**不采用的补充**「按总量淘汰旧批」：一度把全部暂存合成一张表、合计到 40 个时清最旧的旧批次。审查时改掉了——不同批次之间互相淘汰，就等于用户点开的那次导入可能被后来的一次挤掉一半，确认框里列着的插件装不上；宁可拒绝新的一次，也不让已摆在用户面前的确认失效。
+
+**留痕** `sidecar/internal/plugin/manager.go:Manager.InspectBatch`、`sidecar/internal/plugin/manager.go:Manager.pruneStagesLocked`、`MaxBatches`、`ErrTooManyBatches`；`sidecar/internal/api/setup_apply_test.go`「TestSetupBatchesDoNotEvictEachOther」；`docs/wiki/platform/setup-import.md` 规则 8、`docs/wiki/platform/plugins.md` 规则 16。
+
+## D-52 多个插件合并在一个文件里时，第二段起解析不到自己的注释头
+
+**现象** 用户把几个插件拼成一个 `.js`（或导入的 zip 里某个 `.js` 就是这样）时，`plugin.ParseHeader` 取的是**文件里第一个** `// ==/OpenTonePlugin==` 作为注释头的结束。这种文件里第二段开始的行落在第一个结束行之后，对第二段调用 `ParseHeader` 时 `end < start`，被判成「缺少 … 注释头」。表现：合并文件只认得出第一个插件，其余进「没认出」。
+
+**复现** `sidecar/internal/plugin/meta_test.go`「TestParseHeaderOfMergedFile」：先写一个完整插件，再写第二个，`ParseHeader` 读出来必须是第一个（`@id aaa`）；修复前对第二段 `ParseHeader` 报缺少注释头。识别器一侧是 `sidecar/internal/setup/setup_test.go`「TestRecognizeMergedPlugins」（三个插件、每段的 sha256 等于该段单独成文件时的 sha256）。
+
+**方案**
+1. `ParseHeader` 取**开始行之后**的第一个结束行作为这段注释头的结尾；切段在识别器里做（新增的 `internal/setup`），`ParseHeader` 只读它拿到的那一段。
+2. 让识别器在切段后给每段补一个结束行：改变了装进去的字节，sha256 与用户文件里那一段对不上。
+3. 不在识别器里切，交给 `ParseHeader` 返回多个头：`ParseHeader` 签名与所有调用方都要改，而它现在只该回答「这份文本的插件是谁」。
+
+**采用** 方案 1。`ParseHeader` 的语义（一份插件文本 → 它的头）不变，只是把「结束行」找对；识别器按开始行切段、每段单独校验与哈希。库里的插件文件仍然是一个文件一个插件，行为不变。
+
+**留痕** `sidecar/internal/plugin/meta.go:ParseHeader`、`internal/setup/setup.go` 的 `splitPlugins`；`docs/wiki/platform/setup-import.md` 规则 2、`docs/PLUGIN-SPEC.md` §2。
+
+## D-53 装一个插件会改 `config.toml` 的启用平台，其中两条路没有拿配置锁
+
+**现象** 装好插件默认启用：`Manager.Install` 装完回调 `s.enableNewPlatform`，后者读 `config.toml`、把新平台追加进去、再写回——一次读-改-写。导入（`POST /api/setup/apply`）拿了 `s.cfgMu`；但 `POST /api/plugins`（设置页手动装）与助手的 `install_plugin` 工具直接调 `Manager.Install`，没有拿锁，回调里的读-改-写就和并发的设置保存（`PUT /api/config`，同样拿 `s.cfgMu`）交错，可能丢掉一边的平台列表。
+
+**复现** `sidecar/internal/api/setup_apply_test.go`「TestPluginInstallTakesTheConfigLock」：先占住 `s.cfgMu`，再从两条路各发起一次安装；安装必须等在锁上。修复前 `api` 子用例立刻返回（没拿锁），`setup-apply` 子用例正确地等住。
+
+**方案**
+1. 三条安装路径都在 `Manager.Install` 外面拿 `s.cfgMu`，回调（`enableNewPlatform`）自己不再拿锁。
+2. 让回调自己拿锁：导入那次已经持有锁，会自锁死。
+3. 把启用平台改成不读改写（例如只写新平台）：要改 `config.toml` 的格式与 `config` 包的 API，超出本次范围。
+
+**采用** 方案 1。锁的粒度是「一次安装」（含读改写），与导入、上传等已有的读-改-写路径一致。
+
+**留痕** `sidecar/internal/api/plugins.go`（`handlePluginInstall`、`enableNewPlatform` 的注释）、`sidecar/internal/api/tool_plugins.go`（`toolInstallPlugin`）；`TestPluginInstallTakesTheConfigLock`、`TestSetupApplyTakesTheConfigLock`；`docs/wiki/platform/setup-import.md` 规则 13。

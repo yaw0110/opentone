@@ -39,7 +39,18 @@ type Header struct {
 	Homepage    string   `json:"homepage,omitempty"`
 	Description string   `json:"description,omitempty"`
 	Hosts       []string `json:"hosts"`
+	// UpdateURL and DownloadURL are the user-script keys of the same name: where new versions of the
+	// plugin are published. This version only keeps them (a plugin installed from a link without them
+	// gets that link instead); nothing fetches them yet.
+	UpdateURL   string `json:"updateURL,omitempty"`
+	DownloadURL string `json:"downloadURL,omitempty"`
 }
+
+// The lines that open and close the comment block.
+const (
+	headerStart = "// ==OpenTonePlugin=="
+	headerEnd   = "// ==/OpenTonePlugin=="
+)
 
 // ParseError is a readable reason a plugin file was refused (shown to the user and the model as is).
 type ParseError struct{ Msg string }
@@ -57,14 +68,21 @@ func ParseHeader(src string) (*Header, error) {
 		return nil, perr("插件文件不是 UTF-8 文本")
 	}
 	src = strings.TrimPrefix(src, "\uFEFF")
-	start := strings.Index(src, "// ==OpenTonePlugin==")
-	end := strings.Index(src, "// ==/OpenTonePlugin==")
-	if start < 0 || end < start {
-		return nil, perr("缺少 // ==OpenTonePlugin== … // ==/OpenTonePlugin== 注释头")
+	start := strings.Index(src, headerStart)
+	closeAt := -1
+	if start >= 0 {
+		// the closing line of *this* header: a file may hold several plugins one after the other, and
+		// must be read as its first one here (setting import cuts the rest off before calling this)
+		if i := strings.Index(src[start:], headerEnd); i >= 0 {
+			closeAt = start + i
+		}
+	}
+	if start < 0 || closeAt < 0 {
+		return nil, perr("缺少 " + headerStart + " … " + headerEnd + " 注释头")
 	}
 	h := &Header{Hosts: []string{}}
 	seen := map[string]bool{}
-	for _, line := range strings.Split(src[start:end], "\n") {
+	for _, line := range strings.Split(src[start:closeAt], "\n") {
 		m := headerKey.FindStringSubmatch(strings.TrimSpace(line))
 		if m == nil {
 			continue
@@ -93,6 +111,10 @@ func ParseHeader(src string) (*Header, error) {
 			h.Homepage = val
 		case "description":
 			h.Description = val
+		case "updateURL":
+			h.UpdateURL = val
+		case "downloadURL":
+			h.DownloadURL = val
 		case "hosts":
 			for _, part := range strings.Split(val, ",") {
 				if p := strings.ToLower(strings.TrimSpace(part)); p != "" {
@@ -127,10 +149,9 @@ func (h *Header) validate() error {
 	if !seenAPI(h.API) {
 		return perr("@api %d 不受支持（这个版本的 OpenTone 只认 @api %d）", h.API, APIVersion)
 	}
-	if h.Homepage != "" {
-		u, err := url.Parse(h.Homepage)
-		if err != nil || u.Scheme != "https" || u.Host == "" {
-			return perr("@homepage 必须是 https 地址")
+	for _, k := range []struct{ name, v string }{{"homepage", h.Homepage}, {"updateURL", h.UpdateURL}, {"downloadURL", h.DownloadURL}} {
+		if !httpsURL(k.v) {
+			return perr("@%s 必须是 https 地址", k.name)
 		}
 	}
 	if utf8.RuneCountInString(h.Description) > 200 {
@@ -148,6 +169,16 @@ func (h *Header) validate() error {
 		}
 	}
 	return nil
+}
+
+// httpsURL is true for "" (not set) and for an absolute https address without a user name or
+// password in it (those would be sent to whoever reads the log or the database copy).
+func httpsURL(v string) bool {
+	if v == "" {
+		return true
+	}
+	u, err := url.Parse(v)
+	return err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil
 }
 
 func seenAPI(n int) bool { return n == APIVersion }

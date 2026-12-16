@@ -9,11 +9,12 @@ code:
   - sidecar/internal/agent/provider/types.go
   - sidecar/internal/agent/runtime.go
   - sidecar/internal/api/agent_http.go
+  - sidecar/internal/agent/catalog/catalog.go
   - sidecar/internal/logsink/logsink.go
   - app/src/components/agent/SetupGuide.vue
   - app/src/utils/agentConfigForm.ts
 related: [agent/architecture.md, agent/turn-lifecycle.md, agent/context-cache.md, agent/records-traceability.md, platform/logging-security.md, platform/api-conventions.md]
-updated: 2026-12-13
+updated: 2026-12-16
 ---
 
 # 模型服务
@@ -87,6 +88,19 @@ updated: 2026-12-13
 - 日志：provider 在写日志前把当前服务的 Key 精确替换成 `***`（防上游回显）；整条日志出口再过 `logsink` 的脱敏（Bearer、`sk-…`、`token=` 等，规则见 `platform/logging-security.md`）。没把 `agent.toml` 的 Key 登记进 `AddSecret`（Key 会在运行中被改，登记会过期）。
 - 测试与基准用的真实模型 Key **只经环境变量**或本机回环代理的内存传入；`agent.toml` 里只写占位 Key，不落盘不打印。
 
+### 内置服务商目录（models.dev 快照）
+
+`sidecar/internal/agent/catalog/` 是 [models.dev](https://models.dev) 的 `api.json` 的裁剪快照，`go:embed` 进 sidecar（`catalog.json` ≤ 1 MB），由 `scripts/gen-model-catalog.py` 生成（来源、抓取日期、表结构与 models.dev 的 LICENSE 原文都在该目录的 `README.md`）。
+
+- **内容**：只留有 `api` 地址（OpenAI 兼容）的服务商，每个只留 `id` / `name` / `api` / `env` / `doc`，每个模型只留 `id` / `name` / `tool_call` / `limit.context`；models.dev 里没有 `api` 的一方服务商（OpenAI、xAI、Groq、Mistral、Together、DeepInfra）由脚本里的小表补上地址；另加两个本机条目 Ollama（`http://127.0.0.1:11434/v1`）与 LM Studio（`http://127.0.0.1:1234/v1`，`local: true`，不要 Key）。
+- **用途**：① 模型表单的服务商选择（置顶名单 `catalog.TopPinned`：DeepSeek、通义、Kimi、智谱、硅基流动、OpenRouter、OpenAI、Ollama、LM Studio，其余进「更多」）；② 设置导入按环境变量名反查服务商与地址（`catalog.ByEnv`，`platform/setup-import.md`）；③ 上下文窗口与「是否支持工具调用」（`catalog.ContextWindow`）。
+- **上下文窗口的查表顺序**：用户设置 → 目录里该服务商该模型的 `limit.context` → 按模型名的内置表（`sidecar/internal/agent/compact.go:builtinContextWindow`）→ 兜底 131072。
+- **不联网**：目录是编译进去的只读数据；重新生成是开发时的动作，不是运行时的更新。
+- **署名**：MIT，Copyright (c) 2025 models.dev，见仓库根 `README.md` 的「许可证」一节。
+- **国内用户优先国内站**：models.dev 给国内服务商的地址是国际站（百炼 `dashscope-intl`、Kimi `api.moonshot.ai`、硅基流动 `.com`），API Key 两边不通用，脚本把它们换成官方文档上的国内站（`https://dashscope.aliyuncs.com/compatible-mode/v1`、`https://api.moonshot.cn/v1`、`https://api.siliconflow.cn/v1`；DeepSeek 本来就是 `https://api.deepseek.com`，智谱 `https://open.bigmodel.cn/api/paas/v4`）。每个地址与 `/models` 都用 `curl -x http://127.0.0.1:7890` 实测过（401 = 地址与接口都在），出处链接写在脚本头部的注释里。
+- **Perplexity 不进目录**：它没有 `GET /models`（实测 404），目录里给不出模型列表，一个空的下拉只会让人以为坏了。
+- **按地址认服务商**（`catalog.ProviderFor`）：先比完整地址（忽略末尾斜杠与大小写），再比主机名 + 同一路径。**本机服务必须连端口一起比**：`127.0.0.1`、`localhost`、`[::1]` 都是「本机」，只看主机名的话 `localhost:8080` 会被当成 Ollama；`127.0.0.1` 与 `localhost` 当同一个程序，`[::1]`、`127.0.0.2` 与任何别的端口都不算。远程的 `api.deepseek.com:443` 与 `api.openai.com/v1/x` 仍按主机认。
+
 ## 代码地图
 
 | 职责 | 文件 | 关键符号 |
@@ -111,7 +125,8 @@ updated: 2026-12-13
 ## 设计取舍
 
 - **自写客户端、不用 SDK**：B1 任务书的约束是不新增第三方依赖、模型接口用标准库手写；手写也便于精确控制流式解析、供应商差异（缺 id、缺 index、私有字段）与错误分类。
-- **不预置服务商**（U2）：用户要求只提供表单、不预填内容与选项；用户保存什么就列什么，本地 Ollama 同样只是 Key 留空。
+- **不预置服务商**（U2）：用户要求只提供表单、不预填内容与选项；用户保存什么就列什么，本地 Ollama 同样只是 Key 留空。表单从**内置目录**（models.dev 快照，见上）选服务商时，选的只是模板（地址、环境变量名、文档链接），不预填 Key、不保存任何东西；目录不含任何 Key。
+- **目录用快照、不用运行时请求**：models.dev 是只读的公开数据，MIT；构建时裁剪入库可离线可用、可审计，也不必让应用一启动就访问外网。
 - **镜像字段而不是改全部读取点**：运行时与老接口继续读顶层字段，多服务只在配置层处理。
 - **非 https 只准回环**：既允许 Ollama，又不让 Key 明文走出本机（R1 F5）。
 - **分类错误 + 白名单重试**，不做“所有错误都重试”（D-40）。

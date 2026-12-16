@@ -23,7 +23,7 @@ func src(header map[string]string, body string) string {
 	}
 	var b strings.Builder
 	b.WriteString("// ==OpenTonePlugin==\n")
-	for _, k := range []string{"id", "name", "version", "api", "author", "homepage", "description", "hosts"} {
+	for _, k := range []string{"id", "name", "version", "api", "author", "homepage", "description", "hosts", "updateURL", "downloadURL"} {
 		if v, ok := h[k]; ok && v != "-" {
 			b.WriteString("// @" + k + " " + v + "\n")
 		}

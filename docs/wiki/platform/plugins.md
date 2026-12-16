@@ -23,8 +23,8 @@ code:
   - sidecar/internal/netguard/netguard.go
   - sidecar/internal/provider/provider.go
   - sidecar/internal/provider/httpclient.go
-related: [platform/providers.md, platform/media.md, platform/logging-security.md, platform/data-store.md, agent/tools.md, business/settings-data.md]
-updated: 2026-12-14
+related: [platform/setup-import.md, platform/providers.md, platform/media.md, platform/logging-security.md, platform/data-store.md, agent/tools.md, business/settings-data.md]
+updated: 2026-12-16
 ---
 
 # 音源插件
@@ -61,13 +61,14 @@ updated: 2026-12-14
 ### 规则
 
 15. **存放**：插件文件 `<库所在目录>/plugins/<id>.js`（桌面默认在应用支持目录，**不在缓存目录**，清缓存不会删插件；`sidecar/internal/api/plugins.go:Server.newPlugins`）；表 `plugins` 一行一个已装插件（[data-store.md](data-store.md)）。启动时 `sidecar/internal/plugin/manager.go:Manager.LoadAll` 按表加载：文件缺失或 `sha256` 与表里不一致（安装后被改过）就不加载，列表里显示错误，要重新安装。
-16. **先检查再安装**：`Manager.Inspect` 解析、沙箱试加载、算 sha256，把结果放进内存里的 stage（`StageTTL` 10 分钟，最多 20 个）；`Manager.Install` 只认 `stageId`，装的就是检查过的那份字节。同 id 已装时判定 `upgrade / reinstall / downgrade`（`CompareVersions`）并列出**新增的域名**；三种都允许，原行就地更新（保留 `installed_at`、`created_by` 与启用状态）。
+16. **先检查再安装**：`Manager.Inspect` 解析、沙箱试加载、算 sha256，把结果放进内存里的 stage（`StageTTL` 10 分钟）；`Manager.Install` 只认 `stageId`，装的就是检查过的那份字节。暂存分两类（`Manager.pruneStagesLocked`）：单个检查（手动装、AI 工具、升级检查）最多 20 个（`maxStages`），超了丢最旧的；**批量导入的一批单独放**（`Manager.InspectBatch`，批次号在 `stage.batch`），单个检查挤不掉它，一批在检查过程中也从不删自己的（所以 32 个一批能整批装）。同时最多 4 批（`MaxBatches`），再来一批整批拒绝（`ErrTooManyBatches`），**不会**用新的一批淘汰旧批。`Manager.Sweep` 与 `Server.stageSweepLoop` 每分钟清一次过期的（顺便释放它加载的插件）。详见 [setup-import.md](setup-import.md)。同 id 已装时判定 `upgrade / reinstall / downgrade`（`CompareVersions`）并列出**新增的域名**；三种都允许，原行就地更新（保留 `installed_at`、`created_by` 与启用状态）。
 17. **装好默认启用**：新装的行 `enabled = 1` 并立即注册；若 `config.toml` 的 `platforms` 不为空，把 id 追加进去（`Server.enableNewPlatform`），否则它不参与搜索。升级不再追加。
 18. **两层开关**：插件「停用」= 不运行、从注册表拿掉（`Registry.Remove`），歌单里它的歌保留但播放失败、走现有换源；设置「平台」的开关只决定参与搜索与换源候选。启动时停用的插件不加载，所以它的设置项要启用后才能改（`ErrNoDecls`）。
 19. **卸载** = 行软删 + 删文件 + 清 `ot.store`（kv 前缀 `plugin:<id>:`）+ 删它在 `plugin-settings.json` 里的那份；再装同 id 是新行。
 20. **从链接安装**：只许 https、≤ 1 MB、10 秒、跳转 ≤ 3 次且仍须 https，不访问本机与内网（`Manager.fetch`）。
 21. **设置项的值**：`plugin-settings.json`（与 `config.toml` 同目录，0600，`sidecar/internal/plugin/settings.go:SettingsFile`）。`password` 类只回「是否已填」，值登记进日志脱敏；`PUT` 里 `null` = 不改、`""` = 清空；`select` 只收选项里的值，`switch` 只收 `true/false`。
-22. **变动通知窗口**：安装、启停、重新加载、卸载后在 `/api/agent/events` 发 `plugins` 事件（`{id, action}`），界面据此重读插件列表与平台。
+22. **更新地址**（O1a）：头部可写 `@updateURL` 与 `@downloadURL`（同用户脚本的同名键），必须是 https 地址、不带用户名口令，可以都不写。检查结果（`Preview.updateURL` / `downloadURL`）、已装列表（`Info` 的同名字段）与 `plugins` 表的 `update_url` / `download_url` 两列都记着它；从链接安装、头部又没写时，这两个就是安装来源地址。**本期只存不用**：没有自动更新、也没有检查更新的接口。
+23. **变动通知窗口**：安装、启停、重新加载、卸载后在 `/api/agent/events` 发 `plugins` 事件（`{id, action}`），界面据此重读插件列表与平台。
 
 ### HTTP 接口（全部 `s.auth`，外部 agent 的受限凭证进不来）
 

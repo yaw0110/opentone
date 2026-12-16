@@ -1,0 +1,18 @@
+POST /api/setup/inspect
+request-body:
+{
+  "text": "今天天气不错。"
+}
+
+---
+status: 400
+content-type: application/json; charset=utf-8
+---
+{
+  "error": {
+    "code": "invalid_args",
+    "hint": "",
+    "message": "没认出这是什么。认得的格式：OpenTone 音源插件（.js，带 // ==OpenTonePlugin== 注释头；多个插件可以合并在一个文件里）、插件清单（.json，顶层有 plugins 数组）、zip 压缩包（里面放插件、清单、.env 或 YAML）、模型服务（.env 环境变量、LiteLLM 的 model_list、OpenTone 的 agent.toml、带接口地址与 Key 的 JSON）"
+  },
+  "ok": false
+}

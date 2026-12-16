@@ -36,9 +36,11 @@ func (s *Server) newPlugins(cfgPath, dbDir string) {
 
 // enableNewPlatform puts a newly installed plugin into the enabled platforms (装好默认启用).
 // An empty list already means "every default-enabled platform", plugins included.
+//
+// It is a callback of Manager.Install, and it is a read-modify-write of config.toml: every caller of
+// Manager.Install (handlePluginInstall, handleSetupApply, the assistant's install_plugin tool) holds
+// s.cfgMu for the install, so this must not take the lock again.
 func (s *Server) enableNewPlatform(id string) {
-	s.cfgMu.Lock()
-	defer s.cfgMu.Unlock()
 	f := s.cfg.Get()
 	if len(f.Platforms) == 0 || slices.Contains(f.Platforms, id) {
 		return
@@ -113,6 +115,9 @@ func (s *Server) handlePluginInstall(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_plugin", "message": "缺少 stageId"})
 		return
 	}
+	// the install appends the platform to config.toml (enableNewPlatform): read-modify-write
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
 	info, err := s.plugins.Install(body.StageID, actorOf(r))
 	if err != nil {
 		pluginError(w, err)

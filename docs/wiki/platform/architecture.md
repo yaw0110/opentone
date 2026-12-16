@@ -18,7 +18,7 @@ code:
   - sidecar/internal/api/server.go
   - sidecar/mobile/mobile.go
 related: [00-overview.md, platform/api-conventions.md, platform/data-store.md, platform/build-release.md, agent/architecture.md]
-updated: 2026-12-13
+updated: 2026-12-16
 ---
 
 # 进程与模块
@@ -98,7 +98,8 @@ sequenceDiagram
 | `sidecar/mobile` | `package main`，编成 c-shared 库 `libopentone.so`，导出 `OtStart` 等 C 函数，内部调 `boot` |
 | `sidecar/internal/boot` | `Start` / `Stop`：解析配置与数据目录、装日志、建 `api.Server`、监听、返回 ready；手机与桌面共用 |
 | `sidecar/internal/api` | **全部 HTTP 路由与业务编排**，按域分文件（见下表）。是唯一同时依赖大多数领域包的包 |
-| `sidecar/internal/agent` | 应用内 agent 的运行时：回合循环、历史与压缩、事件流、模型配置；`agent/provider` 是 OpenAI 兼容的流式客户端与错误分类。只依赖 `store`、`tools` |
+| `sidecar/internal/agent` | 应用内 agent 的运行时：回合循环、历史与压缩、事件流、模型配置；`agent/provider` 是 OpenAI 兼容的流式客户端与错误分类；`agent/catalog` 是内置的服务商目录（models.dev 快照，纯数据 + 查表）。只依赖 `store`、`tools` |
+| `sidecar/internal/setup` | **设置导入的识别器**：一个文件或一段文本 → 插件、插件清单、模型服务与没认出的项；纯函数，不联网、不执行插件代码，另带导入的暂存（含模型的 Key，只在内存）。接口在 `sidecar/internal/api/setup.go`，规则见 [setup-import.md](setup-import.md) |
 | `sidecar/internal/tools` | 与协议无关的**工具注册表**：定义、风险、来源关卡 `Decide`、稳定错误码。HTTP、MCP、命令行、应用内 agent 共用 |
 | `sidecar/internal/mcpbridge`、`sidecar/internal/cli` | 外部 agent 的入口：找到运行中的 sidecar（读 `mcp-runtime.json`），转发 JSON-RPC 或工具调用 |
 | `sidecar/internal/provider` | 音源层：`Provider` 接口与注册表、播放策略、换源候选打分 `match.go`、歌词回退（音源本身都是插件，见 `sidecar/internal/plugin`） |
@@ -127,6 +128,8 @@ sequenceDiagram
 | 凭证与来源 | `sidecar/internal/api/agent_cred.go`（受限凭证）、`sidecar/internal/api/actor.go`（谁在写） |
 | 工具与 MCP | `sidecar/internal/api/tools_http.go`（注册与 `/api/tools*`）、`sidecar/internal/api/mcp.go`、`sidecar/internal/api/mcp_runtime.go`、`sidecar/internal/api/mcp_agent.go`（向窗口下发指令、等回执）、`sidecar/internal/api/mcp_tools.go`、`sidecar/internal/api/mcp_download.go`、`sidecar/internal/api/tool_*.go` |
 | 应用内 agent | `sidecar/internal/api/agent_http.go` |
+| 音源插件 | `sidecar/internal/api/plugins.go`、`sidecar/internal/api/tool_plugins.go` |
+| 设置导入 | `sidecar/internal/api/setup.go`（`/api/setup/inspect`、`/api/setup/apply`，只认主令牌） |
 
 ### 包依赖
 

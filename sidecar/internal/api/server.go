@@ -21,6 +21,7 @@ import (
 	"github.com/yaw0110/opentone/sidecar/internal/local"
 	"github.com/yaw0110/opentone/sidecar/internal/plugin"
 	"github.com/yaw0110/opentone/sidecar/internal/provider"
+	"github.com/yaw0110/opentone/sidecar/internal/setup"
 	"github.com/yaw0110/opentone/sidecar/internal/sse"
 	"github.com/yaw0110/opentone/sidecar/internal/store"
 	"github.com/yaw0110/opentone/sidecar/internal/stream"
@@ -54,10 +55,11 @@ type Server struct {
 	matchSem       chan struct{}
 	songRefs       *refStore
 	toolReg        *tools.Registry
-	replays        *tools.Replays // first results by idempotency_key (D-50)
+	replays        *tools.Replays        // first results by idempotency_key (D-50)
 	outputs        map[string]toolSchema // tools/list outputSchema per tool (mcp_output.go)
 	agent          *agent.Runtime
 	plugins        *plugin.Manager
+	setupStages    *setup.StageRegistry // staged imports (model keys live here, in memory only)
 	localLib       *local.Library
 	localProv      *local.Provider
 	cfgMu          sync.Mutex // serializes read-modify-write of config.toml (handleConfig, plugin installs)
@@ -152,6 +154,7 @@ func New(opts Options) (*Server, error) {
 		agentWait:    map[string]chan agentAck{},
 		embedded:     config.RootDir() != "",
 		matchSem:     make(chan struct{}, 4),
+		setupStages:  setup.NewStageRegistry(),
 	}
 	// Plugins live next to the database (the config directory on desktop), not in the cache directory.
 	s.newLocal() // before the plugins: the local source comes first in the registry
@@ -200,6 +203,7 @@ func New(opts Options) (*Server, error) {
 	mux.HandleFunc("/api/tools/call", s.toolAuth(s.handleToolCall))
 	s.agentRoutes(mux)
 	s.pluginRoutes(mux)
+	s.setupRoutes(mux)
 	s.localRoutes(mux)
 	mux.HandleFunc("/mcp", s.handleMCP)
 	s.http = &http.Server{Handler: withCORS(mux)}

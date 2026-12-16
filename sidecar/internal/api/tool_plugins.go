@@ -148,7 +148,10 @@ func (s *Server) toolInstallPlugin(ctx context.Context, args map[string]any) (an
 		return nil, err
 	}
 	c, ok := tools.CallerFrom(ctx)
+	// the install appends the platform to config.toml (enableNewPlatform): read-modify-write
+	s.cfgMu.Lock()
 	info, err := s.plugins.Install(pv.StageID, s.actorForCtx(c, ok))
+	s.cfgMu.Unlock()
 	if err != nil {
 		return nil, pluginToolErr(err)
 	}
