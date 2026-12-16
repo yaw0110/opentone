@@ -621,17 +621,17 @@ var physicalDeleteAllowed = map[string]bool{"source_maps": true, "kv": true}
 // fails the test until it is read and added here with a reason: user data is never removed from
 // disk by accident. Database rows are not deleted at all (see TestNoPhysicalDeletes).
 var removeAllowed = map[string]string{
-	"internal/stream/cache.go":          "audio stream cache under the cache directory: expired and over-limit cache files",
-	"internal/agent/config.go":          "temp file of the atomic agent.toml write (defer cleanup of the leftover tmp)",
-	"internal/clientsetup/workbuddy.go": "temp file of the atomic mcp.json write and a half-written backup",
-	"internal/transcode/ffmpeg.go":      "temporary tagged copy made while embedding metadata",
-	"internal/download/queue.go":        "temp/partial files of a download in progress, failed downloads' leftovers, and the files of a download the user removed with 「同时删除文件」",
-	"internal/download/export.go":       "temporary cover file and the half-written output of a failed export",
-	"internal/download/move.go":         "source file after a successful cross-device move, partial destination on failure",
-	"internal/api/media.go":             "temporary files of cover / audio processing",
-	"internal/api/local.go":             "the half-written m4a of a local file being transcoded for playback (stream cache)",
-	"internal/api/mcp_runtime.go":       "the mcp-runtime.json credential file when MCP is switched off (and its temp file)",
-	"internal/plugin/manager.go":        "the JS file of a 音源插件 the user uninstalled (its row is soft-deleted), and the temp file of a failed install",
+	"internal/stream/cache.go":      "audio stream cache under the cache directory: expired and over-limit cache files",
+	"internal/agent/config.go":      "temp file of the atomic agent.toml write (defer cleanup of the leftover tmp)",
+	"internal/clientsetup/merge.go": "temp file of the atomic client-config write, a half-written backup, and backups past the newest three",
+	"internal/transcode/ffmpeg.go":  "temporary tagged copy made while embedding metadata",
+	"internal/download/queue.go":    "temp/partial files of a download in progress, failed downloads' leftovers, and the files of a download the user removed with 「同时删除文件」",
+	"internal/download/export.go":   "temporary cover file and the half-written output of a failed export",
+	"internal/download/move.go":     "source file after a successful cross-device move, partial destination on failure",
+	"internal/api/media.go":         "temporary files of cover / audio processing",
+	"internal/api/local.go":         "the half-written m4a of a local file being transcoded for playback (stream cache)",
+	"internal/api/mcp_runtime.go":   "the mcp-runtime.json credential file when MCP is switched off (and its temp file)",
+	"internal/plugin/manager.go":    "the JS file of a 音源插件 the user uninstalled (its row is soft-deleted), and the temp file of a failed install",
 }
 
 func goFiles(t *testing.T) map[string]string {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { claudeCodeLine, cliLinkCommand, cliToolsCommand, codexToml, formatLastClient, mcpAllowDownload, mcpClients, mcpDownloadNote, mcpServersJSON, mcpSnippet, workbuddyDisabledNote, workbuddyEntryDisabled, workbuddyInstallText, workbuddyNote, workbuddySnippet } from "./mcpSetup";
+import { claudeCodeLine, cliLinkCommand, cliToolsCommand, codexToml, formatLastClient, isMCPSetupId, mcpAllowDownload, mcpClients, mcpDisabledNote, mcpDownloadNote, mcpInstallText, mcpReconnectText, mcpServersJSON, mcpSetupConfirmText, mcpSetupDownloadText, mcpSetupSnippet, mcpSnippet, workbuddyDisabledNote, workbuddyEntryDisabled, workbuddyInstallText, workbuddyNote, workbuddySnippet } from "./mcpSetup";
 
 const spaced = "/Users/a/My Apps/opentone-sidecar";
 const cfg = "/tmp/my config/config.toml";
@@ -103,6 +103,87 @@ describe("mcp client config", () => {
       formatLastClient({ name: "Claude Code", version: "2.1.x", at: "2026-12-11T01:55:00Z" }, now),
     ).toBe("最近连接：Claude Code 2.1.x · 5 分钟前");
     expect(formatLastClient(null, now)).toBe("尚未连接");
+  });
+});
+
+describe("one-click clients", () => {
+  it("only the three writable clients get the one-click entry", () => {
+    for (const id of ["claude-desktop", "cursor", "workbuddy"] as const) expect(isMCPSetupId(id)).toBe(true);
+    for (const id of ["claude-code", "codex", "cli"] as const) expect(isMCPSetupId(id)).toBe(false);
+    // Same entry body as WorkBuddy's, under the same "mcpServers" key.
+    expect(mcpSetupSnippet(spaced, args)).toBe(workbuddySnippet(spaced, args));
+    expect(JSON.parse(`{${mcpSetupSnippet(spaced, args)}}`).opentone.args).toEqual(args);
+    expect(mcpClients.find((c) => c.id === "claude-desktop")?.file).toBe(
+      "~/Library/Application Support/Claude/claude_desktop_config.json",
+    );
+    expect(mcpClients.find((c) => c.id === "cursor")?.file).toBe("~/.cursor/mcp.json");
+  });
+
+  it("says download stays off when it is off, and mentions the master switch only when it is off", () => {
+    const on = mcpSetupConfirmText("Cursor", true, false);
+    expect(on).toBe("接入后，Cursor 可以搜索、播放和改歌单；不能下载。");
+    const off = mcpSetupConfirmText("Claude Desktop", false, false);
+    expect(off).toContain("接入后，Claude Desktop 可以搜索、播放和改歌单；不能下载。");
+    expect(off).toContain("总开关");
+    expect(off).toContain("不点这个按钮，总开关不会被打开");
+    // Never a word about downloads being enabled.
+    expect(off.toLowerCase()).not.toContain("允许下载");
+  });
+
+  // O1e review: the dialog used to promise "不能下载" whatever the switch said.
+  it("never promises 不能下载 when downloads are already allowed", () => {
+    const on = mcpSetupConfirmText("Cursor", true, true);
+    expect(on).not.toContain("不能下载");
+    expect(on).toContain("接入后，Cursor 可以搜索、播放和改歌单；也能发起下载。");
+    expect(on).toContain("下载权限现在开着，保持不动");
+    // The master-switch sentence still follows when it is off.
+    const off = mcpSetupConfirmText("WorkBuddy", false, true);
+    expect(off).toContain("也能发起下载");
+    expect(off).toContain("总开关现在是关的");
+    // And the download row of the dialog follows the same value.
+    expect(mcpSetupDownloadText(true)).toContain("现在开着");
+    expect(mcpSetupDownloadText(true)).not.toContain("保持关闭");
+    expect(mcpSetupDownloadText(false)).toBe("保持关闭，不会因为接入而打开");
+  });
+
+  it("asks the user to reconnect in the client after writing, and to restart Claude Desktop", () => {
+    expect(mcpReconnectText("Cursor", "cursor")).toBe(
+      "在 Cursor 里重新连接这个 MCP 服务（改完配置要重连，否则拿不到最新的工具目录）。",
+    );
+    // Claude Desktop reads its config only at startup (官方文档), so it gets a restart line.
+    expect(mcpReconnectText("Claude Desktop", "claude-desktop")).toContain("重启 Claude Desktop");
+    expect(mcpReconnectText("Claude Desktop", "claude-desktop")).not.toBe(mcpReconnectText("Claude Desktop"));
+    expect(mcpReconnectText("WorkBuddy", "workbuddy")).not.toContain("重启");
+  });
+
+  // O1e review: WorkBuddy's 停用 hint used to be shown for every client.
+  it("gives the disabled hint per client", () => {
+    expect(mcpDisabledNote("workbuddy", "WorkBuddy")).toBe(workbuddyDisabledNote);
+    for (const [id, name] of [["claude-desktop", "Claude Desktop"], ["cursor", "Cursor"]] as const) {
+      const note = mcpDisabledNote(id, name);
+      expect(note).not.toContain("WorkBuddy");
+      expect(note).not.toContain("状态灯");
+      expect(note).toContain(name);
+      expect(note).toContain("disabled");
+    }
+  });
+
+  it("formats the result line for any client, shortening a known home", () => {
+    const home = "/Users/a";
+    expect(mcpInstallText({ path: `${home}/Library/Application Support/Claude/claude_desktop_config.json`, status: "created" }, home)).toBe(
+      "文件不存在，已新建 ~/Library/Application Support/Claude/claude_desktop_config.json",
+    );
+    expect(mcpInstallText({ path: `${home}/.cursor/mcp.json`, status: "added" }, home)).toBe("已写入 ~/.cursor/mcp.json");
+    // Without a home the full path is shown rather than a wrong ~.
+    expect(mcpInstallText({ path: `${home}/.cursor/mcp.json`, status: "added" })).toBe(`已写入 ${home}/.cursor/mcp.json`);
+    expect(mcpInstallText({ path: `${home}/.cursor/mcp.json`, status: "unchanged" }, home)).toBe(
+      "已存在同名条目，内容已是最新",
+    );
+    // WorkBuddy's call site keeps the old, home-relative wording.
+    expect(workbuddyInstallText({ path: `${home}/.workbuddy/mcp.json`, status: "created" })).toBe(
+      "文件不存在，已新建 ~/.workbuddy/mcp.json",
+    );
+    expect(workbuddyInstallText({ path: `${home}/.workbuddy/mcp.json`, status: "updated" })).toBe("已存在同名条目，已更新");
   });
 });
 

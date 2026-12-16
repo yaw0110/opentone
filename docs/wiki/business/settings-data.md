@@ -10,12 +10,13 @@ code:
   - sidecar/internal/api/userdata.go
   - sidecar/internal/api/mcp_runtime.go
   - sidecar/internal/api/mcp_install.go
+  - sidecar/internal/clientsetup/clientsetup.go
   - sidecar/internal/clientsetup/workbuddy.go
   - sidecar/internal/boot/boot.go
   - sidecar/internal/logsink/logsink.go
   - sidecar/internal/stream/cache.go
 related: [business/startup.md, business/source-maps.md, business/downloads-export.md, business/filter-rules.md, platform/data-store.md, platform/logging-security.md, agent/model-services.md, agent/mcp-cli.md]
-updated: 2026-12-15
+updated: 2026-12-19（O1e：一键接入的 Claude Desktop / Cursor 配置文件位置；保留 3 份备份、符号链接与原权限、Claude Desktop 需重启）
 ---
 
 # 设置项与数据位置
@@ -50,7 +51,7 @@ updated: 2026-12-15
 | 音源插件：安装、启用 / 停用 | 表 `plugins` + 文件 `<库所在目录>/plugins/<id>.js` | 立即（见 [plugins.md](../platform/plugins.md)）；装好默认启用，`platforms` 不为空时自动加进去 |
 | 音源插件的设置项（插件自己声明，如 Cookie、地区） | `plugin-settings.json`（与 `config.toml` 同目录，0600）；**不进数据库、日志、会话导出，不给模型看** | 立即；插件下一次调用就读到新值 |
 | 外部 agent（MCP）三个开关 | `config.toml` 的 `[mcp]`（`enabled`、`allowWrite`、`allowDownload`） | 立即 |
-| WorkBuddy 接入 | `~/.workbuddy/mcp.json`（WorkBuddy 自己的配置，只覆盖 `mcpServers.opentone` 的 `command` 与 `args`，条目内其它字段如 `disabled`、`env` 原样保留，写前备份成 `mcp.json.bak-<时间戳>`） | 点设置页的「写入 ~/.workbuddy/mcp.json」或 `opentone-sidecar mcp --install workbuddy`；在 WorkBuddy 侧栏「插件 → MCP 服务器」里确认状态灯变绿（条目是停用状态时设置页与命令行都会提示去 WorkBuddy 里启用） |
+| 外部客户端一键接入（Claude Desktop / Cursor / WorkBuddy） | 各客户端**自己的**配置文件：`~/Library/Application Support/Claude/claude_desktop_config.json`、`~/.cursor/mcp.json`、`~/.workbuddy/mcp.json`。只改 `mcpServers.opentone` 的 `command` 与 `args`，保留其它条目与设置（条目内其它字段 `disabled`、`env`、`timeout`、未知键，以及所有顶层字段）；文件按 JSON 重新缩进写出，不承诺逐字节不变。写前备份成 `<文件名>.bak-<时间戳>`，每个文件只留最近 3 份；目标文件是符号链接时写进它指向的真实文件；已有文件保留原权限，新文件才 0600 | 点设置页该页签的「一键接入」并在确认框里确认（确认框按真实的 `allowDownload` 写下载权限；总开关关时同一条里一并打开），或 `opentone-sidecar mcp --install <客户端>`；之后**在该客户端里重新连接这个 MCP 服务**——Claude Desktop 要**重启 Claude Desktop**（它只在启动时读配置）。WorkBuddy 另在侧栏「插件 → MCP 服务器」确认状态灯变绿（条目是停用状态时设置页与命令行都会提示去 WorkBuddy 里启用；别的客户端给通用说法） |
 | 过滤规则、关键词与歌曲黑名单 | 表 `filter_rules`、`blacklist_keywords`、`blacklist_songs` | 立即（见 [filter-rules.md](filter-rules.md)） |
 | 界面模式（App / Agent） | kv `ui_mode` | 立即；默认 App |
 | 最后打开的助手会话 | kv `agent_last_session` | 整页刷新后自动打开 |
@@ -71,7 +72,7 @@ kv 键的格式 `^[a-z][a-z0-9_-]{0,63}$`（`sidecar/internal/api/userdata.go:st
 | 下载的音乐 | `~/Music/OpenTone` | 系统音乐目录 `…/OpenTone`；无权限时退到 `<根>/downloads` |
 
 - 日志位置与脱敏规则见 platform/logging-security.md；命令行子命令（`tool`、`mcp`）不写这个文件。
-- `~/.workbuddy/mcp.json` 属于 WorkBuddy，不在 OpenTone 的数据目录里；OpenTone 只负责合并写入其中的 `mcpServers.opentone`，且只改 `command` 与 `args`，条目内其它字段（`disabled`、`env` 等）保留，不替用户改 `disabled`。
+- `~/Library/Application Support/Claude/claude_desktop_config.json`、`~/.cursor/mcp.json`、`~/.workbuddy/mcp.json` 属于各自的客户端，不在 OpenTone 的数据目录里；OpenTone 只负责合并写入其中的 `mcpServers.opentone`，且只改 `command` 与 `args`，条目内其它字段（`disabled`、`env` 等）保留，不替用户改 `disabled`。Claude Code（`~/.claude.json`）与 Codex（`~/.codex/config.toml`）**不写**，只给复制文本。
 - 清缓存目录只会清掉播放缓存与日志，不会清掉映射和播放记录（数据库在配置目录，R-31）。
 
 ## 流程

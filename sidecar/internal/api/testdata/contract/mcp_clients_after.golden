@@ -1,0 +1,36 @@
+GET /api/mcp/clients
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "clients": [
+    {
+      "id": "claude-desktop",
+      "installed": true,
+      "name": "Claude Desktop",
+      "note": "它只在启动时读这份配置：完全退出再重新打开才会生效（重启 Claude Desktop）。",
+      "path": "<path>",
+      "restart": true,
+      "writable": true,
+      "written": true
+    },
+    {
+      "id": "cursor",
+      "installed": true,
+      "name": "Cursor",
+      "path": "<path>",
+      "writable": true,
+      "written": true
+    },
+    {
+      "id": "workbuddy",
+      "installed": true,
+      "name": "WorkBuddy",
+      "path": "<path>",
+      "writable": true,
+      "written": true
+    }
+  ],
+  "enabled": true
+}

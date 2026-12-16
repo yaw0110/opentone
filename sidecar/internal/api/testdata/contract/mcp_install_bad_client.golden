@@ -1,11 +1,11 @@
 POST /api/mcp/install
 request-body:
 {
-  "client": "cursor"
+  "client": "vscode"
 }
 
 ---
 status: 400
 content-type: text/plain; charset=utf-8
 ---
-不支持的客户端：cursor
+不支持的客户端：vscode（目前只支持 claude-desktop、cursor、workbuddy）
