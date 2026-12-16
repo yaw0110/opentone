@@ -371,7 +371,7 @@ func requiredList(schema map[string]any) []string {
 func schemaTestServer(t *testing.T, reg *provider.Registry) *Server {
 	t.Helper()
 	dir := t.TempDir()
-	srv, err := New(Options{Token: "t", Config: filepath.Join(dir, "config.toml"), DataDir: filepath.Join(dir, "data"), Registry: reg})
+	srv, err := New(Options{Token: "t", Config: newTestConfig(t, dir), DataDir: filepath.Join(dir, "data"), Registry: reg})
 	if err != nil {
 		t.Fatal(err)
 	}
