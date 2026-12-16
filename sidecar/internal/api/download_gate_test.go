@@ -17,7 +17,7 @@ func gateServer(t *testing.T) *Server {
 	dir := t.TempDir()
 	srv, err := New(Options{
 		Token:   "t",
-		Config:  filepath.Join(dir, "config.toml"),
+		Config:  newTestConfig(t, dir),
 		DataDir: filepath.Join(dir, "data"),
 		Registry: provider.NewRegistry(
 			&provider.Fake{IDVal: "qq", NameVal: "QQ"},

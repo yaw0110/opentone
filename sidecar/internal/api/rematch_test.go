@@ -76,7 +76,7 @@ func newRematchServer(t *testing.T, search func(string, int, int) ([]model.Song,
 	dir := t.TempDir()
 	srv, err := New(Options{
 		Token:   "t",
-		Config:  filepath.Join(dir, "config.toml"),
+		Config:  newTestConfig(t, dir),
 		DataDir: filepath.Join(dir, "data"),
 		Registry: provider.NewRegistry(
 			&provider.Fake{IDVal: "qq", NameVal: "QQ"},

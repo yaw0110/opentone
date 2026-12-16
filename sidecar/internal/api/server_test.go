@@ -27,10 +27,31 @@ func newTestServer(t *testing.T, reg *provider.Registry) (*api.Server, string, s
 	return newServer(t, reg)
 }
 
+// newTestConfig writes config.toml inside dir with downloadDir = dir/downloads. A config
+// without downloadDir falls back to ~/Music/OpenTone (config.DefaultDownloadDir), which puts
+// fake test files in the user's real music library (D-49). An existing config.toml is kept
+// (restart tests reuse the dir) — downloadDir is only prepended if it lacks one.
+func newTestConfig(t *testing.T, dir string) string {
+	t.Helper()
+	path := filepath.Join(dir, "config.toml")
+	line := "downloadDir = \"" + filepath.Join(dir, "downloads") + "\"\n"
+	raw, err := os.ReadFile(path)
+	if err == nil && strings.Contains(string(raw), "downloadDir") {
+		return path
+	}
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append([]byte(line), raw...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func newServer(t *testing.T, reg *provider.Registry) (*api.Server, string, string) {
 	t.Helper()
 	dir := t.TempDir()
-	cfg := filepath.Join(dir, "config.toml")
+	cfg := newTestConfig(t, dir)
 	data := filepath.Join(dir, "data")
 	srv, err := api.New(api.Options{
 		Token:    "test-token",

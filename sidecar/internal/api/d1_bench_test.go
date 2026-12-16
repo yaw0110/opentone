@@ -168,7 +168,7 @@ func TestD1TokenBench(t *testing.T) {
 	label := os.Getenv("OPENTONE_D1_LABEL")
 	for _, path := range paths {
 		dir := t.TempDir()
-		srv, err := New(Options{Token: "t", Config: filepath.Join(dir, "config.toml"), DataDir: filepath.Join(dir, "data"),
+		srv, err := New(Options{Token: "t", Config: newTestConfig(t, dir), DataDir: filepath.Join(dir, "data"),
 			Registry: plat.NewRegistry()})
 		if err != nil {
 			t.Fatal(err)

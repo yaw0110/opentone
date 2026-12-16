@@ -512,7 +512,8 @@ func TestMCPEmbeddedWritesNothing(t *testing.T) {
 	root := t.TempDir()
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "config.toml")
-	if err := os.WriteFile(cfgPath, []byte("[mcp]\nenabled = true\n"), 0o600); err != nil {
+	body := "downloadDir = " + strconvQuote(filepath.Join(dir, "downloads")) + "\n[mcp]\nenabled = true\n"
+	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	config.SetRootDir(root)
