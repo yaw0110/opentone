@@ -1,4 +1,4 @@
-// D-48 幂等键：外部来源（mcp）带同一个 idempotency_key 重发 create_playlist，库里只有一个歌单；
+// D-50 幂等键：外部来源（mcp）带同一个 idempotency_key 重发 create_playlist，库里只有一个歌单；
 // 不同 key 是不同操作；不带 key 与今天一致（两次两个歌单）；超长的 key 被拒且窗口不动。
 // 走的是真外部 agent 的路径：页面（窗口）→ stdio 桥（受限凭证）→ /mcp。
 // 需要：DB（直接查库）、真窗口（执行命令卡）。不用假模型。

@@ -39,7 +39,7 @@ desc() {
     h1d)   echo "H1d 歌曲卡片的建议操作、隐藏的卡片会话记录、回合中点卡片" ;;
     h1e)   echo "H1e 模型 503 自动重试页脚与明细、sidecar 日志落盘与脱敏" ;;
     h1f)   echo "H1f 读往期会话工具（真模型：需要 OT_KEY / OT_UPSTREAM / OT_MODEL，否则 SKIP）" ;;
-    idem)  echo "幂等键（D-48）：外部来源带同一个 idempotency_key 调 create_playlist 两次，库里只有一个歌单；不同 key 各建一个" ;;
+    idem)  echo "幂等键（D-50）：外部来源带同一个 idempotency_key 调 create_playlist 两次，库里只有一个歌单；不同 key 各建一个" ;;
     plugins) echo "音源插件：从文件导入与确认框、设置项、搜索与播放（假数据插件）、停用、AI 安装必弹确认框、卸载、手机宽度（P01-P09）" ;;
     shots) echo "README 截图（不是测试）：生产构建 + 真实音源插件 + 真模型，在隔离的临时数据里截图（需要 OT_KEY/OT_UPSTREAM/OT_MODEL 与 SHOTS_PLUGINS；需显式点名）" ;;
     prod)  echo "生产构建检查：构建好的生产前端逐页打开、搜索、队列、Agent 卡片（需显式点名）" ;;

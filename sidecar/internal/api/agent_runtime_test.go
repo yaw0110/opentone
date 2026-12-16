@@ -135,7 +135,7 @@ type windowCmd struct {
 	// Session is the in-app agent session that issued the command (Q1).
 	Session string `json:"session"`
 	// Keys is the whole command as published, for what the window is told besides
-	// the op (idempotency_key, D-48).
+	// the op (idempotency_key, D-50).
 	Keys map[string]any `json:"-"`
 }
 

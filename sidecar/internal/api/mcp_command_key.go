@@ -12,12 +12,12 @@ import (
 // to outlast what a client does between its first call returning and its retry
 // arriving — a model turn, a backoff — or the retry would publish the command
 // again and a slow window could run it twice. That is KeyWindow, the same window
-// the result itself is kept for (D-48); the table stays bounded by commandMax.
+// the result itself is kept for (D-50); the table stays bounded by commandMax.
 var commandGrace = tools.KeyWindow
 
 const commandMax = 1024
 
-// A window command running under an idempotency_key (D-48). A key can reach
+// A window command running under an idempotency_key (D-50). A key can reach
 // dispatchToUI twice — two requests racing, or the same request again after the
 // argument check spent the window that would have replayed it at the tool level.
 // The second call does not publish a second command: it waits for the first and

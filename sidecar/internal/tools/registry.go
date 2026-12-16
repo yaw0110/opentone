@@ -187,8 +187,10 @@ func (r *Registry) Invoke(ctx context.Context, c Caller, name string, args map[s
 		return run()
 	}
 	// Check the key again on a replay: a key that is now malformed was stored by an
-	// older build or by an argument that changed; it must not run for it.
-	res, terr := r.Replays().Do(c.Source, t.Name, key, func() *ToolError {
+	// older build or by an argument that changed; it must not run for it. The key
+	// also remembers the arguments: the same key with other arguments is refused
+	// rather than answered with the first result (D-50).
+	res, terr := r.Replays().Do(c.Source, t.Name, key, argFingerprint(rest), func() *ToolError {
 		_, terr := idemKey(args)
 		return terr
 	}, run)

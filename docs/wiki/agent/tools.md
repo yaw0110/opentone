@@ -1,6 +1,6 @@
 ---
 title: 工具层
-summary: 工具怎么定义（手写 schema、风险、来源）、关卡 Decide、幂等键（写工具重试不重复执行，D-48）、错误码、给模型与给界面两份结果、song_ref、窗口执行与回执三态、show_songs 的建议操作、读历史会话的两个工具、工具清单对缓存的影响，以及加一个工具的清单。
+summary: 工具怎么定义（手写 schema、风险、来源）、关卡 Decide、幂等键（写工具重试不重复执行、同 key 换参数报错，D-50）、错误码、给模型与给界面两份结果、song_ref、窗口执行与回执三态、show_songs 的建议操作、读历史会话的两个工具、工具清单对缓存的影响，以及加一个工具的清单。
 code:
   - sidecar/internal/tools/tool.go
   - sidecar/internal/tools/registry.go
@@ -27,7 +27,7 @@ code:
   - app/src/components/PresentCard.vue
   - app/src/components/agent/SongsCard.vue
 related: [agent/architecture.md, agent/turn-lifecycle.md, agent/context-cache.md, agent/records-traceability.md, agent/mcp-cli.md, agent/ui-integration.md, platform/api-conventions.md, platform/data-store.md, business/library.md]
-updated: 2026-12-17（B2 幂等键，D-48）
+updated: 2026-12-17（B2 幂等键与同 key 冲突检测，D-50）
 ---
 
 # 工具层
@@ -69,7 +69,7 @@ updated: 2026-12-17（B2 幂等键，D-48）
 
 被隐藏的工具若仍被调用，返回 `permission_off` 与原因，而不是沉默。没有激活与功能档的判断。`Registry.Invoke` 的顺序是：找工具 → 来源检查 → `Decide` → `Validate`（schema）→ 读 `idempotency_key`（写类工具）→ 查 `/ 记本次（`Replays.Do`，见下）→ `callSafe` 执行（panic 变 `internal`，D-32）。
 
-### 幂等键（D-48）
+### 幂等键（D-50）
 
 窗口回执超时之后，工具返回 `ui_timeout` 并提示「操作可能已经执行」；外部客户端（WorkBuddy、Claude Code 这类会自动重试）把同一调用重发一次，就会多建一张歌单、把同一批歌下载两遍（真机联调里卡片按钮连点四次，四次都到了服务端）。**幂等键**把「同一次操作」与「重试」对上号：
 
@@ -77,10 +77,11 @@ updated: 2026-12-17（B2 幂等键，D-48）
 - **校验**（`idemKey`）：string，1–64 个可见 ASCII（0x21–0x7E），超长或含其它字符是 `invalid_args`；空串视同没给。校验在「查表」之前，所以非法的 key 不会命中别人的记录。
 - **记什么**：`(来源, 工具名, key)` → 第一次的结果，10 分钟（`tools.KeyWindow`）。期内重复调用**不执行**，返回第一次的结果并加 `replayed: true`；非对象结果包成 `{"replayed": true, "result": …}`；`tools.Shown` 两半都标。第一次的**失败**也是那个 key 的结果（错误原样返回，不执行）——它可能已经改了东西；参数校验、权限档这类没进到工具的失败不占 key（`Replays.Do` 只在执行过之后才记）。
 - **同时**：同一 key 的两个请求一起进来，只有一个执行，另一个等它的结果（`Replays.Do` 用 `replayCall.done` 做屏障）。
+- **同 key 换参数是错误，不是重放**：`(来源, 工具名, key)` 同时记第一次调用的**参数指纹**（`argFingerprint`：`json.Marshal` 规范化后取 SHA-256，只存 64 位十六进制，原始参数——歌单名、搜索词——不落表）。期内同 key 参数不同，`Replays.Do` 在等待与收尾**之前**就返回 `idempotency_conflict`（`conflictError`），不执行、不重放，第一次的记录与结果都不动，参数一致的重试照样拿得到。防的是外部调用方把上一次的 key 复制到新调用上：没有这一步，第二次会被静默吞掉，用户以为建了两个歌单其实只有一个。规范化对**对象键顺序不敏感**（`json.Marshal` 写出时键有序）、对**数组顺序敏感**（`song_refs` 换顺序是另一组参数）；`1`/`1.0`/`json.Number("1")` 同值，`nil` 参数与空对象同值，首尾空格不同的字符串不同。指纹要保持规范化：改了它，旧版本留下的 key 会让重试看起来像冲突。
 - **窗口**：`dispatchToUI` 按 `(key, op, 参数哈希)` 去重（`mcp_command_key.go` 的 `command`）：同一条命令的第一个请求发 `command`，后到的等它回执、拿同一个结果，不会给窗口发第二条。已完成的命令在 `commandGrace`（= `KeyWindow`）内保留回答，所以「第一次 `ui_timeout`、用户之后才点、模型再试一次」也是同一次副作用。参数不同的两条命令（例如同一步里两次 `player.play`）各自下发，与以前一样。
 - **表格上限**：`tools.IdemMaxKeys` = 1024 个 key，过期条目在每次带 key 的调用时清（`purge`），满了按插入顺序丢最老的（`evict`）；窗口命令表同样上限 1024（`commandMax`）。只在内存里：重启后同一 key 视为没执行过。
 - **不带 key 与以前完全一样**：不记、不查、不重放（并发两条各下发一条命令）。
-- **应用内对话**：改动类调用的 key 一律由运行时给，`conv-<会话 id>-<名字与参数摘要>`（`agent/runtime.go:runtimeKey`）；给模型的工具清单里**没有** `idempotency_key`（`tools.SchemaForModel`），模型给的会被覆盖——同一个回合里两次同参数的调用因此是同一操作，不会被模型起的 key 串在一起。所以窗口命令超时后模型再试一次不会给窗口发第二条。「再播一遍」放在下一轮就是另一次操作（那一轮的 key 与结果已不在窗口里）。外部来源照常自己带 key。
+- **应用内对话**：改动类调用的 key 一律由运行时给，`conv-<会话 id>-<名字与参数摘要>`（`agent/runtime.go:runtimeKey`；key 本身含参数摘要，不同参数不会撞上 `idempotency_conflict`，同参数才是同一次操作）；给模型的工具清单里**没有** `idempotency_key`（`tools.SchemaForModel`），模型给的会被覆盖——同一个回合里两次同参数的调用因此是同一操作，不会被模型起的 key 串在一起。所以窗口命令超时后模型再试一次不会给窗口发第二条。「再播一遍」放在下一轮就是另一次操作（那一轮的 key 与结果已不在窗口里）。外部来源照常自己带 key。
 
 ### 错误
 
@@ -210,8 +211,8 @@ sequenceDiagram
 - **外部 agent 呈现出独立的 `present_songs` 而不是放开 `show_songs`**：`show_songs` 的结果与卡片状态属于对话（落库、notes、`user` 记名）；外部来源没有对话也不该读写它。另开一个只给 mcp / cli 的呈现工具，窗口复用同款卡片，`session` 永远不随它下发，边界落在类型与来源限制上（R-51）。
 - **读历史会话代替记忆表**：不建变更表、记忆表；跨会话追溯靠让 AI 读会话（借鉴 pi 的会话文件做法）。
 - **ui_timeout 沿用旧码、补提示**：已发布的码不改名（D-39）。
-- **幂等键是可选入参，不是新错误码**：客户端已经有重试（会自动重发）而 sidecar 不知道哪两次是同一次操作，唯一能对上的就是调用方给的 key。放在工具层（注册表统一加 schema、统一记结果），窗口命令另按（key, op, 参数）去重，是因为最需要保护的正是「指令已发出、还没回执」的那一段。不带 key 时一个字节都不变，应用内对话由运行时补 key，现有调用方不用改（D-48）。
-- 出处：D-31、D-32、D-39、D-43、D-48、R-37、R-38、R-39、R-41、R-45。
+- **幂等键是可选入参**，冲突时新加一个错误码 `idempotency_conflict`：客户端已经有重试（会自动重发）而 sidecar 不知道哪两次是同一次操作，唯一能对上的就是调用方给的 key。放在工具层（注册表统一加 schema、统一记结果），窗口命令另按（key, op, 参数）去重，是因为最需要保护的正是「指令已发出、还没回执」的那一段。不带 key 时一个字节都不变，应用内对话由运行时补 key，现有调用方不用改；同 key 换参数报 `idempotency_conflict`，是给外部调用方新加的一个错误，不写 key 的人看不到（D-50）。
+- 出处：D-31、D-32、D-39、D-43、D-50、R-37、R-38、R-39、R-41、R-45。
 
 ## 改动时注意
 

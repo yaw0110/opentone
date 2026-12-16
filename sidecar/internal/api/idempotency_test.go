@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -14,7 +15,7 @@ import (
 	"github.com/yaw0110/opentone/sidecar/internal/tools"
 )
 
-// D-48: a retried write call carrying the same idempotency_key runs once.
+// D-50: a retried write call carrying the same idempotency_key runs once.
 
 // fakeWindow is a fake OpenTone window: it acks every command with ack and counts
 // the commands it saw. It answers on a goroutine until stop is closed.
@@ -153,6 +154,82 @@ func TestIdempotencyDifferentKeysRunEach(t *testing.T) {
 	// A replay would carry replayed: true; running is a new, unmarked result.
 	if rr.Code != 200 || !strings.Contains(rr.Body.String(), `"ok":true`) || strings.Contains(rr.Body.String(), "replayed") {
 		t.Fatalf("cli key was treated as the mcp one: %d %s", rr.Code, rr.Body.String())
+	}
+}
+
+// D-50: the same key with other arguments is refused, not answered with the first
+// result. The external caller's route is the one that could still send this.
+func TestIdempotencySameKeyOtherArgsConflicts(t *testing.T) {
+	s, ref := idemPlaylistServer(t)
+	w := openWindow(t, s, func(id string, cmd map[string]any) agentAck {
+		name, _ := cmd["args"].(map[string]any)["name"].(string)
+		return agentAck{OK: true, Result: json.RawMessage(`{"id":"pl-1","name":"` + name + `"}`)}
+	})
+	first := map[string]any{"name": "深夜", "song_refs": []any{ref}, "idempotency_key": "run-1"}
+	if _, isErr, res := mcpCallWindow(t, s, "create_playlist", first); isErr || res["id"] != "pl-1" {
+		t.Fatalf("first %v err=%v", res, isErr)
+	}
+	other := map[string]any{"name": "通勤", "song_refs": []any{ref}, "idempotency_key": "run-1"}
+	text, isErr, _ := mcpCallWindow(t, s, "create_playlist", other)
+	if !isErr {
+		t.Fatalf("the different arguments were not refused: %v", text)
+	}
+	if !strings.Contains(text, "参数不同") || !strings.Contains(text, "换一个新的 key") {
+		t.Fatalf("the model's text does not say what to do: %s", text)
+	}
+	if n := len(w.commands()); n != 1 {
+		t.Fatalf("the refused call reached the window: %d commands", n)
+	}
+	// The first result is intact: the same call again still replays it.
+	_, isErr, again := mcpCallWindow(t, s, "create_playlist", first)
+	if isErr || again["id"] != "pl-1" || again["name"] != "深夜" || again["replayed"] != true {
+		t.Fatalf("replay after a conflict %v err=%v", again, isErr)
+	}
+	if n := len(w.commands()); n != 1 {
+		t.Fatalf("a replay published a command: %d", n)
+	}
+}
+
+// The same arguments written in another key order are the same call, and an array
+// in another order is not (D-50). The order has to come from the request body: a
+// Go map has none.
+func TestIdempotencyConflictKeyOrder(t *testing.T) {
+	s, ref := idemPlaylistServer(t)
+	w := openWindow(t, s, func(string, map[string]any) agentAck {
+		return agentAck{OK: true, Result: json.RawMessage(`{"id":"pl-1"}`)}
+	})
+	call := func(raw string) string {
+		req := httptest.NewRequest(http.MethodPost, "/api/tools/call", strings.NewReader(raw))
+		req.Header.Set("X-Token", "t")
+		req.Header.Set("Content-Type", "application/json")
+		rr := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rr, req)
+		if rr.Code != 200 {
+			t.Fatalf("%d %s", rr.Code, rr.Body.String())
+		}
+		return rr.Body.String()
+	}
+	// The same call, its keys written in another order: a replay.
+	sent1 := `{"source":"cli","name":"create_playlist","arguments":{"name":"深夜","song_refs":["` + ref + `"],"idempotency_key":"order-1"}}`
+	if body := call(sent1); strings.Contains(body, "replayed") {
+		t.Fatalf("first: %s", body)
+	}
+	sent2 := `{"source":"cli","name":"create_playlist","arguments":{"idempotency_key":"order-1","song_refs":["` + ref + `"],"name":"深夜"}}`
+	if body := call(sent2); !strings.Contains(body, `"replayed":true`) {
+		t.Fatalf("another key order was not a replay: %s", body)
+	}
+	// The same songs in another array order: another call, and under this key a conflict.
+	sent3 := `{"source":"cli","name":"create_playlist","arguments":{"name":"深夜","song_refs":["` + ref + `","x"],"idempotency_key":"order-2"}}`
+	if body := call(sent3); strings.Contains(body, "replayed") || strings.Contains(body, "idempotency_conflict") {
+		t.Fatalf("first array order: %s", body)
+	}
+	sent4 := `{"source":"cli","name":"create_playlist","arguments":{"name":"深夜","song_refs":["x","` + ref + `"],"idempotency_key":"order-2"}}`
+	if body := call(sent4); !strings.Contains(body, `"code":"idempotency_conflict"`) {
+		t.Fatalf("another array order was not refused: %s", body)
+	}
+	// One command for all four: the replay, and the refusal, changed nothing.
+	if n := len(w.commands()); n != 1 {
+		t.Fatalf("the window saw %d commands, want 1", n)
 	}
 }
 
@@ -476,7 +553,7 @@ func TestIdempotencyDownloadSameKeyQueuesOnce(t *testing.T) {
 	}
 }
 
-// The in-app conversation (D-48). The runtime keys every changing call itself: the
+// The in-app conversation (D-50). The runtime keys every changing call itself: the
 // session plus a fingerprint of the call, whatever the model sent. A model-chosen
 // key must not be what decides, or two different intents under one key would share
 // one result.

@@ -101,7 +101,7 @@ type Tool struct {
 	Sources []Source
 	// Idempotent marks a tool that changes something: its schema gets the optional
 	// idempotency_key and the registry replays the first result for a repeated key
-	// (idem.go, D-48). The executor never sees the key.
+	// (idem.go, D-50). The executor never sees the key.
 	Idempotent bool
 }
 

@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -160,7 +161,7 @@ func TestIdemExpiresAfterWindow(t *testing.T) {
 
 // A first call still waiting on its window keeps its key filed as in flight even
 // after KeyWindow: the window command looks the check up and waits for it instead
-// of sending a second one (D-48).
+// of sending a second one (D-50).
 func TestIdemInFlightOutlivesWindow(t *testing.T) {
 	clk := &idemClock{t: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
 	release := make(chan struct{})
@@ -289,7 +290,7 @@ func TestIdemExecutorNeverSeesKey(t *testing.T) {
 }
 
 // The first outcome is kept even when it failed: it may have done its side effect
-// before failing (D-48).
+// before failing (D-50).
 func TestIdemFailureIsTheFirstResult(t *testing.T) {
 	r, _, calls := idemServer(t, func(map[string]any, int) (any, error) {
 		return nil, New(CodeUITimeout, "OpenTone 没有响应", "操作可能已经执行")
@@ -319,6 +320,196 @@ func TestIdemRefusedCallKeepsKey(t *testing.T) {
 	}
 	if calls.Load() != 1 {
 		t.Fatalf("ran %d", calls.Load())
+	}
+}
+
+// A key used with other arguments is a conflict, not a replay (D-50): the second
+// call is refused rather than answered with the first result, and the first result
+// is left whole for a retry that matches it again.
+func TestIdemSameKeyOtherArgsConflicts(t *testing.T) {
+	r, _, calls := idemServer(t, func(args map[string]any, n int) (any, error) {
+		return map[string]any{"id": fmt.Sprintf("p%d", n), "name": args["name"]}, nil
+	})
+	first, terr := inv(t, r, SourceMCP, "create_thing", map[string]any{"name": "跑步", "idempotency_key": "k-1"})
+	if terr != nil {
+		t.Fatal(terr.Text())
+	}
+	if id := first.(map[string]any)["id"]; id != "p1" {
+		t.Fatalf("first %v", first)
+	}
+	second, terr := inv(t, r, SourceMCP, "create_thing", map[string]any{"name": "通勤", "idempotency_key": "k-1"})
+	if terr == nil || terr.Code != CodeIdemConflict {
+		t.Fatalf("want idempotency_conflict, got res=%v err=%v", second, terr)
+	}
+	if second != nil {
+		t.Fatalf("a refused call returned a result: %v", second)
+	}
+	if !strings.Contains(terr.Message, "这个 idempotency_key 上一次调用") || !strings.Contains(terr.Message, "参数不同") {
+		t.Fatalf("message %q", terr.Message)
+	}
+	if !strings.Contains(terr.Hint, "换一个新的 key") || !strings.Contains(terr.Hint, "参数要和上次完全相同") {
+		t.Fatalf("hint %q", terr.Hint)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("the conflicting call ran the tool: %d calls", calls.Load())
+	}
+	// The first result survived it: an exact retry still replays.
+	third, terr := inv(t, r, SourceMCP, "create_thing", map[string]any{"name": "跑步", "idempotency_key": "k-1"})
+	if terr != nil {
+		t.Fatalf("retry with the first arguments: %v", terr.Text())
+	}
+	if m := third.(map[string]any); m["id"] != "p1" || m["name"] != "跑步" || m["replayed"] != true {
+		t.Fatalf("third %v", m)
+	}
+	// And the different arguments are not burnt either: they run under a new key.
+	fourth, terr := inv(t, r, SourceMCP, "create_thing", map[string]any{"name": "通勤", "idempotency_key": "k-2"})
+	if terr != nil || fourth.(map[string]any)["id"] != "p2" {
+		t.Fatalf("new key %v %v", fourth, terr)
+	}
+}
+
+// A key remembers its arguments for the window only: once it has expired, the same
+// key with other arguments is a new call, as before.
+func TestIdemConflictOnlyInsideWindow(t *testing.T) {
+	r, clk, calls := idemServer(t, func(args map[string]any, n int) (any, error) {
+		return map[string]any{"id": n}, nil
+	})
+	inv(t, r, SourceMCP, "create_thing", map[string]any{"name": "a", "idempotency_key": "k"})
+	clk.Advance(KeyWindow + time.Second)
+	res, terr := inv(t, r, SourceMCP, "create_thing", map[string]any{"name": "b", "idempotency_key": "k"})
+	if terr != nil || res.(map[string]any)["id"] != 2 {
+		t.Fatalf("after the window %v %v", res, terr)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("ran %d", calls.Load())
+	}
+}
+
+// The fingerprint: object key order is not part of the call, array order is (D-50).
+func TestIdemFingerprint(t *testing.T) {
+	same := [][2]map[string]any{
+		{{"a": 1, "b": 2}, {"b": 2, "a": 1}},
+		{{"a": map[string]any{"x": 1, "y": 2}, "b": []any{1, 2}}, {"b": []any{1, 2}, "a": map[string]any{"y": 2, "x": 1}}},
+		{{"a": 1}, {"a": float64(1)}},
+		{{"a": 1}, {"a": json.Number("1")}},
+		{map[string]any{}, nil},
+		{{"a": []string{"s1", "s2"}}, {"a": []any{"s1", "s2"}}},
+		{{"a": map[string]string{"x": "y"}}, {"a": map[string]any{"x": "y"}}},
+	}
+	for i, pair := range same {
+		if fp, want := argFingerprint(pair[0]), argFingerprint(pair[1]); fp != want {
+			t.Fatalf("%d: %v and %v should be one call: %s != %s", i, pair[0], pair[1], fp, want)
+		}
+	}
+	differ := [][2]map[string]any{
+		{{"a": []any{1, 2}}, {"a": []any{2, 1}}},
+		{{"a": []any{"深夜", "通勤"}}, {"a": []any{"通勤", "深夜"}}},
+		{{"a": 1}, {"a": 2}},
+		{{"a": "1"}, {"a": 1}},
+		{{"a": nil}, {}},
+		{{"a": ""}, {}},
+		{{"a": "跑步"}, {"a": "跑步 "}},
+		{{"a": true}, {"a": "true"}},
+	}
+	for i, pair := range differ {
+		if fp, other := argFingerprint(pair[0]), argFingerprint(pair[1]); fp == other {
+			t.Fatalf("%d: %v and %v should differ", i, pair[0], pair[1])
+		}
+	}
+}
+
+// The store keeps only the hash: the arguments (playlist names, searches) never
+// land in it, and neither does anything that would let them be read back.
+func TestIdemStoresOnlyTheHash(t *testing.T) {
+	var kept []any
+	var walk func(v any)
+	walk = func(v any) {
+		kept = append(kept, v)
+		switch x := v.(type) {
+		case map[string]any:
+			for _, val := range x {
+				walk(val)
+			}
+		case []any:
+			for _, val := range x {
+				walk(val)
+			}
+		}
+	}
+	r, _, _ := idemServer(t, func(map[string]any, int) (any, error) { return map[string]any{"ok": true}, nil })
+	secret := "跑步歌单-别记我"
+	inv(t, r, SourceMCP, "create_thing", map[string]any{"name": secret, "idempotency_key": "k"})
+	rp := r.Replays()
+	rp.mu.Lock()
+	fps := make([]string, 0, len(rp.calls))
+	for _, c := range rp.calls {
+		fps = append(fps, c.fp)
+		walk(c.fp)
+	}
+	rp.mu.Unlock()
+	for _, v := range kept {
+		if s, ok := v.(string); ok && strings.Contains(s, secret) {
+			t.Fatalf("the store kept an argument value: %q", s)
+		}
+	}
+	for _, fp := range fps {
+		if len(fp) != 64 {
+			t.Fatalf("a stored fingerprint is not a bare sha256: %q", fp)
+		}
+	}
+}
+
+// A conflict is decided before the first call's result: a repeat racing a call that
+// is still waiting on the window with other arguments is refused at once, and the
+// first call still gets its result.
+func TestIdemConflictWhileFirstRuns(t *testing.T) {
+	clk := &idemClock{t: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
+	release := make(chan struct{})
+	running := make(chan struct{}, 4)
+	var calls atomic.Int64
+	r := NewRegistry()
+	r.SetReplays(NewReplays(clk.Now))
+	r.MustRegister(Tool{
+		Name: "create_thing", Risk: RiskWrite, Idempotent: true, Description: "d",
+		Schema: objSchemaOf([]string{"name"}, map[string]any{"name": strPropOf("the name")}),
+		Call: func(context.Context, map[string]any) (any, error) {
+			n := calls.Add(1)
+			running <- struct{}{}
+			<-release
+			return map[string]any{"id": n}, nil
+		},
+	})
+	type outcome struct {
+		res  any
+		terr *ToolError
+	}
+	done := make(chan outcome, 4)
+	first := map[string]any{"name": "跑步", "idempotency_key": "k"}
+	go func() {
+		res, terr := inv(t, r, SourceMCP, "create_thing", first)
+		done <- outcome{res, terr}
+	}()
+	<-running // the first call holds the key
+	if _, terr := inv(t, r, SourceMCP, "create_thing", map[string]any{"name": "通勤", "idempotency_key": "k"}); terr == nil || terr.Code != CodeIdemConflict {
+		t.Fatalf("a conflicting repeat while the first runs: %v", terr)
+	}
+	// Same arguments while it runs: waits for it and shares its result.
+	go func() {
+		res, terr := inv(t, r, SourceMCP, "create_thing", map[string]any{"name": "跑步", "idempotency_key": "k"})
+		done <- outcome{res, terr}
+	}()
+	close(release)
+	for i := 0; i < 2; i++ {
+		o := <-done
+		if o.terr != nil {
+			t.Fatalf("%v", o.terr.Text())
+		}
+		if m := o.res.(map[string]any); m["id"] != int64(1) {
+			t.Fatalf("result %v", m)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("ran %d times", calls.Load())
 	}
 }
 

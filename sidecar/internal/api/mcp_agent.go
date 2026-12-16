@@ -80,7 +80,7 @@ func (s *Server) dispatchToUI(ctx context.Context, op string, args any, timeout 
 	if timeout <= 0 {
 		timeout = agentOpTimeout(op)
 	}
-	// A caller's idempotency_key names one command by key, op and arguments (D-48).
+	// A caller's idempotency_key names one command by key, op and arguments (D-50).
 	// Two of those — a second request racing the first, or the same request again
 	// after the argument check spent the replay key's window — are one side effect:
 	// the second takes the first one's answer. A request with different arguments

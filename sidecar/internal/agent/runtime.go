@@ -1003,14 +1003,15 @@ func (r *Runtime) execCall(ctx context.Context, t *Turn, mode string, call provi
 		_, terr := r.reg.Invoke(ctx, caller, name, args) // unknown_tool, worded by the registry
 		return toolRecord(call, nil, terr, "none")
 	}
-	// Idempotency in the conversation (D-48). The runtime supplies the key rather
+	// Idempotency in the conversation (D-50). The runtime supplies the key rather
 	// than trusting one the model made up: a model that reuses a key across two
 	// different intents in one turn (two play calls) would silently get the first
 	// one's result for the second. The key is the session and a fingerprint of the
 	// call, so a window command that timed out is not published twice when the model
 	// tries it again, while a call made twice on purpose (play the same songs twice
 	// in two turns) is two operations: the first call's key was stored with its
-	// result and the window has since expired it.
+	// result and the window has since expired it. Two different calls cannot share
+	// the key, and the arguments never reach the model.
 	if tool.Idempotent {
 		args["idempotency_key"] = runtimeKey(t.SessionID, name, args)
 	}
