@@ -27,7 +27,7 @@ code:
   - app/src/utils/present.ts
   - app/src/components/PresentCard.vue
 related: [agent/architecture.md, agent/tools.md, agent/records-traceability.md, platform/api-conventions.md, platform/logging-security.md, business/settings-data.md]
-updated: 2026-12-18（D-48：UI 能力跟着会话走，桥按会话带 X-OpenTone-MCP-UI 头）
+updated: 2026-12-18（W2c：卡片每行点一下播这一首、按钮合成一排、UI 回执不再打包票，补「MCP Apps 排错」）
 ---
 
 # 外部 agent：MCP 与命令行
@@ -43,7 +43,7 @@ updated: 2026-12-18（D-48：UI 能力跟着会话走，桥按会话带 X-OpenTo
 1. **只在本机**：MCP 走 stdio 桥，不开额外端口；sidecar 仍只监听 `127.0.0.1`。手机（进程内运行，`embedded`）没有 MCP，也不写运行时文件。
 2. **总开关 + 两档权限**（`config.toml` 的 `[mcp]`）：`enabled`（默认**关**）、`allowWrite`（歌单与播放，默认**开**）、`allowDownload`（下载，默认**关**）。总开关关时，外部来源看不到任何工具、`/mcp` 返回 403 `mcp_disabled`；`allowWrite` 关时写档与 `get_now_playing` 不出现在清单里；`allowDownload` 关时下载档不出现。判定在 `tools.Decide`，见 [tools.md](tools.md)。`present_songs` 是只读工具不受 `tools.Decide` 拦，但它的建议按钮同样受这两档约束（关掉的那档按钮从卡片上隐去，回执的 `dropped_actions` 说明；清单照常投到窗口）。
 3. **不分档**：没有激活与功能检查；外部 agent 能调什么只由上面的开关决定。
-4. **会话只属于窗口里的对话**：`list_sessions`、`read_session`、`show_songs` 只给 `app` 来源——外部 agent 没有对话，也不得读或写用户的对话；它们的清单里没有，调用等同 `unknown_tool`（MCP 里是 JSON-RPC `-32602`）。外部 agent 要**呈现**歌曲另有一个只给 `mcp` / `cli` 的工具 `present_songs`：经 `songs.present` 下发给窗口，用与 `show_songs` 同款的清单卡显示；它不携带、不读、不写任何会话记录，卡片上的按钮仍由用户点击才执行（点击写入的歌单行记 `mcp:<客户端名>` / `cli`，下载超过 10 首照旧确认）；`allowWrite` / `allowDownload` 关掉的建议按钮在投卡前被隐去，回执的 `dropped_actions` 列出被隐去的按钮。**声明了 MCP Apps UI 扩展的会话**（WorkBuddy 5.12.3 等）不吃窗口卡，改由 `present_songs` 在客户端自己的对话里画卡，见下节「MCP Apps」。
+4. **会话只属于窗口里的对话**：`list_sessions`、`read_session`、`show_songs` 只给 `app` 来源——外部 agent 没有对话，也不得读或写用户的对话；它们的清单里没有，调用等同 `unknown_tool`（MCP 里是 JSON-RPC `-32602`）。外部 agent 要**呈现**歌曲另有一个只给 `mcp` / `cli` 的工具 `present_songs`：经 `songs.present` 下发给窗口，用与 `show_songs` 同款的清单卡显示；它不携带、不读、不写任何会话记录，卡片上的按钮仍由用户点击才执行（点击写入的歌单行记 `mcp:<客户端名>` / `cli`，下载超过 10 首照旧确认）；卡片上**点某一行播这一首**（只传这一首的 `song_ref`）也受 `allowWrite` 管，与「播放全部」一致；`allowWrite` / `allowDownload` 关掉的建议按钮在投卡前被隐去，回执的 `dropped_actions` 列出被隐去的按钮。**声明了 MCP Apps UI 扩展的会话**（WorkBuddy 5.12.3 等）不吃窗口卡，改由 `present_songs` 在客户端自己的对话里画卡，见下节「MCP Apps」。
 5. **外部 agent 持受限凭证，不是主 token**（D-31）：见下。
 6. **需要用户确认的操作在 OpenTone 窗口里确认**：`delete_playlist`（60 秒不操作视为拒绝）、一次超过 10 首的 `download_songs`。工具返回「用户没有确认…」或 `ui_timeout`。窗口没打开返回 `ui_offline`。
 7. **记名**：外部 agent 对数据的改动，行上的 `created_by` / `updated_by` / `deleted_by` 写 `mcp:<客户端名>`（取最近一次 `initialize` 的 `clientInfo.name`，清理控制字符、最多 64 个字符；没有则 `mcp`），命令行写 `cli`。多个客户端同时连时可能记成最近那个。
@@ -137,7 +137,7 @@ sequenceDiagram
    - `tools/list` 在卡片目录的 5 个工具上加 `_meta.ui.resourceUri = "ui://opentone/songs"`：`present_songs`、`play`、`create_playlist`、`add_to_playlist`、`download_songs`（`sidecar/internal/api/mcp_apps.go:uiCatalogTools`）。宿主据此把它们登记进 catalog，卡片才调得到它们。
    - 宿主对 `resources/read` 取 `ui://opentone/songs`，mime 是 `text/html;profile=mcp-app`，`contents[0].text` 是内嵌的卡片 HTML（`sidecar/internal/api/mcp_apps_songs.html`，`go:embed` 进二进制）。`resources/list` 只有这一条资源；`resources/templates/list` 返回空；未知 uri 是 `-32002`。
    - **描述也分叉**（W2b）：卡片画在客户端对话里，`present_songs` 的说明不能再对 UI 会话说「投到 OpenTone 窗口」「窗口没打开时失败」——真机上 WorkBuddy 读到这句后**不调** `present_songs`，只用文字写了一大段推荐、没有卡片。所以 `tools/list` 里 `present_songs` 的 `description` 按 UI 能力给两份（`sidecar/internal/api/tool_present.go:presentSongsDescription`）：UI 版说「卡片直接画在你和用户的当前对话里…不需要 OpenTone 窗口开着」，非 UI 版保持原文（投窗口、窗口没开会失败）；两版都要求「回答正文只写挑选理由，不要再把歌名逐行写出来」「凡是向用户推荐、筛选、列举具体歌曲都用它」「一次回答可以调用多次（例如按风格分组）」，与 `show_songs` 对齐。卡片目录里其余工具的描述同样分叉（`sidecar/internal/api/tools_http.go:setMCPUIDescriptions`）：仓库里存的 `Description` 仍是非 UI 版（命令行、无 UI 扩展的客户端照旧），UI 会话看到的是把 `窗口确认` 那句改写后的副本（如 `download_songs` 的「一次超过 10 首会先请用户确认」）；`play` / `create_playlist` / `add_to_playlist` 的描述本来就不提窗口，两份相同。只改文案，不改行为、不改权限、不改卡片 HTML。
-   - `present_songs` **不投窗口**：返回卡片的 `structuredContent`（`songs`（每首带 `song_ref`、歌名、歌手、时长、音源）、`title`、`note`、过滤后的 `actions`、`permissions: {write, download}`），`content` 里是给模型的回执（`已在客户端对话里向用户展示「…」N 首…`），结果 `_meta` 同时带 `ui.resourceUri` 与 `ui/resourceUri` 两种写法。窗口没开也不会 `ui_offline`，因为没有窗口的事。
+   - `present_songs` **不投窗口**：返回卡片的 `structuredContent`（`songs`（每首带 `song_ref`、歌名、歌手、时长、音源）、`title`、`note`、过滤后的 `actions`（模型给的、并顶掉了卡片自带按钮的那些）、`builtins`（卡片还要自己画的按钮）、`play_button`、`row_play`、`actions_handle: "present_songs"`、`permissions: {write, download}`），`content` 里是给模型的回执（`已把清单发给客户端渲染「…」N 首` 加一句提示，**不打包票说卡片已经显示**，见下「回执不打包票」），结果 `_meta` 同时带 `ui.resourceUri` 与 `ui/resourceUri` 两种写法。窗口没开也不会 `ui_offline`，因为没有窗口的事。
 3. **资源只读、只暴露 UI 资源**：不要把用户数据做成 MCP 资源（那会绕过工具层的权限判定）。用户数据只经工具，受 `tools.Decide` 与 `[mcp]` 开关约束。
 
 **已知限制**：UI 能力只由 OpenTone 自己的 stdio 桥写进请求头。**直接打 `/mcp`（不经桥）的 UI 宿主拿不到卡片**——即使它在 `initialize` 里声明了扩展，因为请求没有 `X-OpenTone-MCP-UI` 头，一律按不支持的会话处理（走 B1 窗口卡）。这是有意的取舍：`/mcp` 的每个 POST 是独立请求，服务端没有会话 id，靠全局状态或客户端名猜正是 D-48 串台的原因；要么把能力绑在会话上（桥），要么保持安全的默认。
@@ -148,11 +148,38 @@ sequenceDiagram
 - 收宿主通知：`ui/notifications/tool-result`（params 是标准 MCP 工具结果，卡片从 `structuredContent` 取初始数据）、`tool-input`、`tool-input-partial`、`tool-cancelled`、`host-context-changed`（主题）。
 - 发 `ui/notifications/size`（实测方法名，带 `{height}`）与 `ui/notifications/size-changed`（规范名，带 `{width, height}`）让宿主调 iframe 高度；卡片内容变化时重发。
 - 主题：跟随 URL query 的 `theme=light|dark` 与 `hostContext.theme` / `host-context-changed`，用 `color-scheme: light dark` + 少量语义变量，深浅两种皮都能看；不依赖 `tokens.css`。
-- 按钮**只在用户点击时**发 `tools/call`（脚本自动发起的调用宿主不转发）：播放全部/加入队列/存为歌单是卡片自带的三个按钮，另有模型建议的 `actions`；`play`/`queue` 调 `play`（`mode: now|append`），`save_playlist` 调 `create_playlist`，`add_to_playlist` 调 `add_to_playlist`，`download` 调 `download_songs`，`song_refs` 取自卡片自己的 `songs`。
+- 按钮**只在用户点击时**发 `tools/call`（脚本自动发起的调用宿主不转发）：`play`/`queue` 调 `play`（`mode: now|append`），`save_playlist` 调 `create_playlist`，`add_to_playlist` 调 `add_to_playlist`，`download` 调 `download_songs`，`song_refs` 取自卡片自己的 `songs`。`tools/call` 全文只出现在 `runAction` 里一处，而 `runAction` 只由点击处理器调用——没有自动播放、没有任何在拿到结果时顺手执行的东西（`TestMCPAppsCardRowsPlayOneSong`）。
+- **一排按钮，同一个动作只出现一次**（W2c，`sidecar/internal/api/tool_show.go:cardButtons`）：服务端把模型给的 `actions` 与卡片自带的按钮合成一排再下发——具名的建议（`save_playlist` 带歌单名、`add_to_playlist`）**顶掉**卡片自带的「存为歌单」「加入歌单」；光秃秃的 `{kind:"play"}` / `{kind:"queue"}` 就是卡片自带的「播放全部」「加入队列」，不重复画；`download` 卡片本来没有，是纯建议，照常出现。顺序是模型的在前、卡片自带的在后，第一个是主按钮。载荷里拆成两半：`actions`（模型给的建议，每条带 `label` 按钮文案）与 `builtins`（卡片还要自己画的，只可能是 `save_playlist` / `add_to_playlist`；没有就是空，表示不用再补）；`play_button: false` 表示这一排已经有播放入口，不另加「播放全部」。**老载荷**（没有 `builtins`）卡片照旧画自己那三个。`sidecar/internal/api/mcp_apps_test.go:TestCardButtonsMerge` 是这张表：截图里「[播放全部][加入队列][存为歌单] + 建议：[存为歌单《写代码 BGM》][播放这些歌][加入播放队列]」合成一排两个按钮。
+- **点一行播这一首**（W2c）：列表每一行是真正的 `<button>`（Tab 能走到，回车/空格触发），`aria-label` 是「播放 <歌名>」；悬停或键盘聚焦时行首的序号位置浮出播放图标——纯 CSS 三角，不加载图片、不用图标字体，触屏设备（`hover: none`）常显。点击只调 `play`（`mode: "now"`，`song_refs` 只有这一首的 `song_ref`），与「播放全部」同一个工具、同一套 `tools.Decide` 与 `mcp:<客户端名>` 记名；`allowWrite` 关掉时 `row_play: false`，行变成不可点，服务端也会以 `permission_off` 拒绝旧卡片硬发的回调（`TestMCPAppsRowPlayCallsPlayWithOneSong`、`TestMCPAppsRowPlayFollowsWriteSwitch`）。
+- **卡片自带的「加入歌单」不认卡片的标题**：客户端卡片列不出用户的歌单，所以它发 `add_to_playlist{card_default_playlist: "present_songs"}`，服务端按固定名「推荐歌曲」找/建歌单（`sidecar/internal/api/mcp_agent.go:cardDefaultPlaylist`）。标题是模型写的文字，不能当成把歌塞进哪个歌单的指令；模型自己给的 `add_to_playlist` 仍要真实的 `playlistId`。
 - 成功后写回模型与对话：`ui/update-model-context`（`content` 文本 + `structuredContent`，如「用户在歌曲卡片上：存为歌单《夜跑》（2 首）」）与 `ui/message`（`{role: "user", content: [...]}` 的可见回执），让模型下一句知道发生了什么。宿主每次回调都会新起一个 stdio 会话（完整 initialize + tools/list），按钮适合一次性动作。
 - **安全**：卡片 HTML 不含任何用户数据——令牌、文件路径、会话内容都不进卡片；数据由宿主推送，卡片用 `textContent` 渲染，不拼 `innerHTML`。
 
+**回执不打包票（W2c）**：UI 那条路的回执原来是「已在客户端对话里向用户展示「…」N 首」，可服务端只是把结果交给了宿主，**看不到宿主画没画**。真机上出过：升级应用后 WorkBuddy 的 MCP Apps 目录里还没有 opentone（目录没刷新），卡片没画，模型照着回执告诉用户「清单卡已经摆出来了」。现在回执是：
+
+> 已把清单发给客户端渲染「写代码 BGM」7 首。卡片上的按钮由用户点击才执行，点击结果会作为新消息告诉你；你不需要再复述清单，也不要说卡片已经显示，除非用户在界面上看到了它。如果用户说没看到卡片，请让他检查客户端的 MCP Apps 支持，并在客户端里把 opentone 这个 MCP 服务重连一次以刷新 MCP Apps 目录，然后重新调用 present_songs。
+
+字段仍是 `shown` 与 `message`（不再有 `suggested_actions`：卡片上到底画了几个按钮服务端同样不知道；`dropped_actions` 照旧），`present_songs` 的 UI 版描述也写了这一点。窗口那条路（没有 UI 头）不变：它等的是窗口的回执。测试：`sidecar/internal/api/mcp_apps_test.go:TestMCPAppsCardReceiptDoesNotPromise`。
+
 **权限照旧生效（方案 B）**：卡片回调的是**现有工具**（`play`、`create_playlist`、`add_to_playlist`、`download_songs`），不另造权限旁路——Risk 标注、`tools.Decide` 的 `[mcp]` 开关判定、>10 首下载在窗口的确认、记名 `mcp:<客户端名>` 全部沿用，卡片只是又一个触发入口。服务端在 `present_songs` 组装卡片数据时同样按 D-47 的规则过滤（`sidecar/internal/api/tool_present.go:filterPresentActions`）：`allowWrite` 关 → `actions` 去掉写类、`permissions.write=false`（卡片隐藏播放全部/加入队列/存为歌单与写类建议按钮）；`allowDownload` 关 → 去掉 `download`、`permissions.download=false`；回执的 `dropped_actions` 与 `message` 照旧说明被隐去的按钮；清单本身照常展示。即使旧卡片硬发回调，`tools.Decide` 也会以 `permission_off` 拒绝。
+
+### 排错：升级 OpenTone 后卡片不出现
+
+**现象**：`present_songs` 调用成功、模型也拿到了回执，客户端对话里却没有卡片；工具照常能用（搜索、播放都正常）。
+
+**原因**：宿主把「哪个工具会画卡片」记在自己的 MCP Apps 目录里，这份目录是从 `tools/list` 的 `_meta.ui.resourceUri` 建的。**升级 OpenTone 后，宿主要在客户端里重连一次 MCP 服务，才会重新 `tools/list`，把带 `_meta.ui.resourceUri` 的工具重新登记进 MCP Apps 目录**。重连之前工具照常可调用（`tools/call` 不受影响），但结果不会被当作卡片渲染。
+
+**证据**：WorkBuddy 的 `~/.workbuddy/logs/mcp-apps-diag.log` 里出现
+
+```
+openHostApp.unknownApp ... prefixedToolName=mcp__opentone__present_songs
+```
+
+即宿主在自己的 MCP Apps 应用表里找不到 `opentone` 这个 app（本轮实测：更新前建立的目录没刷新）。
+
+**处理**：在客户端里把 `opentone` 这个 MCP 服务**重连一次**（WorkBuddy：侧栏「插件 → MCP 服务器」里把它关掉再打开，或重启客户端），宿主会重新 `tools/list` 并登记卡片，再让模型调一次 `present_songs` 即可。服务端不需要任何操作；`resources/read` 与 `_meta` 一直是对的。
+
+**给模型的兜底**：UI 那条路的回执不再说卡片已经显示（见上「回执不打包票」），用户在客户端里说「没看到卡片」时，模型会转述上面这个重连步骤。
 
 ## 代码地图
 

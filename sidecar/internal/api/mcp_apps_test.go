@@ -387,8 +387,30 @@ func TestMCPAppsPresentSongsCardVersusWindow(t *testing.T) {
 	if data["title"] != "夜跑" || data["note"] != "适合跑步" {
 		t.Fatalf("card meta = %v", data)
 	}
-	if acts, _ := data["actions"].([]any); len(acts) != 2 {
-		t.Fatalf("card actions = %v", data)
+	// One row, nothing twice: the suggested play and download are drawn, and the card's own save/add
+	// (which the model did not suggest) come after them.
+	var kinds []string
+	for _, raw := range data["actions"].([]any) {
+		kinds = append(kinds, raw.(map[string]any)["kind"].(string))
+	}
+	if strings.Join(kinds, ",") != "download" {
+		t.Fatalf("card actions = %v", data["actions"])
+	}
+	var builtins []string
+	for _, raw := range data["builtins"].([]any) {
+		builtins = append(builtins, raw.(map[string]any)["kind"].(string))
+	}
+	if strings.Join(builtins, ",") != "save_playlist,add_to_playlist" {
+		t.Fatalf("card builtins = %v", data["builtins"])
+	}
+	// The bare play suggestion was merged into the card's own 播放全部, so there is no second one.
+	if data["play_button"] != true {
+		t.Fatalf("the card's own 播放全部 is its play button: %v", data)
+	}
+	// A row click plays that one song: allowed here, gated by the write switch, and every song
+	// carries the song_ref the click calls play with.
+	if data["row_play"] != true {
+		t.Fatalf("row_play = %v", data["row_play"])
 	}
 	perms, _ := data["permissions"].(map[string]any)
 	if perms["write"] != true || perms["download"] != true {
@@ -405,12 +427,17 @@ func TestMCPAppsPresentSongsCardVersusWindow(t *testing.T) {
 	if err := json.Unmarshal([]byte(resultText(t, card)), &receipt); err != nil {
 		t.Fatal(err)
 	}
+	// The receipt never claims the card is on screen: the server only knows it handed the result to
+	// the host, and says so, with the way out when the host drew nothing.
 	msg, _ := receipt["message"].(string)
-	if receipt["shown"] != float64(1) || !strings.HasPrefix(msg, "已在客户端对话里向用户展示「夜跑」1 首") {
+	if receipt["shown"] != float64(1) || !strings.HasPrefix(msg, "已把清单发给客户端渲染「夜跑」1 首") {
 		t.Fatalf("receipt = %v", receipt)
 	}
-	if !strings.Contains(msg, "用户点击前不会执行") || receipt["suggested_actions"] != float64(2) {
-		t.Fatalf("receipt = %v", receipt)
+	if strings.Contains(msg, "已在客户端对话里向用户展示") || strings.Contains(msg, "已经显示") && !strings.Contains(msg, "不要说卡片已经显示") {
+		t.Fatalf("receipt overpromises: %v", receipt)
+	}
+	if !strings.Contains(msg, "把 opentone 这个 MCP 服务重连一次") || !strings.Contains(msg, "MCP Apps 目录") {
+		t.Fatalf("receipt lacks the reconnect hint: %v", receipt)
 	}
 
 	// The same server, now a client without the extension: present_songs is the B1 window card
@@ -464,9 +491,12 @@ func TestMCPAppsPresentSongsPermissions(t *testing.T) {
 		wantActions               []string
 		wantDropped               []string
 	}{
-		{"both on", true, true, []string{"save_playlist", "play", "queue", "download"}, nil},
-		{"write off", false, true, []string{"download"}, []string{"save_playlist", "play", "queue"}},
-		{"download off", true, false, []string{"save_playlist", "play", "queue"}, []string{"download"}},
+		// The order is the row's: the kept suggestions, then the card's own buttons. The bare play and
+		// queue are the card's own buttons, so they are not repeated after the named save.
+		{"both on", true, true, []string{"save_playlist", "download", "add_to_playlist"}, nil},
+		{"write off", false, true, []string{"download", "save_playlist", "add_to_playlist"}, []string{"save_playlist", "play", "queue"}},
+		{"download off", true, false, []string{"save_playlist", "add_to_playlist"}, []string{"download"}},
+		// With write off the card's own buttons are gone too: the list is all that is left.
 		{"both off", false, false, nil, []string{"save_playlist", "play", "queue", "download"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -493,9 +523,16 @@ func TestMCPAppsPresentSongsPermissions(t *testing.T) {
 			if perms["write"] != tc.allowWrite || perms["download"] != tc.allowDownload {
 				t.Fatalf("permissions = %v", data)
 			}
+			// The card's row, in order: what the switches let the model suggest, then the built-in
+			// buttons the model did not cover — each action once (bare play/queue are the card's own
+			// 播放全部 / 加入队列 and are not drawn again).
 			var got []string
 			list, _ := data["actions"].([]any)
 			for _, raw := range list {
+				got = append(got, raw.(map[string]any)["kind"].(string))
+			}
+			builtins, _ := data["builtins"].([]any)
+			for _, raw := range builtins {
 				got = append(got, raw.(map[string]any)["kind"].(string))
 			}
 			if strings.Join(got, ",") != strings.Join(tc.wantActions, ",") {
@@ -510,7 +547,7 @@ func TestMCPAppsPresentSongsPermissions(t *testing.T) {
 				t.Fatalf("dropped_actions = %v, want %v", dropped, tc.wantDropped)
 			}
 			msg, _ := receipt["message"].(string)
-			if !strings.Contains(msg, "已在客户端对话里向用户展示「夜跑」1 首") {
+			if !strings.Contains(msg, "已把清单发给客户端渲染「夜跑」1 首") {
 				t.Fatalf("receipt message = %q", msg)
 			}
 			if len(tc.wantDropped) > 0 && !strings.Contains(msg, "已按用户的设置隐去") {
@@ -705,5 +742,282 @@ func TestMCPAppsCardHTMLIsSelfContained(t *testing.T) {
 		if strings.Contains(html, banned) {
 			t.Fatalf("card html must not contain %q", banned)
 		}
+	}
+}
+
+// cardScript is the card's inline <script> body: what it does, read as text. The host iframe is not
+// part of this repo, so the card's behaviour is asserted on its script, like the protocol strings
+// above: a row is a real <button> (Tab reaches it, Enter/Space click it), a click plays that one
+// song through `play`, and nothing calls a tool before a click.
+func cardScript(t *testing.T) string {
+	t.Helper()
+	start := strings.Index(songsCardHTML, "<script>")
+	end := strings.LastIndex(songsCardHTML, "</script>")
+	if start < 0 || end < start {
+		t.Fatal("card html has no inline script")
+	}
+	return songsCardHTML[start:end]
+}
+
+func TestMCPAppsCardRowsPlayOneSong(t *testing.T) {
+	js := cardScript(t)
+	// A row is a button element with a click handler and an accessible name — keyboard reachable as
+	// a button (Tab, Enter, Space) without extra keydown code, which is how the card gets it right.
+	for _, want := range []string{
+		`var rowBtn = el("button", "row")`,
+		`rowBtn.type = "button"`,
+		`rowBtn.setAttribute("aria-label", "播放 " + name)`,
+		`rowBtn.addEventListener("click"`,
+		`runAction({ kind: "play" }, [song], { single: song.name || "", row: true })`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("card script lacks %q", want)
+		}
+	}
+	// The click plays exactly that song: one song_ref, mode now, through the play tool.
+	for _, want := range []string{
+		`call = { name: "play", args: { song_refs: refs, mode: "now" } }`,
+		`var refs = refsOf(songs);`,
+		`whenInit().then(function () {
+      return request("tools/call"`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("card script lacks %q", want)
+		}
+	}
+	// Only a user gesture: tools/call is sent from a click handler, never from the host message
+	// handlers (tool-result / init) — no autoplay, nothing runs on its own.
+	for _, handler := range []string{"ui/notifications/tool-result", "ui/notifications/host-context-changed", "ui/initialize"} {
+		i := strings.Index(js, handler)
+		if i < 0 {
+			t.Fatalf("card script lacks %s", handler)
+		}
+	}
+	// Every tools/call goes through runAction, and runAction is only called from click handlers.
+	body := js
+	calls := strings.Count(body, `request("tools/call"`)
+	if calls != 1 {
+		t.Fatalf("the card sends tools/call from %d places; it must be the one in runAction (user gestures only)", calls)
+	}
+	runStart := strings.Index(body, "function runAction(")
+	if runStart < 0 {
+		t.Fatal("no runAction")
+	}
+	callAt := strings.Index(body, `request("tools/call"`)
+	if callAt < runStart {
+		t.Fatal("tools/call is sent outside runAction")
+	}
+	// A row's play is the write switch, the same as 播放全部.
+	for _, want := range []string{
+		"function rowPlayable() {",
+		`return data && data.row_play !== false && allowed("play");`,
+		`rowBtn.disabled = true;
+        rowBtn.setAttribute("aria-disabled", "true");`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("card script lacks %q", want)
+		}
+	}
+}
+
+func TestMCPAppsCardButtonsAreMergedOneRow(t *testing.T) {
+	js := cardScript(t)
+	// One row built once (buttonsFor), from the server's merged `actions` + `builtins`.
+	for _, want := range []string{
+		"function buttonsFor()",
+		"var rowButtons = buttonsFor();",
+		`row.setAttribute("role", "group")`,
+		"if (data && Array.isArray(data.builtins)) builtins = data.builtins;",
+		"if (!OWN[kind] || covered[kind] || !allowed(kind)) continue;",
+		`if (kind === "play" && data && data.play_button === false) continue;`,
+		`row.appendChild(button(rowButtons[j].action, rowButtons[j].label, { primary: j === 0 }));`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("card script lacks %q", want)
+		}
+	}
+	// The card's own 加入歌单 names the playlist by a fixed key, never by the card's title.
+	for _, want := range []string{`{ card_default_playlist: data.actions_handle }`, "function builtinArgs()"} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("card script lacks %q", want)
+		}
+	}
+	// The old two-row behaviour is gone.
+	if strings.Contains(js, "DEFAULT_BUILTINS") || strings.Contains(js, `el("div", "sugg")`) {
+		t.Fatal("the card still draws a second, separate suggestion row")
+	}
+}
+
+// cardButtons is the merge rule: a named suggestion takes its built-in button's place, a bare
+// play/queue suggestion is the card's own button and is not repeated, download is only a suggestion.
+func TestCardButtonsMerge(t *testing.T) {
+	act := func(kind, name string) showAction { return showAction{Kind: kind, Name: name} }
+	kinds := func(list []showAction) string {
+		var out []string
+		for _, a := range list {
+			out = append(out, a.Kind)
+		}
+		return strings.Join(out, ",")
+	}
+	for _, tc := range []struct {
+		name         string
+		in           []showAction
+		ui, builtins string
+	}{
+		{"none", nil, "", ""},
+		// The screenshot: the card's 播放全部/加入队列/存为歌单 and the model's 存为歌单《…》/
+		// 播放这些歌/加入播放队列 under it — one row of two.
+		{"all three repeated",
+			[]showAction{act("save_playlist", "写代码 BGM"), act("play", ""), act("queue", "")},
+			"save_playlist", "add_to_playlist"},
+		// The model only suggested a bare play: that is the card's own 播放全部, so the card has no
+		// extra button of its own.
+		{"bare play only", []showAction{act("play", "")}, "", "save_playlist,add_to_playlist"},
+		{"bare queue only", []showAction{act("queue", "")}, "", "save_playlist,add_to_playlist"},
+		// Download has no built-in button: it is just an extra suggestion, drawn first.
+		{"download only", []showAction{act("download", "")}, "download", "save_playlist,add_to_playlist"},
+		{"save named", []showAction{act("save_playlist", "夜跑")}, "save_playlist", "add_to_playlist"},
+		{"add named", []showAction{act("add_to_playlist", "")}, "add_to_playlist", "save_playlist"},
+		{"everything", []showAction{act("download", ""), act("save_playlist", "夜跑"), act("add_to_playlist", "")},
+			"download,save_playlist,add_to_playlist", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ui, builtins := cardButtons(tc.in)
+			if got := kinds(ui); got != tc.ui {
+				t.Fatalf("ui actions = %q, want %q", got, tc.ui)
+			}
+			if got := kinds(builtins); got != tc.builtins {
+				t.Fatalf("builtins = %q, want %q", got, tc.builtins)
+			}
+			// Never the same action on both sides: one row, nothing twice.
+			for _, a := range ui {
+				for _, b := range builtins {
+					if a.Kind == b.Kind && !namedSuggestion(a) {
+						t.Fatalf("%s drawn twice (%+v / %+v)", a.Kind, ui, builtins)
+					}
+				}
+			}
+		})
+	}
+}
+
+// A row click plays that one song: the card calls the existing `play` tool with that row's song_ref
+// (mode now), so the write switch, the window dispatch and the mcp:<client> attribution are the
+// same as a click on 播放全部 — and the same as an agent calling play itself.
+func TestMCPAppsRowPlayCallsPlayWithOneSong(t *testing.T) {
+	srv := toolServer(t, t.TempDir())
+	enableDownloadMCP(t, srv, true)
+	srv.rememberClient("WorkBuddy", "5.12.3")
+	first := seedRef(srv, "q1", true)
+	second := seedRef(srv, "q2", true)
+	mcpInitAs(t, srv, true)
+	card := mcpToolCall(t, srv, true, "present_songs", map[string]any{
+		"song_refs": []any{first, second}, "title": "夜跑",
+	})
+	data := card["structuredContent"].(map[string]any)
+	if data["row_play"] != true {
+		t.Fatalf("a card with 播放全部 must offer the per-row play too: %v", data)
+	}
+	var refs []any
+	for _, raw := range data["songs"].([]any) {
+		refs = append(refs, raw.(map[string]any)["song_ref"])
+	}
+	if len(refs) != 2 {
+		t.Fatalf("songs = %v", data["songs"])
+	}
+	sub := srv.agentHub.Subscribe()
+	defer srv.agentHub.Unsubscribe(sub)
+	for i, ref := range refs {
+		cmdCh := collectWindow(srv, sub.C, `{"mode":"now","count":1}`)
+		// What the card sends for a click on row i: play, that one song_ref, mode now.
+		played := mcpToolCall(t, srv, true, "play", map[string]any{"song_refs": []any{ref}, "mode": "now"})
+		if played["isError"] == true {
+			t.Fatalf("row %d play = %v", i, played)
+		}
+		var cmd struct {
+			ID   string `json:"id"`
+			Op   string `json:"op"`
+			By   string `json:"by"`
+			Args map[string]any
+		}
+		if err := json.Unmarshal(<-cmdCh, &cmd); err != nil || cmd.Op != "player.play" || cmd.By != "mcp:WorkBuddy" {
+			t.Fatalf("row %d command op=%q by=%q err=%v", i, cmd.Op, cmd.By, err)
+		}
+		songs, _ := cmd.Args["songs"].([]any)
+		if len(songs) != 1 {
+			t.Fatalf("row %d played %d songs, want just that one", i, len(songs))
+		}
+		if id, _ := songs[0].(map[string]any)["id"].(string); (i == 0 && id != "q1") || (i == 1 && id != "q2") {
+			t.Fatalf("row %d played %q", i, id)
+		}
+	}
+}
+
+// With the write switch off, single-row play is gone exactly like 播放全部: the card says so
+// (row_play false, which is also what it draws from), and the tool refuses a stale card's call.
+func TestMCPAppsRowPlayFollowsWriteSwitch(t *testing.T) {
+	srv := toolServer(t, t.TempDir())
+	rr := gateDo(t, srv, http.MethodPut, "/api/config", map[string]any{"mcp": map[string]any{
+		"enabled": true, "allowWrite": false, "allowDownload": true,
+	}})
+	if rr.Code != 200 {
+		t.Fatalf("config %d %s", rr.Code, rr.Body.String())
+	}
+	ref := seedRef(srv, "q1", true)
+	mcpInitAs(t, srv, true)
+	card := mcpToolCall(t, srv, true, "present_songs", map[string]any{"song_refs": []any{ref}})
+	data := card["structuredContent"].(map[string]any)
+	perms, _ := data["permissions"].(map[string]any)
+	if data["row_play"] != false || data["play_button"] != false || perms["write"] != false {
+		t.Fatalf("write off must take the row play with it: %v", data)
+	}
+	// A card rendered before the switch flipped still can send the call; the gate refuses it.
+	played := mcpToolCall(t, srv, true, "play", map[string]any{"song_refs": []any{ref}, "mode": "now"})
+	if played["isError"] != true || !strings.Contains(resultText(t, played), tools.TextWriteOff) {
+		t.Fatalf("row play with write off = %v", played)
+	}
+}
+
+// The card receipt does not promise the card is on screen, and repeats the reconnect hint, so a
+// model that is asked 「没看到卡片」 knows what to tell the user (a real host drew nothing while
+// its MCP Apps catalog still lacked opentone).
+func TestMCPAppsCardReceiptDoesNotPromise(t *testing.T) {
+	srv := toolServer(t, t.TempDir())
+	enableDownloadMCP(t, srv, true)
+	ref := seedRef(srv, "q1", true)
+	mcpInitAs(t, srv, true)
+	card := mcpToolCall(t, srv, true, "present_songs", map[string]any{
+		"song_refs": []any{ref}, "title": "夜跑", "actions": []any{map[string]any{"kind": "download"}},
+	})
+	var receipt map[string]any
+	if err := json.Unmarshal([]byte(resultText(t, card)), &receipt); err != nil {
+		t.Fatal(err)
+	}
+	msg, _ := receipt["message"].(string)
+	for _, want := range []string{
+		"已把清单发给客户端渲染「夜跑」1 首",
+		"卡片上的按钮由用户点击才执行",
+		"把 opentone 这个 MCP 服务重连一次",
+		"MCP Apps 目录",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("receipt %q lacks %q", msg, want)
+		}
+	}
+	for _, banned := range []string{"已在客户端对话里向用户展示", "已向用户展示", "卡片已经显示出来"} {
+		if strings.Contains(msg, banned) {
+			t.Fatalf("receipt %q still promises the card is shown (%q)", msg, banned)
+		}
+	}
+	// The hint is the same text the non-UI window receipt does not carry: that path really did wait
+	// for the window's answer, and its receipt stays what it was.
+	sub := srv.agentHub.Subscribe()
+	defer srv.agentHub.Unsubscribe(sub)
+	cmdCh := collectWindow(srv, sub.C, `{"presented":true}`)
+	win := mcpToolCall(t, srv, false, "present_songs", map[string]any{"song_refs": []any{ref}, "title": "夜跑"})
+	<-cmdCh
+	winMsg, _ := win["structuredContent"].(map[string]any)["message"].(string)
+	if !strings.HasPrefix(winMsg, "已在 OpenTone 窗口向用户展示「夜跑」1 首") || strings.Contains(winMsg, "重连") {
+		t.Fatalf("window receipt %q", winMsg)
 	}
 }

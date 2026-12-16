@@ -94,13 +94,18 @@ func TestShowSongsArgs(t *testing.T) {
 	if terr != nil {
 		t.Fatal(terr)
 	}
+	// No suggestions: the receipt is the one it always was (the card's own buttons are the card's
+	// business, not something the model suggested).
 	model := tools.ForModel(res).(map[string]any)
-	if model["shown"] != 50 || model["message"] != "已向用户展示「适合 写代码」50 首" {
+	if model["shown"] != 50 || model["message"] != "已向用户展示「适合 写代码」50 首" || model["suggested_actions"] != nil {
 		t.Fatalf("model %v", model)
 	}
 	ui := tools.ForUI(res).(showSongsUI)
 	if len(ui.Songs) != 50 || len(ui.Refs) != 50 || ui.Title != "适合 写代码" || ui.Note != "安静一点" || ui.Songs[0].ID != "m0" {
 		t.Fatalf("ui %+v", ui.Title)
+	}
+	if ui.Actions != nil || len(ui.Builtins) != 0 {
+		t.Fatalf("no suggestions, no builtins: %+v / %+v", ui.Actions, ui.Builtins)
 	}
 	res, _ = call(map[string]any{"song_refs": []any{ref}})
 	if m := tools.ForModel(res).(map[string]any); m["message"] != "已向用户展示 1 首" {
@@ -135,6 +140,7 @@ func TestAgentShowSongsReceiptAndUI(t *testing.T) {
 	}
 	reqs := e.model.requests()
 	txt := lastToolText(reqs[2])
+	// The model suggested no buttons, so the receipt does not pretend it did.
 	if txt != `{"message":"已向用户展示「给你的晴天」1 首","shown":1}` {
 		t.Fatalf("model saw %q", txt)
 	}

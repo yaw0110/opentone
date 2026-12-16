@@ -288,11 +288,41 @@ content-type: application/json; charset=utf-8
       }
     },
     {
-      "description": "往歌单里加歌，已有的会跳过。playlist_id 来自 list_my_playlists，歌曲必须先搜索拿到 song_ref。",
+      "description": "往歌单里加歌，已有的会跳过。playlist_id 来自 list_my_playlists，歌曲必须先搜索拿到 song_ref。卡片自带的加入歌单按钮会传 card_default_playlist。",
       "name": "add_to_playlist",
       "risk": "write",
       "schema": {
         "properties": {
+          "builtins": {
+            "description": "卡片自带的按钮（builtins）。调用时原样带上 present_songs / show_songs 返回的 builtins，卡片靠它显示按钮；不要自己编。只由卡片在用户点击时传入，模型调用时省略。",
+            "items": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "save_playlist",
+                    "add_to_playlist",
+                    "play",
+                    "queue",
+                    "download"
+                  ],
+                  "type": "string"
+                },
+                "name": {
+                  "description": "save_playlist 的歌单名（卡片自带的存为歌单用固定名）",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "card_default_playlist": {
+            "description": "要加入的歌单：自己的歌单 id（来自 list_my_playlists），或卡片自带的加入歌单按钮传来的 card_default_playlist",
+            "type": "string"
+          },
           "playlist_id": {
             "description": "歌单 id，来自 list_my_playlists",
             "type": "string"
@@ -306,7 +336,6 @@ content-type: application/json; charset=utf-8
           }
         },
         "required": [
-          "playlist_id",
           "song_refs"
         ],
         "type": "object"
@@ -407,6 +436,32 @@ content-type: application/json; charset=utf-8
       "risk": "write",
       "schema": {
         "properties": {
+          "builtins": {
+            "description": "卡片自带的按钮（builtins）。调用时原样带上 present_songs / show_songs 返回的 builtins，卡片靠它显示按钮；不要自己编。只由卡片在用户点击时传入，模型调用时省略。",
+            "items": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "save_playlist",
+                    "add_to_playlist",
+                    "play",
+                    "queue",
+                    "download"
+                  ],
+                  "type": "string"
+                },
+                "name": {
+                  "description": "save_playlist 的歌单名（卡片自带的存为歌单用固定名）",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "mode": {
             "description": "now、next 或 append",
             "enum": [

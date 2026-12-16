@@ -7,6 +7,12 @@ export interface PresentInput {
   title?: string;
   note?: string;
   actions?: unknown;
+  /** The card's own buttons the model's suggestions did not cover (the server merged both). */
+  builtins?: unknown;
+  /** present_songs' own card: its 存为歌单 / 加入歌单 buttons use a fixed playlist name. */
+  actions_handle?: unknown;
+  /** false: a suggestion already plays the songs, so no extra 播放全部. */
+  play_button?: unknown;
 }
 
 /** What the window keeps while the card is on screen: no conversation, no step, no session. */

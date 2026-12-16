@@ -136,6 +136,7 @@ sequenceDiagram
 
 - **不碰会话**：`present_songs` 不发 `session`，前端 `songs.present` 只写 present store，`SongsCard` 在呈现模式下不读 `chat.notes` 也不调 `chat.recordNote`，呈现没有 note；`list_sessions` / `read_session` / `show_songs` 仍是 app 专属。规则 4 「不得读用户的对话」不变，只放开「呈现」。
 - **建议按钮受 `[mcp]` 开关约束**（`sidecar/internal/api/tool_present.go:filterPresentActions`）：`present_songs` 本身是 `RiskRead`，`tools.Decide` 不会拦它，所以组装卡片前按调用者的开关过滤 `actions`——`allowWrite` 关 → 去掉 `save_playlist`、`add_to_playlist`、`play`、`queue`；`allowDownload` 关 → 去掉 `download`。**调用不会失败**：清单本身是只读的，照常投到窗口，只是被禁的按钮不在载荷里（过滤在校验之前，被禁的 `add_to_playlist` 指向已删歌单也不会让整次调用失败）。回执多带 `dropped_actions`（如 `["download"]`），`message` 写明「下载按钮已按用户的设置隐去」。`show_songs`（app 来源）不看这两个开关，行为不变；前端不知道开关，不负责隐藏。
+- **一排按钮、同一个动作只出现一次**（W2c，`sidecar/internal/api/tool_show.go:cardButtons`）：模型具名的建议（带歌单名的 `save_playlist`、`add_to_playlist`）顶掉卡片自带的「存为歌单」「加入歌单」，光秃秃的 `play` / `queue` 就是卡片自带的「播放全部」「加入队列」，`download` 是纯建议；`show_songs` 的界面结果里因此多了 `builtins`（模型没顶掉的卡片自带按钮）与 `actions_handle`（"show_songs"），回执的 `suggested_actions` 数的是这一排实际的按钮数。`present_songs` 同理，卡片数据里另有 `play_button`（是否还要补「播放全部」）、`row_play`（每行可点播这一首，跟 `allowWrite` 走）与 `actions_handle: "present_songs"`。详见 [mcp-cli.md](mcp-cli.md)「MCP Apps」。
 - **按钮仍是用户的**：卡片按钮走同一份 `runCardAction`（`app/src/utils/cardActions.ts`），用户点了才执行，不经过模型审批；下载 >10 首照旧 `askConfirm`。点击写入的歌单/加歌行记 `by`（`mcp:<客户端名>` / `cli`，经 `lib.as` 带 `X-OpenTone-Actor`），与 `show_songs`（记 `user`）的记名不同，理由见 [records-traceability.md](records-traceability.md)。
 - **播放分组**：卡片上的播放 / 加入队列进 `externalOrigin(source)` 组，不归任何会话。
 

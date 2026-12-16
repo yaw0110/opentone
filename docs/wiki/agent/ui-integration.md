@@ -103,12 +103,12 @@ flowchart LR
 
 ### 歌曲卡片与建议操作
 
-- `show_songs` 的结果画成 `app/src/components/agent/SongsCard.vue`：标题、说明、前 10 首（可展开）、固定的「播放全部 / 加入队列 / 存为歌单」。若带 `actions`，标题栏下另起一行显示为主按钮并带「建议」小标，此时「播放全部」降为普通按钮。
+- `show_songs` 的结果画成 `app/src/components/agent/SongsCard.vue`：标题、说明、前 10 首（可展开）、标题栏里固定的「播放全部 / 加入队列 / 存为歌单」。若带 `actions`，标题栏下另起一行显示为主按钮并带「建议」小标，此时「播放全部」降为普通按钮（应用内这张卡保持这个样子）。列表行沿用 `SongList` 的手势：手机宽度点一下播、桌面双击播。
 - 点击由 `runCardAction`（`app/src/utils/cardActions.ts`）执行，复用现有逻辑（`saveAsPlaylist`、`lib.addSong`、`playAll`、`appendToQueue`、`downloads.enqueue`），行记 `user`，**不碰审批**。下载多于 10 首先 `askConfirm`。
 - 执行后返回 `{text, data}`，由 `chat.recordNote` 先在本地追加、再 `POST …/notes`（失败时 toast「没能把这一步告诉助手，它之后可能不知道」，但卡片状态保留）。
 - 按钮的完成态读 `chat.notes`（`cardNote`、`savedPlaylistOf`）：「已存为歌单《X》」「已加入《通勤》」点开跳音乐区的该歌单，「已加入下载」禁用；播放 / 队列可重复点。歌单被删后「已存为歌单」自动恢复成「存为歌单」。
 - 播放与队列带 `origin`（会话分组），歌曲按来源分组进播放队列（见 `business/queue.md`）。
-- **外部来源的呈现卡（B1）**：`present_songs` 的 `songs.present` 命令把歌放进独立的 `app/src/stores/present.ts`，由 `app/src/components/PresentCard.vue` 用**同一个 `SongsCard`**（传 `present` 而不是 `step`）画在窗口右下角，App 与 Agent 两种模式都看得到，标题写「来自 外部 agent · <客户端名>」或「来自 命令行」，带关闭按钮。呈现模式不读 `chat.notes`、不调 `chat.recordNote`；按钮仍走 `runCardAction`，完成态存在组件本地，歌单行记 `by`（`mcp:<客户端名>` / `cli`），播放/队列进 `externalOrigin` 组。
+- **外部来源的呈现卡（B1）**：`present_songs` 的 `songs.present` 命令把歌放进独立的 `app/src/stores/present.ts`，由 `app/src/components/PresentCard.vue` 用**同一个 `SongsCard`**（传 `present` 而不是 `step`）画在窗口右下角，App 与 Agent 两种模式都看得到，标题写「来自 外部 agent · <客户端名>」或「来自 命令行」，带关闭按钮。呈现模式不读 `chat.notes`、不调 `chat.recordNote`；按钮仍走 `runCardAction`，完成态存在组件本地，歌单行记 `by`（`mcp:<客户端名>` / `cli`），播放/队列进 `externalOrigin` 组。**按钮只有一排**：服务端（`cardButtons`）已经用模型具名的建议顶掉了卡片自带的「存为歌单」「加入歌单」，窗口只画 `actions`（模型给的，排在前、主按钮）+ `builtins`（卡片自带、模型没顶掉的），`play_button: false` 时不再补「播放全部」；载荷里没有 `builtins` 的老卡照旧画自己的三个。呈现卡自带的「存为歌单」用固定名「推荐歌曲」（`CARD_PLAYLIST_NAME`，载荷带 `actions_handle: "present_songs"` 时），不拿模型写的标题当歌单名。
 
 ### 输入框、待发送与「继续」
 

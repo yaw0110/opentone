@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import type { Song } from "../api";
-import { showcaseOfPresented } from "./showcase";
+import { CARD_PLAYLIST_NAME, showcaseOfPresented } from "./showcase";
 import { presentOriginLabel } from "./present";
 import { runCardAction, type CardActionDeps } from "./cardActions";
 import { usePresentStore } from "../stores/present";
@@ -34,6 +34,26 @@ describe("presented song card (B1)", () => {
     });
     // no title falls back like show_songs does; a card with no songs is still a card (empty state)
     expect(showcaseOfPresented({ songs: [] })).toEqual({ state: "ok", title: "推荐歌曲", note: "", songs: [], actions: [] });
+  });
+
+  it("carries the server's merged row: builtins, the fixed playlist name and no extra 播放全部", () => {
+    const c = showcaseOfPresented({
+      title: "写代码 BGM",
+      songs: [song("1")],
+      actions: [{ kind: "save_playlist", name: "写代码 BGM" }],
+      builtins: [{ kind: "add_to_playlist" }],
+      actions_handle: "present_songs",
+      play_button: false,
+    });
+    expect(c.builtins).toEqual([{ kind: "add_to_playlist" }]);
+    expect(c.actionsHandle).toBe("present_songs");
+    expect(c.playButton).toBe(false);
+    // The window's own 存为歌单 then names a fixed playlist, never the model's title.
+    expect(CARD_PLAYLIST_NAME).toBe("推荐歌曲");
+    // An older payload has no builtins / play_button: the card keeps its own three.
+    const old = showcaseOfPresented({ songs: [song("1")], actions: [{ kind: "play" }] });
+    expect(old.builtins).toBeUndefined();
+    expect(old.playButton).toBeUndefined();
   });
 
   it("names who put the card on the screen", () => {
