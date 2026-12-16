@@ -24,9 +24,24 @@
 
 **给模型的歌曲一律精简**（D1：每首只有 `song_ref/name/artist/album/duration/platform`，空的专辑、0 时长省略；`playable` 只在不可播放时出现（`false`）；不给 `vip`。`search_songs`、`find_songs`、榜单 / 歌单 / 专辑 / 我的歌单 / 最近播放都如此，列表最多 50 首并给 `total`，截断时给 `note`。界面那份是完整的（与 D1 之前相同）。MCP 与命令行拿到的也是精简的那份，这是有意的输出变更。
 
+## 幂等键（D-50）
+
+**写类工具**（下表风险列带「幂等」的 13 个：`create_playlist`、`add_to_playlist`、`remove_from_playlist`、`reorder_playlist`、`rename_playlist`、`delete_playlist`、`play`、`playback_control`、`download_songs`、`retry_download`、`install_plugin`、`set_plugin_enabled`、`uninstall_plugin`）的入参多一个可选的 `idempotency_key`：
+
+- 类型 string，**1–64 个可见 ASCII 字符**（0x21–0x7E，不含空格）；超长或含其它字符是 `invalid_args`。空字符串视同没给。
+- sidecar 按 **（来源, 工具名, key）** 记住第一次的结果，**10 分钟**内同一个 key 的重复调用**不再执行**，直接返回第一次的结果，并在结果对象里加 `replayed: true`（结果不是对象时包成 `{"replayed": true, "result": …}`）。
+- 第一次的**失败**也算那个 key 的第一次结果（它可能已经改动了东西），重复调用原样返回同一个错误，不再执行。参数校验、权限档这类**没进到工具**的失败不占 key：改正参数后带同一个 key 再调仍会执行。
+- 同一个 key 的两个请求**同时**进来也只执行一次：后到的等前一个跑完，拿同一个结果。
+- **一个 key 只配一组参数**：第一次调用时 sidecar 记住参数的指纹（规范化 JSON 的 SHA-256，只存哈希，不存歌单名、搜索词这些原文）。10 分钟内同一个 key 换了参数再来，**不执行、也不重放**，返回 `idempotency_conflict`，提示「换一个新的 key，或者用与上次完全相同的参数重试」；第一次的结果不受影响，参数一致的重试仍然拿得到。指纹对**对象键的顺序不敏感**（`{"a":1,"b":2}` 与 `{"b":2,"a":1}` 是同一组参数），对**数组顺序敏感**（`song_refs` 换个顺序算另一组参数）；`1` 与 `1.0`、`"a":1` 与 `"a":1.0` 这类数值写法算同一个数。这条防的是外部调用方把上一次的 key 复制到新调用上——没有它，第二次会被静默吞掉，用户以为建了两个歌单其实只有一个。
+- 并发时窗口命令按（key, op, 参数）去重，不会给窗口发两条命令。
+- 表只在内存里，上限 1024 个 key，过期的在每次带 key 的调用时清掉；sidecar 重启后视为没执行过。
+- **不带 key 时行为与以前完全一样**（不记、不查、不重放）。
+
+应用内对话也用这套，但 key 一律由运行时给：`conv-<会话 id>-<名字与参数摘要>`——key 本身已经含参数摘要，所以同一个会话里不同参数不可能撞上 `idempotency_conflict`。给模型的工具清单里**没有** `idempotency_key`，模型给的会被覆盖，所以同一回合里两次同参数的调用是同一操作，不会被模型起的 key 串在一起；窗口也不会把超时的那条命令再执行一遍。要「再播一遍」放在下一轮说，那是另一次操作。外部来源（mcp / cli）照常自己带 key，见上。
+
 ## 工具
 
-参数后带 `?` 的可省略。列表类结果超过上限时带 `total` 与 `note`。歌曲一律带 `song_ref`（`s_` + 12 位），写类工具只收 `song_ref`。
+参数后带 `?` 的可省略。列表类结果超过上限时带 `total` 与 `note`。歌曲一律带 `song_ref`（`s_` + 12 位），写类工具只收 `song_ref`。外部来源的写类工具都可带 `idempotency_key`?（见上节；应用内对话的清单里没有这个参数，运行时自己给）。同 key 换参数是 `idempotency_conflict`。
 
 | 工具 | 风险 | 参数 | 返回要点 | 常见错误码 |
 |---|---|---|---|---|
@@ -44,26 +59,30 @@
 | `get_my_playlist` | read | `playlist_id` | `id/name/sort/songs[]/total`（`sort`：default/added/name/artist/duration；非 default 时歌曲按该方式排序）；给模型最多 50 首（界面最多 100 首）；另带 `created_by` / `updated_by`（谁建的、谁最近改的：会话 id、`user`、`system`、`cli`、`mcp:<客户端>`；是会话时附 `*_title`），歌曲上与歌单创建者不同时带 `added_by`（H1b） | `not_found` `internal` |
 | `get_recent_plays` | read | `limit`?（默认 20，最多 100） | `plays[]`：`song/playedAt/plays`，给模型最多 50 条（超出时 `total`、`note`） | `internal` |
 | `list_downloads` | read | `status`?：queued/running/done/error | `downloads[]`：`id/status/stage/progress/song/format/file`（只有文件名）；失败时 `errorCode` 与中文 `error` | `invalid_args` |
-| `create_playlist` | write | `name`，`song_refs`? | 窗口回执：新歌单 `id/name/added`（`name` 为实际名称，重名会自动加「 2」「 3」） | `ref_expired` `ui_offline` `ui_timeout` `rejected` |
-| `add_to_playlist` | write | `playlist_id`，`song_refs` | 窗口回执（已有的跳过） | 同上 |
-| `remove_from_playlist` | destructive | `playlist_id`，`song_refs` | 窗口回执；窗口有撤销 | 同上 |
-| `reorder_playlist` | write | `playlist_id`，`song_refs` | 窗口回执；非默认排序时 `note` 提示切回默认顺序 | 同上 |
-| `rename_playlist` | write | `playlist_id`，`name` | 窗口回执：`name` 为实际名称，撞名时自动加编号 | `ui_offline` `ui_timeout` `rejected` |
-| `delete_playlist` | destructive | `playlist_id` | 窗口里确认，60 秒不操作视为拒绝；默认歌单不能删 | 同上 |
-| `play` | write | `song_refs`，`mode`：now/next/append | 窗口回执；不能播时仍走换源与试用提示 | `ref_expired` `ui_offline` … |
-| `playback_control` | write | `action`：pause/resume/next/previous | 窗口回执 | `ui_offline` `ui_timeout` |
+| `create_playlist` | write · 幂等 | `name`，`song_refs`? | 窗口回执：新歌单 `id/name/added`（`name` 为实际名称，重名会自动加「 2」「 3」） | `ref_expired` `ui_offline` `ui_timeout` `rejected` |
+| `add_to_playlist` | write · 幂等 | `playlist_id`，`song_refs` | 窗口回执（已有的跳过） | 同上 |
+| `remove_from_playlist` | destructive · 幂等 | `playlist_id`，`song_refs` | 窗口回执；窗口有撤销 | 同上 |
+| `reorder_playlist` | write · 幂等 | `playlist_id`，`song_refs` | 窗口回执；非默认排序时 `note` 提示切回默认顺序 | 同上 |
+| `rename_playlist` | write · 幂等 | `playlist_id`，`name` | 窗口回执：`name` 为实际名称，撞名时自动加编号 | `ui_offline` `ui_timeout` `rejected` |
+| `delete_playlist` | destructive · 幂等 | `playlist_id` | 窗口里确认，60 秒不操作视为拒绝；默认歌单不能删 | 同上 |
+| `play` | write · 幂等 | `song_refs`，`mode`：now/next/append | 窗口回执；不能播时仍走换源与试用提示 | `ref_expired` `ui_offline` … |
+| `playback_control` | write · 幂等 | `action`：pause/resume/next/previous | 窗口回执 | `ui_offline` `ui_timeout` |
 | `get_now_playing` | read（write 档） | — | `song`、是否在播、进度、`queue` 前 10 首（都带 `song_ref`） | `ui_offline` `ui_timeout` |
 | `download_songs` | download | `song_refs`（最多 100） | `results[]`：`song_ref/name/status/id/message`，`status` 为 `queued`/`exists`/`mapping_required`/`error`；超过 10 首先在窗口确认 | `too_many` `rate_limited` `ref_expired` `ui_offline` `rejected` |
 | `retry_download` | download | `task_id`（来自 `list_downloads`） | `id` | `not_found` `invalid_state`（只能重试失败或中断的） |
 | `present_songs`（只有 mcp / cli） | read | `song_refs`（1–50，重复的只算一次），`title`?，`note`?，`actions`?（最多 4 个建议操作，同 `show_songs`；按调用来源的 `[mcp]` 开关过滤，`allowWrite` 关去掉 `save_playlist`/`add_to_playlist`/`play`/`queue`，`allowDownload` 关去掉 `download`） | **请求没有 UI 能力头 `X-OpenTone-MCP-UI: 1`**（没声明 MCP Apps UI 扩展的客户端如 Claude Code，以及直接打 `/mcp` 不经 stdio 桥的宿主；头由桥按会话加）：经窗口下发 `songs.present`，窗口用与 `show_songs` 同款的清单卡呈现（不读写任何会话；被开关禁掉的按钮不下发，清单照常下发）；窗口回执后返回模型：`shown/message`（「已在 OpenTone 窗口向用户展示「…」N 首」；带建议操作时句尾加「，并展示了 N 个建议操作，用户点击前不会执行」，另有 `suggested_actions`；有按钮被隐去时多 `dropped_actions`（如 `["download"]`），句尾加「，下载按钮已按用户的设置隐去」）。**带 UI 能力头的会话**（声明了 UI 扩展的客户端经桥转发，如 WorkBuddy 5.12.3）：不投窗口，`structuredContent` 是卡片数据（`songs[]` 每首带 `song_ref`、`title`、`note`、过滤后的 `actions[]`、做过一轮去重合并的 `builtins[]`、`play_button`、`row_play`、`actions_handle: "present_songs"`、`permissions{write,download}`），`content` 是回执（「已把清单发给客户端渲染「…」N 首」，**不打包票说卡片已经显示**——服务端只把结果交给了宿主；句尾附一句提示：点按钮才执行、结果会作为新消息回来、用户说没看到就让他**在客户端里把 opentone 这个 MCP 服务重连一次以刷新 MCP Apps 目录**后再试），`_meta` 同时带 `ui.resourceUri` 与 `ui/resourceUri`，卡片在客户端对话里画（见 [wiki agent/mcp-cli.md](wiki/agent/mcp-cli.md)「MCP Apps」）。两条路卡片上的按钮都由用户点击才执行、回调现有工具（`play`/`create_playlist`/`add_to_playlist`/`download_songs`），写入的歌单行记 `mcp:<客户端名>` / `cli`，下载仍受「>10 首先确认」约束；**卡片上点某一行**只调 `play`（`mode: now`，只传这一首的 `song_ref`），`allowWrite` 关掉时与「播放全部」一起不可用 | `invalid_args` `too_many` `ref_expired` `not_found` `ui_offline` `ui_timeout` `rejected`（`ui_offline`/`ui_timeout`/`rejected` 只在窗口卡那条路） |
 | `show_songs`（只有 app） | read | `song_refs`（1–50，重复的只算一次），`title`?，`note`?，`actions`?（最多 4 个建议操作，见下） | 模型：`shown/message`（「已向用户展示「…」8 首」；带建议操作时句尾加「，并展示了 N 个建议操作，用户点击前不会执行」，另有 `suggested_actions`）；界面：`title/note/song_refs/songs[]`（整首歌，重开会话仍能显示）与校验过的 `actions[]`，有具名建议时另有 `builtins[]`（模型没顶掉的卡片自带按钮）与 `actions_handle: "show_songs"` | `invalid_args` `too_many` `ref_expired` `not_found`（`add_to_playlist` 的歌单不存在） |
+| `download_songs` | download · 幂等 | `song_refs`（最多 100） | `results[]`：`song_ref/name/status/id/message`，`status` 为 `queued`/`exists`/`mapping_required`/`error`；超过 10 首先在窗口确认 | `too_many` `rate_limited` `ref_expired` `ui_offline` `rejected` |
+| `retry_download` | download · 幂等 | `task_id`（来自 `list_downloads`） | `id` | `not_found` `invalid_state`（只能重试失败或中断的） |
+| `present_songs`（只有 mcp / cli） | read | `song_refs`（1–50，重复的只算一次），`title`?，`note`?，`actions`?（最多 4 个建议操作，同 `show_songs`；按调用来源的 `[mcp]` 开关过滤，`allowWrite` 关去掉 `save_playlist`/`add_to_playlist`/`play`/`queue`，`allowDownload` 关去掉 `download`） | 经窗口下发 `songs.present`，窗口用与 `show_songs` 同款的清单卡呈现（不读写任何会话；被开关禁掉的按钮不下发，清单照常下发）；窗口回执后返回模型：`shown/message`（「已在 OpenTone 窗口向用户展示「…」N 首」；带建议操作时句尾加「，并展示了 N 个建议操作，用户点击前不会执行」，另有 `suggested_actions`；有按钮被隐去时多 `dropped_actions`（如 `["download"]`），句尾加「，下载按钮已按用户的设置隐去」）。卡片按钮仍由用户点击才执行，点击写入的歌单行记 `mcp:<客户端名>` / `cli`，下载仍受「>10 首先确认」约束 | `invalid_args` `too_many` `ref_expired` `not_found` `ui_offline` `ui_timeout` `rejected` |
+| `show_songs`（只有 app） | read | `song_refs`（1–50，重复的只算一次），`title`?，`note`?，`actions`?（最多 4 个建议操作，见下） | 模型：`shown/message`（「已向用户展示「…」8 首」；带建议操作时句尾加「，并展示了 N 个建议操作，用户点击前不会执行」，另有 `suggested_actions`）；界面：`title/note/song_refs/songs[]`（整首歌，重开会话仍能显示）与校验过的 `actions[]` | `invalid_args` `too_many` `ref_expired` `not_found`（`add_to_playlist` 的歌单不存在） |
 | `list_sessions`（只有 app） | read | `query`?（空格分隔的词，都要出现在标题或用户/助手说的话里，不分大小写；工具参数与结果不算），`since`?（`2026-12-01` 这样的日期，或最近多少天如 `7`、`7d`），`limit`?（默认 20，最多 50） | `sessions[]`：`id/title/created/updated`（`2006-01-02 15:04` 本地时间）、`preview`（用户的第一句，最长 50 字；与标题相同时省略）、带 `query` 时 `match`（命中处前后各取一小段，如「用户：…跑步用的歌单…」，只在标题命中时为「标题匹配」）；最近更新的在前；没有结果时 `note`。**不含当前会话与已软删的会话** | `invalid_args`（`since` 格式不对）`internal` |
 | `read_session`（只有 app） | read | `session_id`，`from`?（起始消息序号 seq，默认 0 = 从头），`limit`?（默认 40，最多 100） | `session_id/title/created/updated/total/from/messages[]`，还有时 `next_from`（下一次的 `from`）。每条 `{seq, role, …}`：`user` 的 `text`（≤600 字）与 `at`；`assistant` 的 `text`（≤800 字）与 `tool_calls[]{name,args}`（参数摘要，`song_refs` 只写个数）、`model`、`failed`、`reason`；`tool` 的 `name`、`ok`、一行 `result`（`summarize()` 的摘要，去掉会过期的 song_ref、保留歌名；摘要不出内容的短结果给原文开头；`show_songs` 给展示的前 10 首歌名；≤360 字）、`approval`（只在被拒绝/超时时）、`cancelled`。**隐藏记录照常返回**并标明：界面动作 `hidden: true, kind: "card_action"` 或 `"undo"`，运行时自己写的收尾提示 `kind: "hint"`，压缩摘要 `role: "compaction", kind: "compaction"`（原消息仍都在）；插话有 `queued: true`。一次返回的文字总量有上限（约 12000 字），超出时提前结束并给 `next_from`。读当前会话允许，带 `note` 说明没必要 | `invalid_args` `not_found`（不存在或已软删）`internal` |
 | `list_plugins` | read | — | `plugins[]`：`id/name/version/enabled/running/hosts/caps/settings[]{key,label,type,filled}`，加载失败时 `error`；**不含设置项的值** | — |
 | `inspect_plugin` | read | `code` 或 `url`（二选一） | 只检查不安装：`id/name/version/kind`（install/upgrade/reinstall/downgrade）`/old_version/caps/hosts/new_hosts/settings[]/size` | `invalid_args`（不合格时 `message` 是可读原因） |
-| `install_plugin` | write | `code` 或 `url`（二选一） | 检查后**一定在窗口里弹安装确认框**（审批模式是自动、或对话里已批准都一样），70 秒不操作视为拒绝；成功 `installed{…, kind}` | `invalid_args` `ui_offline` `ui_timeout` `rejected` |
-| `set_plugin_enabled` | write | `plugin_id`，`enabled` | `plugin{…}` | `not_found` |
-| `uninstall_plugin` | destructive | `plugin_id` | 删文件、清插件存储与设置项（行软删）；`mcp`/`cli` 先在窗口确认，应用内对话里批准过的不再弹 | `not_found` `ui_offline` `rejected` |
+| `install_plugin` | write · 幂等 | `code` 或 `url`（二选一） | 检查后**一定在窗口里弹安装确认框**（审批模式是自动、或对话里已批准都一样），70 秒不操作视为拒绝；成功 `installed{…, kind}` | `invalid_args` `ui_offline` `ui_timeout` `rejected` |
+| `set_plugin_enabled` | write · 幂等 | `plugin_id`，`enabled` | `plugin{…}` | `not_found` |
+| `uninstall_plugin` | destructive · 幂等 | `plugin_id` | 删文件、清插件存储与设置项（行软删）；`mcp`/`cli` 先在窗口确认，应用内对话里批准过的不再弹 | `not_found` `ui_offline` `rejected` |
 
 **音源插件工具（AI 可以装插件）**：安装与升级一定由用户在窗口里点「安装」，确认框列出插件会访问的网站；**没有改设置项的工具**，插件需要的 Cookie、token 只能用户在「设置 → 音源」里填，工具结果只说「填了没有」。插件本身不会变成工具，装卸插件不改变工具清单。实现见 [wiki platform/plugins.md](wiki/platform/plugins.md)。
 
@@ -81,7 +100,7 @@
 
 | code | 什么时候 | 示例（MCP 显示「message，hint」） |
 |---|---|---|
-| `invalid_args` | 缺参数、类型不对、不在枚举里、来源不认识 | 「缺少参数 query，按工具说明补上再调用」「mode 只能是 now、next 或 append」 |
+| `invalid_args` | 缺参数、类型不对、不在枚举里、来源不认识、`idempotency_key` 超长或含非可见 ASCII | 「缺少参数 query，按工具说明补上再调用」「mode 只能是 now、next 或 append」「idempotency_key 太长（65 个字符，上限 64）」 |
 | `unknown_tool` | 没有这个工具（MCP 里是 JSON-RPC -32602） | 「没有这个工具：xxx，先列出可用工具」 |
 | `permission_off` | 设置里的开关不允许这个来源 | 「已在设置里关闭歌单与播放权限」 |
 | `source_denied` | HTTP：带 Origin 的请求不是 `app`，或外部 agent 凭证声明 `app`（403） | 「浏览器里只能以 app 身份调用工具」「外部 agent 凭证不能以 app 身份调用工具」 |
@@ -96,6 +115,7 @@
 | `rate_limited` | 每分钟下载名额用完 | 「下载太频繁，请稍后再试」 |
 | `too_many` | 一次超过 100 首 | 「一次最多下载 100 首」 |
 | `invalid_state` | 状态不允许（重试正在下载的） | 「只能重试失败或中断的下载」 |
+| `idempotency_conflict` | 同一个 `idempotency_key` 10 分钟内配了**不同的参数**：不是重试，这次没有执行，也没有重放（D-50） | 「这个 idempotency_key 上一次调用 create_playlist 时用的参数不同，这次没有执行，同一个 key 只用于重试同一次操作。换一个新的 key 重新调用；如果是重试上一次的操作，参数要和上次完全相同」 |
 | `internal` | 我们自己的失败（数据库、编码）；原文只进日志 | 「读取歌单失败，请稍后重试」 |
 
 码一经发布不改名。新增码加在 `sidecar/internal/tools/errors.go` 并补这张表。
@@ -151,12 +171,18 @@ opentone-sidecar tool play song_refs=s_xxxxxxxxxxxx mode=now
 
 `song_refs` 用上一步表格里的 `song_ref`。建歌单和播放要打开「允许修改歌单与控制播放」，并且 OpenTone 窗口开着。
 
+重试同一次操作带同一个 key（窗口超时、脚本中断之后）：`idempotency_key` 照常写进参数，10 分钟内不会执行第二次，结果里多一个 `replayed: true`。
+
+```bash
+opentone-sidecar tool create_playlist name=晴天 song_refs=s_xxxxxxxxxxxx idempotency_key=build-20261216-1
+```
+
 ## 新增一个工具的步骤
 
 1. **定名与参数**：小写下划线、动词开头；参数名沿用已有概念（`playlist_id`、`song_refs`、`platform`、`limit`）。写类工具只收 `song_ref`，不收歌名。
 2. **写执行函数**：放在 `sidecar/internal/api`（需要 `*Server`），签名 `func(ctx context.Context, args map[string]any) (any, error)`。参数已由注册表按 schema 校验过，空白字符串的可选参数视同省略；业务上的检查（空数组、上限、`song_ref` 解析用 `s.songsByRefs`）仍在函数里做。返回的歌曲用 `s.bindSong` 签发 `song_ref`。要知道来源用 `tools.CallerFrom(ctx)`。
 3. **出错**只返回 `*tools.ToolError`：`tools.New(code, message, hint)`，或 `errArgs` / `errRefExpired` / `errUpstream` / `errInternal`；能说清怎么改的，挂一个 `fix`（`tools.New(...).WithFix(&tools.Fix{Action: tools.FixWrongValue, Param: "mode", Values: ...})`），`hint` 会由它生成。不要把 `err.Error()` 拼进文案；其它类型的 error 会被注册表换成「操作没有完成，请稍后重试」并只记日志。
-4. **注册**：在 `readTools` / `writeTools` / `downloadTools`（`mcp_tools.go`、`mcp_agent.go`、`mcp_download.go`）加一项 `tools.Tool{Name, Description, Schema, Risk, OpenWorld, Gate, Call}`。改动类工具再在 `tool_summary.go` 的 `withSummaries` 里加一句审批卡片用的中文摘要（如「删除歌单『跑步』」），没有就显示工具说明。说明写清「何时用、参数从哪来、返回什么」；schema 用 `objSchema` / `strProp` / `intProp` / `refsProp` 手写，枚举写进 `enum`。`Risk` 决定权限档与 MCP annotations；只有「风险是 read 但要走窗口」这类特例才设 `Gate`。
+4. **注册**：在 `readTools` / `writeTools` / `downloadTools`（`mcp_tools.go`、`mcp_agent.go`、`mcp_download.go`）加一项 `tools.Tool{Name, Description, Schema, Risk, OpenWorld, Gate, Call}`。改动类工具再在 `tool_summary.go` 的 `withSummaries` 里加一句审批卡片用的中文摘要（如「删除歌单『跑步』」），没有就显示工具说明。说明写清「何时用、参数从哪来、返回什么」；schema 用 `objSchema` / `strProp` / `intProp` / `refsProp` 手写，枚举写进 `enum`。`Risk` 决定权限档与 MCP annotations；只有「风险是 read 但要走窗口」这类特例才设 `Gate`。**改动类工具一律设 `Idempotent: true`**：注册表给它的 schema 自动加上 `idempotency_key`，并按（来源, 工具名, key）重放第一次的结果（`internal/tools/idem.go`）；执行函数看不到这个 key。
 5. **改窗口执行的**：在 `dispatchToUI` 下发新 op，并在前端 `app/src/stores/agent.ts` 实现与回执。
 6. **对话里怎么显示**：`app/src/utils/agentStream.ts` 的 `TOOL_ACTIONS` 加中文动词，`app/src/utils/resultView.ts` 的 `RESULT_VIEWS` 选一种展示（歌曲、歌曲集卡片、回执、下载、歌词…）。不加也不会显示 JSON（退回键值摘要），但 `resultView.test.ts` 会对照 `tools_list_app.golden` 报错提醒。只给应用内用的设 `Sources`；结果里有界面要而模型不需要的（封面、整首歌），返回 `tools.Shown`。
 7. **测试**：执行函数的行为测试；`TestMCPProtocol` 与 `TestToolsListVisibility` 里的工具数量；给新工具在 `sidecar/internal/api/mcp_output.go` 的 `outputSchemas` 里写 `outputSchema` 与一个 `Example` 调用（`TestOutputSchemasCoverEveryTool`、`TestOutputSchemasMatchResults` 会对 34 个工具逐个比对真实返回）；`TestMCPToolErrorShape` 里的错误码；`go test ./internal/api -run Contract -update` 只应改 `tools_list_app.golden`。

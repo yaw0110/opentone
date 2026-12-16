@@ -269,6 +269,11 @@ content-type: application/json; charset=utf-8
       "risk": "write",
       "schema": {
         "properties": {
+          "idempotency_key": {
+            "description": "可选。重试同一次操作请带同一个 key（例如窗口确认超时 ui_timeout、连接中断后重发）：10 分钟内重复调用不会再次执行，直接返回第一次的结果并标明 replayed: true。不同操作必须用不同的 key，否则会拿到上一个操作的结果。1~64 个可见 ASCII 字符（0x21-0x7E，不含空格）。",
+            "maxLength": 64,
+            "type": "string"
+          },
           "name": {
             "description": "歌单名",
             "type": "string"
@@ -323,6 +328,11 @@ content-type: application/json; charset=utf-8
             "description": "要加入的歌单：自己的歌单 id（来自 list_my_playlists），或卡片自带的加入歌单按钮传来的 card_default_playlist",
             "type": "string"
           },
+          "idempotency_key": {
+            "description": "可选。重试同一次操作请带同一个 key（例如窗口确认超时 ui_timeout、连接中断后重发）：10 分钟内重复调用不会再次执行，直接返回第一次的结果并标明 replayed: true。不同操作必须用不同的 key，否则会拿到上一个操作的结果。1~64 个可见 ASCII 字符（0x21-0x7E，不含空格）。",
+            "maxLength": 64,
+            "type": "string"
+          },
           "playlist_id": {
             "description": "歌单 id，来自 list_my_playlists",
             "type": "string"
@@ -347,6 +357,11 @@ content-type: application/json; charset=utf-8
       "risk": "destructive",
       "schema": {
         "properties": {
+          "idempotency_key": {
+            "description": "可选。重试同一次操作请带同一个 key（例如窗口确认超时 ui_timeout、连接中断后重发）：10 分钟内重复调用不会再次执行，直接返回第一次的结果并标明 replayed: true。不同操作必须用不同的 key，否则会拿到上一个操作的结果。1~64 个可见 ASCII 字符（0x21-0x7E，不含空格）。",
+            "maxLength": 64,
+            "type": "string"
+          },
           "playlist_id": {
             "description": "歌单 id，来自 list_my_playlists",
             "type": "string"
@@ -372,6 +387,11 @@ content-type: application/json; charset=utf-8
       "risk": "write",
       "schema": {
         "properties": {
+          "idempotency_key": {
+            "description": "可选。重试同一次操作请带同一个 key（例如窗口确认超时 ui_timeout、连接中断后重发）：10 分钟内重复调用不会再次执行，直接返回第一次的结果并标明 replayed: true。不同操作必须用不同的 key，否则会拿到上一个操作的结果。1~64 个可见 ASCII 字符（0x21-0x7E，不含空格）。",
+            "maxLength": 64,
+            "type": "string"
+          },
           "playlist_id": {
             "description": "歌单 id，来自 list_my_playlists",
             "type": "string"
@@ -397,6 +417,11 @@ content-type: application/json; charset=utf-8
       "risk": "write",
       "schema": {
         "properties": {
+          "idempotency_key": {
+            "description": "可选。重试同一次操作请带同一个 key（例如窗口确认超时 ui_timeout、连接中断后重发）：10 分钟内重复调用不会再次执行，直接返回第一次的结果并标明 replayed: true。不同操作必须用不同的 key，否则会拿到上一个操作的结果。1~64 个可见 ASCII 字符（0x21-0x7E，不含空格）。",
+            "maxLength": 64,
+            "type": "string"
+          },
           "name": {
             "description": "新名字",
             "type": "string"
@@ -419,6 +444,11 @@ content-type: application/json; charset=utf-8
       "risk": "destructive",
       "schema": {
         "properties": {
+          "idempotency_key": {
+            "description": "可选。重试同一次操作请带同一个 key（例如窗口确认超时 ui_timeout、连接中断后重发）：10 分钟内重复调用不会再次执行，直接返回第一次的结果并标明 replayed: true。不同操作必须用不同的 key，否则会拿到上一个操作的结果。1~64 个可见 ASCII 字符（0x21-0x7E，不含空格）。",
+            "maxLength": 64,
+            "type": "string"
+          },
           "playlist_id": {
             "description": "歌单 id，来自 list_my_playlists",
             "type": "string"
@@ -462,6 +492,11 @@ content-type: application/json; charset=utf-8
             },
             "type": "array"
           },
+          "idempotency_key": {
+            "description": "可选。重试同一次操作请带同一个 key（例如窗口确认超时 ui_timeout、连接中断后重发）：10 分钟内重复调用不会再次执行，直接返回第一次的结果并标明 replayed: true。不同操作必须用不同的 key，否则会拿到上一个操作的结果。1~64 个可见 ASCII 字符（0x21-0x7E，不含空格）。",
+            "maxLength": 64,
+            "type": "string"
+          },
           "mode": {
             "description": "now、next 或 append",
             "enum": [
@@ -501,6 +536,11 @@ content-type: application/json; charset=utf-8
               "previous"
             ],
             "type": "string"
+          },
+          "idempotency_key": {
+            "description": "可选。重试同一次操作请带同一个 key（例如窗口确认超时 ui_timeout、连接中断后重发）：10 分钟内重复调用不会再次执行，直接返回第一次的结果并标明 replayed: true。不同操作必须用不同的 key，否则会拿到上一个操作的结果。1~64 个可见 ASCII 字符（0x21-0x7E，不含空格）。",
+            "maxLength": 64,
+            "type": "string"
           }
         },
         "required": [
@@ -524,6 +564,11 @@ content-type: application/json; charset=utf-8
       "risk": "download",
       "schema": {
         "properties": {
+          "idempotency_key": {
+            "description": "可选。重试同一次操作请带同一个 key（例如窗口确认超时 ui_timeout、连接中断后重发）：10 分钟内重复调用不会再次执行，直接返回第一次的结果并标明 replayed: true。不同操作必须用不同的 key，否则会拿到上一个操作的结果。1~64 个可见 ASCII 字符（0x21-0x7E，不含空格）。",
+            "maxLength": 64,
+            "type": "string"
+          },
           "song_refs": {
             "description": "search_songs 等工具返回的 song_ref。必须先搜索，不要编造。",
             "items": {
@@ -544,6 +589,11 @@ content-type: application/json; charset=utf-8
       "risk": "download",
       "schema": {
         "properties": {
+          "idempotency_key": {
+            "description": "可选。重试同一次操作请带同一个 key（例如窗口确认超时 ui_timeout、连接中断后重发）：10 分钟内重复调用不会再次执行，直接返回第一次的结果并标明 replayed: true。不同操作必须用不同的 key，否则会拿到上一个操作的结果。1~64 个可见 ASCII 字符（0x21-0x7E，不含空格）。",
+            "maxLength": 64,
+            "type": "string"
+          },
           "task_id": {
             "description": "下载任务 id，来自 list_downloads",
             "type": "string"
@@ -700,6 +750,11 @@ content-type: application/json; charset=utf-8
             "description": "插件的完整 JS 源码（含 // ==OpenTonePlugin== 注释头）。与 url 二选一",
             "type": "string"
           },
+          "idempotency_key": {
+            "description": "可选。重试同一次操作请带同一个 key（例如窗口确认超时 ui_timeout、连接中断后重发）：10 分钟内重复调用不会再次执行，直接返回第一次的结果并标明 replayed: true。不同操作必须用不同的 key，否则会拿到上一个操作的结果。1~64 个可见 ASCII 字符（0x21-0x7E，不含空格）。",
+            "maxLength": 64,
+            "type": "string"
+          },
           "url": {
             "description": "插件文件的 https 链接。与 code 二选一",
             "type": "string"
@@ -717,6 +772,11 @@ content-type: application/json; charset=utf-8
           "enabled": {
             "description": "true 启用，false 停用",
             "type": "boolean"
+          },
+          "idempotency_key": {
+            "description": "可选。重试同一次操作请带同一个 key（例如窗口确认超时 ui_timeout、连接中断后重发）：10 分钟内重复调用不会再次执行，直接返回第一次的结果并标明 replayed: true。不同操作必须用不同的 key，否则会拿到上一个操作的结果。1~64 个可见 ASCII 字符（0x21-0x7E，不含空格）。",
+            "maxLength": 64,
+            "type": "string"
           },
           "plugin_id": {
             "description": "插件 id，来自 list_plugins",
@@ -736,6 +796,11 @@ content-type: application/json; charset=utf-8
       "risk": "destructive",
       "schema": {
         "properties": {
+          "idempotency_key": {
+            "description": "可选。重试同一次操作请带同一个 key（例如窗口确认超时 ui_timeout、连接中断后重发）：10 分钟内重复调用不会再次执行，直接返回第一次的结果并标明 replayed: true。不同操作必须用不同的 key，否则会拿到上一个操作的结果。1~64 个可见 ASCII 字符（0x21-0x7E，不含空格）。",
+            "maxLength": 64,
+            "type": "string"
+          },
           "plugin_id": {
             "description": "插件 id，来自 list_plugins",
             "type": "string"

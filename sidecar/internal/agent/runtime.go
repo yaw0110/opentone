@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -444,13 +445,7 @@ func songCount(args map[string]any) int {
 func (r *Runtime) toolDefs() []provider.ToolDef {
 	var out []provider.ToolDef
 	for _, t := range r.reg.Visible(tools.Caller{Source: tools.SourceApp}) {
-		params := map[string]any{}
-		for k, v := range t.Schema {
-			params[k] = v
-		}
-		if _, ok := params["properties"]; !ok {
-			params["properties"] = map[string]any{} // some vendors insist on it
-		}
+		params := tools.SchemaForModel(t)
 		out = append(out, provider.ToolDef{Name: t.Name, Description: t.Description, Parameters: params})
 	}
 	return out
@@ -929,6 +924,14 @@ func (r *Runtime) run(ctx context.Context, t *Turn, sessionID, text string, cfg 
 	}
 }
 
+// runtimeKey is the key the runtime gives an idempotent call of the conversation:
+// a truncation of session + call fingerprint. Signals only: it is not a secret.
+func runtimeKey(sessionID, name string, args map[string]any) string {
+	raw, _ := json.Marshal(tools.WithoutIdempotencyKey(args))
+	sum := sha256.Sum256(append([]byte(name+"\x00"), raw...))
+	return fmt.Sprintf("conv-%s-%x", sessionID, sum[:12])
+}
+
 func cancelledRecord(call provider.ToolCall) record {
 	rec := toolRecord(call, nil, tools.New(CodeCancelled, "用户取消了这次对话，操作没有执行", ""), "none")
 	rec.UI.Cancelled = true
@@ -999,6 +1002,18 @@ func (r *Runtime) execCall(ctx context.Context, t *Turn, mode string, call provi
 	if !known {
 		_, terr := r.reg.Invoke(ctx, caller, name, args) // unknown_tool, worded by the registry
 		return toolRecord(call, nil, terr, "none")
+	}
+	// Idempotency in the conversation (D-50). The runtime supplies the key rather
+	// than trusting one the model made up: a model that reuses a key across two
+	// different intents in one turn (two play calls) would silently get the first
+	// one's result for the second. The key is the session and a fingerprint of the
+	// call, so a window command that timed out is not published twice when the model
+	// tries it again, while a call made twice on purpose (play the same songs twice
+	// in two turns) is two operations: the first call's key was stored with its
+	// result and the window has since expired it. Two different calls cannot share
+	// the key, and the arguments never reach the model.
+	if tool.Idempotent {
+		args["idempotency_key"] = runtimeKey(t.SessionID, name, args)
 	}
 	if !offered(mode, tool) {
 		return toolRecord(call, nil, tools.New(tools.CodePermissionOff, TextReadonlyDeny, "如需修改，请让用户在聊天设置里把审批模式改为「每次询问」或「自动」"), "none")

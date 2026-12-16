@@ -63,13 +63,13 @@ func (r *mcpDownloadRate) refund(k int) {
 
 func (s *Server) downloadTools() []tools.Tool {
 	return []tools.Tool{
-		{Risk: tools.RiskDownload, OpenWorld: true, Name: "download_songs",
+		{Risk: tools.RiskDownload, OpenWorld: true, Idempotent: true, Name: "download_songs",
 			Description: "把歌曲加入 OpenTone 的下载队列。歌曲必须先搜索拿到 song_ref。一次超过 10 首" + windowConfirmation + "。一次最多 100 首。当前平台不能下载、又没有正式映射的歌不会下载。",
 			Schema: objSchema([]string{"song_refs"}, map[string]any{
 				"song_refs": refsProp("search_songs 等工具返回的 song_ref。必须先搜索，不要编造。"),
 			}),
 			Call: s.toolDownloadSongs},
-		{Risk: tools.RiskDownload, OpenWorld: true, Name: "retry_download",
+		{Risk: tools.RiskDownload, OpenWorld: true, Idempotent: true, Name: "retry_download",
 			Description: "重试一个失败或中断的下载。task_id 来自 list_downloads。正在下载、已完成的不能重试。",
 			Schema: objSchema([]string{"task_id"}, map[string]any{
 				"task_id": strProp("下载任务 id，来自 list_downloads"),

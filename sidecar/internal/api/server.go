@@ -54,6 +54,7 @@ type Server struct {
 	matchSem       chan struct{}
 	songRefs       *refStore
 	toolReg        *tools.Registry
+	replays        *tools.Replays // first results by idempotency_key (D-50)
 	outputs        map[string]toolSchema // tools/list outputSchema per tool (mcp_output.go)
 	agent          *agent.Runtime
 	plugins        *plugin.Manager
@@ -62,6 +63,7 @@ type Server struct {
 	cfgMu          sync.Mutex // serializes read-modify-write of config.toml (handleConfig, plugin installs)
 	agentHub       *sse.Hub
 	agentWait      map[string]chan agentAck
+	commands       map[string]*command // running window commands by commandKey (D-50)
 	mcpDL          mcpDownloadRate
 	embedded       bool // mobile / RootDir: MCP is unavailable and writes no runtime file
 	publicURL      string

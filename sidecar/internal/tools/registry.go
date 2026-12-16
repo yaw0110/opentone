@@ -20,6 +20,7 @@ type Registry struct {
 	order  []string
 	byName map[string]Tool
 	policy Policy
+	replay *Replays // nil: an idempotent tool always runs
 }
 
 func NewRegistry() *Registry {
@@ -48,6 +49,7 @@ func (r *Registry) Register(t Tool) error {
 	if t.Schema == nil || t.Schema["type"] != "object" {
 		return fmt.Errorf("tools: %s: schema must be an object", t.Name)
 	}
+	t.addIdemKey()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if _, dup := r.byName[t.Name]; dup {
@@ -65,6 +67,21 @@ func (r *Registry) MustRegister(ts ...Tool) {
 			panic(err)
 		}
 	}
+}
+
+// SetReplays installs the idempotency store. Without one an idempotency_key is
+// checked and dropped and the tool runs every time.
+func (r *Registry) SetReplays(rp *Replays) {
+	r.mu.Lock()
+	r.replay = rp
+	r.mu.Unlock()
+}
+
+// Replays is the installed idempotency store (nil when there is none).
+func (r *Registry) Replays() *Replays {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.replay
 }
 
 // SetPolicy installs the gate. Without one every source sees and may call everything.
@@ -147,11 +164,37 @@ func (r *Registry) Invoke(ctx context.Context, c Caller, name string, args map[s
 	if terr := Validate(t.Schema, args); terr != nil {
 		return nil, terr
 	}
-	res, err := callSafe(WithCaller(ctx, c), t, args)
-	if err != nil {
-		return nil, AsToolError(t.Name, err)
+	var key string
+	if t.Idempotent && r.Replays() != nil {
+		var terr *ToolError
+		if key, terr = idemKey(args); terr != nil {
+			return nil, terr
+		}
 	}
-	return res, nil
+	// The executor never sees the key: it is not part of what a tool acts on.
+	rest := WithoutIdempotencyKey(args)
+	run := func() (any, *ToolError) {
+		callCtx := WithCaller(WithReplayKey(ctx, key), c)
+		if key != "" {
+			if inflight, ok := r.Replays().InFlight(c.Source, t.Name, key); ok {
+				callCtx = withInFlight(callCtx, inflight)
+			}
+		}
+		res, err := callSafe(callCtx, t, rest)
+		return res, AsToolError(t.Name, err) // a typed nil, not a nil error device
+	}
+	if key == "" {
+		return run()
+	}
+	// Check the key again on a replay: a key that is now malformed was stored by an
+	// older build or by an argument that changed; it must not run for it. The key
+	// also remembers the arguments: the same key with other arguments is refused
+	// rather than answered with the first result (D-50).
+	res, terr := r.Replays().Do(c.Source, t.Name, key, argFingerprint(rest), func() *ToolError {
+		_, terr := idemKey(args)
+		return terr
+	}, run)
+	return res, terr
 }
 
 // callSafe runs a tool and turns a panic into an internal error (D-32): a bug
