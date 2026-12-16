@@ -25,6 +25,9 @@ func (s *Server) registerTools() {
 	})
 	s.toolReg = reg
 	setMCPUIDescriptions(reg)
+	// Every tool says what it returns (B4); a tool registered without an
+	// outputSchema fails TestOutputSchemasCoverEveryTool.
+	s.outputs = s.outputSchemas()
 }
 
 // setMCPUIDescriptions gives tools/list its per-capability wording without touching the registry:

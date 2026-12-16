@@ -136,6 +136,7 @@ func (s *Server) readTools() []tools.Tool {
 // _meta.ui.resourceUri on the tools of the card's catalog, and those tools' descriptions say the
 // card is drawn in the conversation (tools_http.go:toolDescriptionFor); to every other client the
 // list is exactly what it was before MCP Apps.
+// 每个工具还带手写的 outputSchema（B4），说明 tools/call 返回什么。
 func (s *Server) mcpToolList(ui bool) []map[string]any {
 	list := s.toolReg.Visible(tools.Caller{Source: tools.SourceMCP})
 	out := make([]map[string]any, 0, len(list))
@@ -155,6 +156,9 @@ func (s *Server) mcpToolList(ui bool) []map[string]any {
 		}
 		if ui && uiCatalogTools[t.Name] {
 			row["_meta"] = uiToolMeta()
+		}
+		if schema := s.mcpOutputSchema(t); schema != nil {
+			row["outputSchema"] = schema
 		}
 		out = append(out, row)
 	}

@@ -3,6 +3,8 @@ title: 外部 agent：MCP 与命令行
 summary: 外部 agent 怎么接进来：opentone-sidecar mcp 桥与 /mcp、手写 JSON-RPC、受限凭证与 mcp-runtime.json（D-31）、总开关与写 / 下载权限、窗口内确认、命令行 tools / tool、MCP Apps 客户端内卡片（按能力分叉）、以及 *_by = mcp:<客户端名> 的记名。
 code:
   - sidecar/internal/api/mcp.go
+  - sidecar/internal/api/mcp_errors.go
+  - sidecar/internal/api/mcp_output.go
   - sidecar/internal/api/mcp_runtime.go
   - sidecar/internal/api/agent_cred.go
   - sidecar/internal/api/mcp_tools.go
@@ -13,6 +15,8 @@ code:
   - sidecar/internal/api/mcp_apps.go
   - sidecar/internal/api/mcp_apps_songs.html
   - sidecar/internal/api/tools_http.go
+  - sidecar/internal/tools/errors.go
+  - sidecar/internal/tools/registry.go
   - sidecar/internal/api/actor.go
   - sidecar/internal/mcpbridge/bridge.go
   - sidecar/internal/clientsetup/workbuddy.go
@@ -21,6 +25,7 @@ code:
   - sidecar/internal/version/version.go
   - sidecar/internal/config/config.go
   - sidecar/cmd/opentone-sidecar/main.go
+  - scripts/mcp-replay.sh
   - app/src/views/SettingsView.vue
   - app/src/utils/mcpSetup.ts
   - app/src/stores/present.ts
@@ -28,6 +33,7 @@ code:
   - app/src/components/PresentCard.vue
 related: [agent/architecture.md, agent/tools.md, agent/records-traceability.md, platform/api-conventions.md, platform/logging-security.md, business/settings-data.md]
 updated: 2026-12-18（W2c：卡片每行点一下播这一首、按钮合成一排、UI 回执不再打包票，补「MCP Apps 排错」）
+updated: 2026-12-17（B3 结构化错误码、B4 outputSchema 与 2026-07-28）
 ---
 
 # 外部 agent：MCP 与命令行
@@ -49,6 +55,8 @@ updated: 2026-12-18（W2c：卡片每行点一下播这一首、按钮合成一�
 7. **记名**：外部 agent 对数据的改动，行上的 `created_by` / `updated_by` / `deleted_by` 写 `mcp:<客户端名>`（取最近一次 `initialize` 的 `clientInfo.name`，清理控制字符、最多 64 个字符；没有则 `mcp`），命令行写 `cli`。多个客户端同时连时可能记成最近那个。
 8. 浏览器（带 `Origin`）调 `/mcp` 一律 403；调 `/api/tools*` 只能以 `app` 身份（`source_denied`）。`/mcp` 不应答 CORS 预检。
 9. 下载限速（`download_songs` 工具本身的限制，各来源都适用）：每分钟最多 100 首（按本进程实际入队计，已存在与映射被拒的不占名额），一次最多 100 首；超出 `rate_limited` / `too_many`。
+10. **出错时给机器可读的码**（B3）：`tools/call` 失败仍是 `isError: true` + 一句中文（**与以前逐字相同**），另在同一结果的 `_meta["opentone.io/error"]` 给出 `{ok:false, error:{code, message, hint, fix?}}`，字段与 `/api/tools/call` 的 `error` 相同。外部模型不必再读中文猜怎么改：`code` 直接分支，`fix` 给出要改的参数。见下「工具出错时的形状」。
+11. **每个工具都声明 `outputSchema`**（B4）：`tools/list` 里手写（不引 schema 生成库），描述 `tools/call` 成功时 `structuredContent` 的形状；测试逐个工具跑一遍真实调用比对。
 
 ## 流程
 
@@ -69,7 +77,7 @@ sequenceDiagram
     W-->>R: POST /api/agent/ack
   end
   R-->>S: 结果（Model 那份）
-  S-->>B: JSON-RPC result（content 文本 + structuredContent；失败 isError）
+  S-->>B: JSON-RPC result（content 文本 + structuredContent；失败 isError + _meta 里的 code）
   B-->>C: stdout
 ```
 
@@ -79,12 +87,49 @@ sequenceDiagram
 - `initialize` 按客户端的 `protocolVersion` 协商（`2025-03-26` / `2025-06-18` / `2025-11-25`，其它回 `2025-11-25`），声明 `tools`（`listChanged: false`）与 `resources`（`listChanged: false`、`subscribe: false`），`serverInfo` 是 `opentone` 加应用版本，`instructions` 提示“先用 search_songs 搜索，拿到 song_ref，再调用其它工具，不要编造”。`resources` 能力对所有客户端都声明，但只有声明了 UI 扩展的客户端才拿到 `_meta` 与卡片（见下节）。
 - `tools/list` 是注册表对来源 `mcp` 的视图，`annotations` 由风险推出：`readOnlyHint`、`destructiveHint`、`openWorldHint`。带着 UI 能力头（`X-OpenTone-MCP-UI: 1`，见下节）的请求还会在卡片目录里的 5 个工具上看到 `_meta.ui.resourceUri = "ui://opentone/songs"`。
 - `tools/call` 成功返回 `{content: [{type: "text", text: <紧凑 JSON>}], structuredContent}`——**给模型那份**（`tools.ForModel`）；失败 `isError: true`，文本是 `ToolError.Text()`（“message，hint”）。未知工具是 JSON-RPC 错误 `-32602`。
+- 只支持**单条请求**（不支持批量，`-32600`）；带 `id` 才应答，通知（无 `id`）回 `202`；方法：`initialize`、`ping`、`tools/list`、`tools/call`，其它 `-32601`。
+- `initialize` 按客户端的 `protocolVersion` 协商：认识的版本原样回显，不认识的回本机支持的最高版。支持的是 `2025-03-26`、`2025-06-18`、`2025-11-25`、`2026-07-28`（`sidecar/internal/version/version.go` 的 `supported` 表，最后一项就是回退值）。声明 `tools`（`listChanged: false`），`serverInfo` 是 `opentone` 加应用版本，`instructions` 提示“先用 search_songs 搜索，拿到 song_ref，再调用其它工具，不要编造”。
+- `tools/list` 是注册表对来源 `mcp` 的视图，`annotations` 由风险推出：`readOnlyHint`、`destructiveHint`、`openWorldHint`；每个工具另带手写的 `outputSchema`（见下「outputSchema」）。
+- `tools/call` 成功返回 `{content: [{type: "text", text: <紧凑 JSON>}], structuredContent}`——**给模型那份**（`tools.ForModel`），文本就是 `structuredContent` 的序列化；失败 `isError: true`，文本是 `ToolError.Text()`（“message，hint”），另有 `_meta["opentone.io/error"]`。未知工具是 JSON-RPC 错误 `-32602`。
+
+### 工具出错时的形状（B3）
+
+失败的结果长这样（`sidecar/internal/api/mcp_errors.go` 的 `mcpToolError`）：
+
+```json
+{
+  "isError": true,
+  "content": [{"type": "text", "text": "缺少参数 song_refs，按工具说明补上再调用"}],
+  "_meta": {"opentone.io/error": {"ok": false, "error": {
+    "code": "invalid_args",
+    "message": "缺少参数 song_refs",
+    "hint": "按工具说明补上再调用",
+    "fix": {"action": "missing_param", "param": "song_refs", "values": []}
+  }}}
+}
+```
+
+- `content` 与 `isError` **和以前逐字相同**，只读文本的客户端（真机上的 WorkBuddy 就是）行为不变；`code` / `hint` 是新加的那份。
+- `error` 的字段与 `POST /api/tools/call` 的 `error` 完全同形（`code`、`message`、`hint`，以及 `invalid_args` 时多出的 `fix`），两个入口给外部程序看到的是同一套错误码（`docs/TOOLS.md`「错误码」）。
+- `fix` 要说改什么，`action` 是 `missing_param`（补 `param`，`other` 是疑似写错的写法）、`wrong_value`（`param` 只能是 `values`）、`unknown_param`（没有 `param`，`values` 是可用的参数名）、`drop_param`、`unknown_tool`（先重新 `tools/list`）。没给 `status` 表示就地改参数重试即可；`status` 是 `list`（先列出工具）或 `user`（只有用户能解开，例如窗口没开）。
+- 未知工具仍是 JSON-RPC 错误 `-32602`（调用本身就不成立），但 `error.data["opentone.io/error"].error.code` 也是 `unknown_tool`，不必解析英文文本。
+- 参数校验也收紧了：**schema 里没有的参数名现在会被拒**（`invalid_args`，`fix.action = unknown_param`），不再静默忽略。此前把 `song_refs` 写成 `song_ids` 只会得到「缺少参数 song_refs」，调用方不知道是自己拼错了。
+
+**为什么放 `_meta` 而不放 `structuredContent`**：`outputSchema` 描述的是**成功**结果的形状，规范要求“给了 outputSchema 的服务端，`structuredContent` **MUST** 符合它”。错误结果的形状不同，塞进 `structuredContent` 就会让客户端刚校验过的 schema 当场失配；而 `_meta` 是规范给每条结果的附属信息留的位置（2026-07-28 版把身份、版本这些都搬进了 `_meta`），客户端不认识的键直接忽略。所以：认识它的客户端读 `_meta` 拿 `code`；不认识的照旧读文本。成功结果不带 `_meta`。
+
+### outputSchema（B4）
+
+- `tools/list` 里每个工具都带 `outputSchema`，手写在 `sidecar/internal/api/mcp_output.go` 的 `outputSchemas`（不引 schema 生成库），描述 `tools/call` 成功时 `structuredContent` 的形状——也就是模型那份。
+- 写法约定：`type: object`，键 `properties`；必有的键进 `required`，**可能没有的键不进**（或单独在描述里写明“只在…时出现 / 没…时省略”）。要从头挡掉拼错的键，可选键同样列进 `properties`；额外键一律 `additionalProperties: false`，无参数工具的输入是规范推荐的 `{type: object, additionalProperties: false}`。只用到 2020-12 里 `type`/`description`/`enum`/`items`/`required`/`properties`/`additionalProperties`/`anyOf`，不用 `format`、`pattern` 这类各家支持不一的东西。
+- 窗口回执类工具（`create_playlist`、`play`、`get_now_playing` 等）由窗口决定实际字段，它们的 schema 只把 `tools/call` 保证有的键列为 `required`，并允许额外键——窗口多加字段不会让客户端的校验失败。
+- 一致性有测试兜底：`sidecar/internal/api/mcp_output_test.go` 的 `TestOutputSchemasCoverEveryTool`（每个工具都得有、形状是对象）与 `TestOutputSchemasMatchResults`（把 34 个工具都真跑一遍，逐键比对类型、枚举和多余键）。结果的字段一改，这里就会红。
 
 ### stdio 桥
 
 - 命令：`opentone-sidecar mcp [--config config.toml 路径]`；设置页给出的配置里 `command` 是可执行文件绝对路径（解开符号链接），`args` 含 `mcp`，配置文件不在默认位置时再加 `--config`。
 - 桥逐行读 stdin，每条 POST 到 `/mcp`，stdout 只写协议消息。HTTP 超时 **100 秒**（`HTTPTimeout`），要大于最长的窗口确认（70 秒），否则桥会在用户刚点下去时就放弃，报“没运行”。
-- sidecar 没运行 / 开关关了 / pid 已死时，桥自己兜底应答：`initialize` 正常回、`tools/list` 回空清单、`tools/call` 回 `isError` 文本「OpenTone 没有运行，或没有在设置里打开『允许外部 agent』」（超时则「OpenTone 没有响应」）。这样客户端不会因为 OpenTone 没开而报协议错误。
+- sidecar 没运行 / 开关关了 / pid 已死时，桥自己兜底应答：`initialize` 正常回、`tools/list` 回空清单、`tools/call` 回 `isError` 文本「OpenTone 没有运行，或没有在设置里打开『允许外部 agent』」（超时则「OpenTone 没有响应」）。这样客户端不会因为 OpenTone 没开而报协议错误。兜底应答**不带** `_meta`：没有工具跑过，也就没有工具错误码可给。
+- 桥只转发 sidecar 的应答、不改写，所以 `tools/list` 的 `outputSchema` 与 `tools/call` 失败时的 `_meta` 原样到客户端。
 
 ### 受限凭证（D-31）与 `mcp-runtime.json`
 
@@ -244,7 +289,11 @@ openHostApp.unknownApp ... prefixedToolName=mcp__opentone__present_songs
 | `/mcp` 入口与 JSON-RPC 分发 | `sidecar/internal/api/mcp.go` | `sidecar/internal/api/mcp.go:handleMCP`、`sidecar/internal/api/mcp.go:dispatchMCP`、`sidecar/internal/api/mcp.go:mcpCall`、`sidecar/internal/api/mcp.go:rememberClient`、`sidecar/internal/api/mcp.go:handleMCPStatus` |
 | WorkBuddy 配置合并写入 | `sidecar/internal/clientsetup/workbuddy.go`、`sidecar/internal/api/mcp_install.go` | `sidecar/internal/clientsetup/workbuddy.go:InstallWorkBuddy`、`sidecar/internal/clientsetup/workbuddy.go:UninstallWorkBuddy`、`sidecar/internal/api/mcp_install.go:handleMCPInstall` |
 | `tools/list` 与注解 | `sidecar/internal/api/mcp_tools.go` | `sidecar/internal/api/mcp_tools.go:mcpToolList` |
-| 协议版本协商 | `sidecar/internal/version/version.go` | `sidecar/internal/version/version.go:InitializeResult`、`sidecar/internal/version/version.go:Negotiate` |
+| `outputSchema`（手写） | `sidecar/internal/api/mcp_output.go` | `sidecar/internal/api/mcp_output.go:outputSchemas`、`sidecar/internal/api/mcp_output.go:mcpOutputSchema` |
+| 失败结果的结构化码 | `sidecar/internal/api/mcp_errors.go`、`sidecar/internal/tools/errors.go` | `sidecar/internal/api/mcp_errors.go:mcpToolError`、`sidecar/internal/tools/errors.go:Fix`、`sidecar/internal/tools/errors.go:WithFix` |
+| 参数校验与 `fix` | `sidecar/internal/tools/registry.go` | `sidecar/internal/tools/registry.go:Validate`、`sidecar/internal/tools/registry.go:unknownParam` |
+| 协议版本协商 | `sidecar/internal/version/version.go` | `sidecar/internal/version/version.go:InitializeResult`、`sidecar/internal/version/version.go:Negotiate`、`sidecar/internal/version/version.go:Latest` |
+| 协议回放脚本 | `scripts/mcp-replay.sh` | `scripts/mcp-replay.sh` |
 | 受限凭证 | `sidecar/internal/api/agent_cred.go` | `sidecar/internal/api/agent_cred.go:toolAuth`、`sidecar/internal/api/agent_cred.go:isAgentToken`、`sidecar/internal/api/agent_cred.go:rotateAgentToken`、`sidecar/internal/api/agent_cred.go:mcpUsable` |
 | 运行时文件 | `sidecar/internal/api/mcp_runtime.go` | `sidecar/internal/api/mcp_runtime.go:syncMCPFile`、`sidecar/internal/api/mcp_runtime.go:writeRuntime`、`sidecar/internal/api/mcp_runtime.go:removeRuntimeIfOurs` |
 | 工具 HTTP 与来源检查 | `sidecar/internal/api/tools_http.go` | `sidecar/internal/api/tools_http.go:toolSource`、`sidecar/internal/api/tools_http.go:handleTools`、`sidecar/internal/api/tools_http.go:toolState` |
@@ -271,7 +320,9 @@ openHostApp.unknownApp ... prefixedToolName=mcp__opentone__present_songs
 
 ## 设计取舍
 
-- **MCP 协议手写、只用标准库、只做 tools**：官方 Go SDK 依赖 jwt、oauth2 等，靠反射推导 schema；范围小，兼容性缺口靠官方 MCP Inspector 做一致性检查。
+- **MCP 协议手写、只用标准库、只做 tools**：官方 Go SDK 依赖 jwt、oauth2 等，靠反射推导 schema；范围小，兼容性缺口靠官方 MCP Inspector 做一致性检查，另加 `scripts/mcp-replay.sh` 用脚本扮演客户端跑一遍协议（initialize → tools/list → tools/call，含一次故意的参数错误）。
+- **错误码放 `_meta`，不放 `structuredContent`**：`outputSchema` 描述成功结果、`structuredContent` 必须符合它；错误另行放在 `_meta["opentone.io/error"]`，认识它的客户端直接拿 `code`，不认识的照旧读文本。代价是：只认 `structuredContent` 的客户端看不到码——但它能看到的仍然是一句能读、且本来就写得清楚的文本。
+- **`2026-07-28` 只对握手、不实现新特性**：它是现行规范，客户端会先 `initialize` 报这个版本；不认就会回退到 `2025-11-25`，客户端按老版本走。这一版的新东西（去掉 `initialize`、`server/discover`、每条请求带 `_meta`、`resultType`、`subscriptions/listen`）一个都没做——本机 stdio 单客户端用不上，真要做是另一件事。老客户端（WorkBuddy 报 `2025-11-25`）不受影响，五种版本的协商有测试和回放脚本两头覆盖。
 - **MCP 只服务外部 agent，应用内 agent 不走 MCP**：窗口内确认、撤销、前端执行都依赖 OpenTone 自己掌握窗口；外部 agent 与应用内 agent 共用工具层而不共用入口（ 开头）。
 - **受限凭证而不是主 token / 不是按客户端签发**：方案 3（给每个客户端单独签发并可撤销）需要配对界面，范围过大，留待以后；方案 2（无 Origin 的 app 降级）区分不出应用自己的请求，也堵不住 ack 冒用（D-31）。
 - **桥在 OpenTone 没开时仍答 `initialize`、回空 `tools/list`**：客户端不会把“应用没开”当成协议错误。
@@ -285,6 +336,9 @@ openHostApp.unknownApp ... prefixedToolName=mcp__opentone__present_songs
 - 窗口命令的 `op` 超时必须小于 `mcpbridge.HTTPTimeout`（100 秒）；新增需要用户确认的 op 时一并检查。
 - 给应用独有的工具设 `Sources`，外部来源的清单与数量就不会变；契约快照里只有 `sidecar/internal/api/testdata/contract/tools_list_app.golden`（应用内清单）随之变化，别的 `tools_*` 快照出现 diff 说明改到了外部来源能看到的东西。
 - 新增工具后外部 agent 的数量断言：`TestMCPProtocol`、`TestToolsListVisibility`。
+- 新增工具时**必须**在 `mcp_output.go` 的 `outputSchemas` 里加一条 `outputSchema`，并给它一个 `Example` 调用：`TestOutputSchemasCoverEveryTool` 会拒绝没有 schema 的工具，`TestOutputSchemasMatchResults` 会拿真实返回逐键比对。改了某个工具的返回字段，同步改 schema，否则就是测试红了之后再说。
+- 加了 `outputSchema`/`_meta` 之后，`tools/list` 与失败的 `tools/call` 都变大了：一个工具的 schema 是几十行文本，仍远小于描述。
+- 错误码只能加不能改名；新增 `fix.action` 时同时更新 `internal/tools/errors.go` 的常量、本页「工具出错时的形状」与 `docs/TOOLS.md`「错误码」。
 - 改了 `initialize` 返回的版本，要同时改发版四处版本号（`CLAUDE.md`「发 Release」）。
 - MCP Apps 的卡片 HTML 必须自包含：不外链 CSS/JS/图片、不 `fetch`、不 `innerHTML`；新增的协议方法或按钮要同步 `sidecar/internal/api/mcp_apps_test.go` 的静态断言（`TestMCPAppsCardHTMLIsSelfContained`）。卡片的协议字符串（`ui/notifications/size` 等）是实测过的，不要按想象改名。`present_songs` 的两条路（窗口 / 卡片）都有测试（`TestMCPAppsPresentSongsCardVersusWindow`）；描述按能力分叉的测试是 `TestMCPAppsPresentSongsDescriptionForks` / `TestMCPUIDescriptions` / `TestMCPUIDescriptionsStayInSync`（新加会提「窗口确认」的卡片目录工具时，用 `windowConfirmation` 那句写，UI 版会自动改写）；UI 能力必须按会话判定（`X-OpenTone-MCP-UI` 头），不要改回服务端全局状态，回归测试是 `TestMCPAppsCapabilityIsPerSession`，桥侧是 `sidecar/internal/mcpbridge/bridge_test.go:TestBridgeForwardsUICapabilityHeaderPerSession`；`tools_list_app.golden` 不变，`mcp` 清单的工具数也不变。
 - `mcp --install` 会写用户主目录下的客户端配置；测试一律用 `--config-path` 或临时 `HOME`，不要碰真实的 `~/.workbuddy/mcp.json`。

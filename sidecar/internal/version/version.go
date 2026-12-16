@@ -49,15 +49,27 @@ func DeclaresUI(params json.RawMessage) bool {
 // MCPInstructions is the initialize hint: search first, then use song_ref.
 const MCPInstructions = "先用 search_songs 搜索，拿到每首歌的 song_ref，再调用其它工具。不要编造 song_ref。"
 
+// MCP protocol revisions this server speaks, oldest first. Latest is the one
+// the server answers with when the client's version is not among them.
+//
+// 2026-07-28 is the current revision; only the handshake is matched, none of
+// its new features (stateless requests, server/discover, resultType …) are
+// implemented — see docs/wiki/agent/mcp-cli.md. The three older revisions are
+// what today's clients (WorkBuddy among them) still send.
+var supported = []string{"2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"}
+
+// Latest is the newest revision this server speaks.
+func Latest() string { return supported[len(supported)-1] }
+
 // Negotiate picks the protocol version. A requested version we implement is echoed;
 // anything else gets the newest one this server speaks.
 func Negotiate(client string) string {
-	switch client {
-	case "2025-03-26", "2025-06-18", "2025-11-25":
-		return client
-	default:
-		return "2025-11-25"
+	for _, v := range supported {
+		if client == v {
+			return client
+		}
 	}
+	return Latest()
 }
 
 // InitializeResult is the MCP initialize result (stdio fallback and /mcp share it).

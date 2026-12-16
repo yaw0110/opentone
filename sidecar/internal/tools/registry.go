@@ -179,15 +179,26 @@ func AsToolError(tool string, err error) *ToolError {
 	return New(CodeInternal, "操作没有完成", "请稍后重试")
 }
 
-// Validate checks args against a hand-written object schema: required keys,
-// property types, string array items and enums. Unknown keys are ignored.
+// Validate checks args against a hand-written tool schema: required keys,
+// property types, string array items and enums. Unknown keys are refused (a
+// misspelt parameter, e.g. song_ids for song_refs, would otherwise be silently
+// dropped); schemas that allow extras (outputSchema's "additionalProperties":
+// true) say so.
 // An optional string that is blank counts as omitted (tools treat it so).
+// Every error says what to change in ToolError.Fix, and its text names the
+// schema's own parameters.
 func Validate(schema map[string]any, args map[string]any) *ToolError {
 	props, _ := schema["properties"].(map[string]any)
 	for _, name := range requiredOf(schema) {
 		if v, ok := args[name]; !ok || v == nil {
-			return New(CodeInvalidArgs, "缺少参数 "+name, "按工具说明补上再调用")
+			return missingParam(props, name)
 		}
+	}
+	for _, name := range sortedKeys(args) {
+		if _, known := props[name]; known || args[name] == nil || allowsExtra(schema) {
+			continue
+		}
+		return unknownParam(args, props, name)
 	}
 	required := map[string]bool{}
 	for _, name := range requiredOf(schema) {
@@ -242,7 +253,7 @@ var typeNames = map[string]string{
 func checkValue(name string, prop map[string]any, v any) *ToolError {
 	typ, _ := prop["type"].(string)
 	if typ != "" && !isType(typ, v) {
-		return New(CodeInvalidArgs, name+" 必须是"+typeNames[typ], "")
+		return wrongValue(name, nil, name+" 必须是"+typeNames[typ])
 	}
 	if typ == "array" {
 		items, _ := prop["items"].(map[string]any)
@@ -250,21 +261,95 @@ func checkValue(name string, prop map[string]any, v any) *ToolError {
 		if it != "" {
 			for _, item := range v.([]any) {
 				if !isType(it, item) {
-					return New(CodeInvalidArgs, name+" 必须是"+typeNames[it]+"数组", "")
+					return wrongValue(name, nil, name+" 必须是"+typeNames[it]+"数组")
 				}
 			}
 		}
 	}
 	if enum := enumOf(prop); len(enum) > 0 {
 		s, _ := v.(string)
-		for _, e := range enum {
-			if s == e {
+		for _, want := range enum {
+			if s == want {
 				return nil
 			}
 		}
-		return New(CodeInvalidArgs, name+" 只能是"+joinOr(enum), "")
+		return New(CodeInvalidArgs, name+" 只能是"+joinOr(enum), "").
+			WithFix(&Fix{Action: FixWrongValue, Param: name, Values: enum})
 	}
 	return nil
+}
+
+// missingParam is a required argument the caller left out. The text keeps its
+// long-standing wording; Fix.Param names what to add.
+func missingParam(props map[string]any, name string) *ToolError {
+	f := &Fix{Action: FixMissingParam, Param: name}
+	if p, ok := props[name].(map[string]any); ok {
+		f.Values = enumOf(p)
+	}
+	return New(CodeInvalidArgs, "缺少参数 "+name, "").WithFix(f)
+}
+
+// unknownParam is a key the schema does not have: often a better name for a
+// required one it does (song_ids → song_refs), which the text spells out.
+func unknownParam(args, props map[string]any, name string) *ToolError {
+	names := sortedKeys(props)
+	f := &Fix{Action: FixUnknownParam, Param: name, Values: names}
+	msg := "没有参数 " + name
+	if misspelt, ok := misspellingFor(args, props, name); ok {
+		f.Other = misspelt
+		msg += "，是否想用 " + misspelt
+	}
+	return New(CodeInvalidArgs, msg, "").WithFix(f)
+}
+
+// misspellingFor reports whether name looks like a typo of a required argument
+// the caller did not send, e.g. song_ids when required song_refs is missing.
+func misspellingFor(args, props map[string]any, name string) (string, bool) {
+	for _, k := range sortedKeys(props) {
+		want := k
+		if _, sent := args[want]; sent {
+			continue
+		}
+		if similar(name, want) {
+			return want, true
+		}
+	}
+	return "", false
+}
+
+// similar: at least half of the longer name's characters are in the other, and
+// the prefixes agree (song_ids / song_refs).
+func similar(a, b string) bool {
+	if a == "" || b == "" || a[0] != b[0] {
+		return false
+	}
+	shared := 0
+	for _, r := range a {
+		if strings.ContainsRune(b, r) {
+			shared++
+		}
+	}
+	longer := max(len([]rune(a)), len([]rune(b)))
+	return shared*2 >= longer && len(a) >= 3
+}
+
+func wrongValue(name string, values []string, message string) *ToolError {
+	return New(CodeInvalidArgs, message, "").WithFix(&Fix{Action: FixWrongValue, Param: name, Values: values})
+}
+
+// allowsExtra reports whether the schema says unknown keys are fine.
+func allowsExtra(schema map[string]any) bool {
+	v, ok := schema["additionalProperties"].(bool)
+	return ok && v
+}
+
+func sortedKeys(m map[string]any) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func isType(typ string, v any) bool {

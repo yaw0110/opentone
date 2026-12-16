@@ -44,6 +44,7 @@ func setMCP(t *testing.T, srv *Server, on bool) {
 func TestAgentCredentialMatrix(t *testing.T) {
 	home := t.TempDir() // /api/mcp/install would write under HOME
 	t.Setenv("HOME", home)
+	setupUserDirs(t, home) // the default config's download dir must land under HOME too, not ~/Music
 	t.Setenv("USERPROFILE", home)
 	srv := toolServer(t, t.TempDir())
 	agentTok := srv.AgentToken()

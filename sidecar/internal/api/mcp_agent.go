@@ -74,6 +74,9 @@ func (s *Server) mcpAllowDownload() bool {
 // dispatchToUI publishes one command and waits for the window to ack it.
 // A late ack for an id that already finished is dropped.
 func (s *Server) dispatchToUI(ctx context.Context, op string, args any, timeout time.Duration) (json.RawMessage, error) {
+	if s.windowForTest != nil {
+		return s.windowForTest(ctx, op, args)
+	}
 	if s.agentHub == nil || s.agentHub.Subscribers() == 0 {
 		return nil, errUIOffline()
 	}
