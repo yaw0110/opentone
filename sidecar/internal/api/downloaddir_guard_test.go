@@ -11,7 +11,7 @@ import (
 	"github.com/yaw0110/opentone/sidecar/internal/provider"
 )
 
-// D-48: a test server whose config.toml has no downloadDir gets config.DefaultDownloadDir()
+// D-49: a test server whose config.toml has no downloadDir gets config.DefaultDownloadDir()
 // — ~/Music/OpenTone on desktop, derived from os.UserHomeDir(). TestMCPDownloadExists used to
 // build one like that and left a 70 KB fake mp3 in the user's real music library.
 //
@@ -69,11 +69,11 @@ func TestEveryTestServerGetsATempDownloadDir(t *testing.T) {
 			if strings.Contains(fn.body, "newTestConfig(") || strings.Contains(fn.body, "downloadDir") {
 				continue
 			}
-			t.Errorf("%s: %s builds a Server without a temp downloadDir — build its config with newTestConfig(t, dir) (or write downloadDir into config.toml yourself); otherwise the test downloads into ~/Music/OpenTone (D-48)", name, fn.name)
+			t.Errorf("%s: %s builds a Server without a temp downloadDir — build its config with newTestConfig(t, dir) (or write downloadDir into config.toml yourself); otherwise the test downloads into ~/Music/OpenTone (D-49)", name, fn.name)
 		}
 	}
 	if helpers == 0 {
-		t.Fatal("newTestConfig(t, dir) is gone or no longer sets downloadDir: the shared test helpers must stay safe (D-48)")
+		t.Fatal("newTestConfig(t, dir) is gone or no longer sets downloadDir: the shared test helpers must stay safe (D-49)")
 	}
 }
 

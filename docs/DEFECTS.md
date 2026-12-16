@@ -787,7 +787,7 @@ D-07 到 D-10 的复现方式相同：把下面列出的新测试原样放到旧
 
 **留痕** 上述测试与 e2e A14/A15；`docs/wiki/agent/tools.md`、`docs/wiki/agent/mcp-cli.md`、`docs/wiki/agent/records-traceability.md`（卡片点击记名差异的理由）、`docs/wiki/glossary.md`、`docs/TOOLS.md`。
 
-## D-48 跑 go test 会往用户真实的音乐文件夹里写假文件
+## D-49 跑 go test 会往用户真实的音乐文件夹里写假文件
 
 **现象** 用户机器上出现 `~/Music/OpenTone/A - done.mp3`（71680 字节 = `70*1024`，正是 `sidecar/internal/api/mcp_download_test.go` 里 `TestMCPDownloadExists` 那段假音频的大小，时间戳也正好是某次 `go test` 的时间）。测试把 `Config` / `DataDir` 都指到了 `t.TempDir()`，但新建的 config.toml 里没有 `downloadDir`，`config.normalize` 便回落到 `config.DefaultDownloadDir()` = `~/Music/OpenTone`（由 `os.UserHomeDir()` 推出），下载测试就把文件下载进了用户的真实音乐库。这类事以前清理过一次又复发，所以这次带守卫。
 

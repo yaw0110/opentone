@@ -23,7 +23,7 @@ import (
 
 // newTestConfig writes config.toml inside dir with downloadDir = dir/downloads. A config
 // without downloadDir falls back to ~/Music/OpenTone (config.DefaultDownloadDir), which puts
-// fake test files in the user's real music library (D-48). An existing config.toml is kept
+// fake test files in the user's real music library (D-49). An existing config.toml is kept
 // (restart tests reuse the dir) — downloadDir is only prepended if it lacks one.
 func newTestConfig(t *testing.T, dir string) string {
 	t.Helper()
