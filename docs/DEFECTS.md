@@ -801,3 +801,19 @@ D-07 到 D-10 的复现方式相同：把下面列出的新测试原样放到旧
 **采用** 方案 1。理由：与仓库已有的守卫方式一致（`sidecar/internal/store/softdelete_test.go` 的 `removeAllowed`、`TestNoPhysicalDeletes`：扫源码，让新写的代码自己撞墙并给出改法），失败信息能直接指到新增的那处 `New(Options{...})`；全局改 `HOME` 会把别处依赖真实主目录的毛病一起掩盖。
 
 **留痕** 上述两条守卫；`sidecar/internal/api/tools_http_test.go:newTestConfig`、`sidecar/internal/api/server_test.go:newTestConfig`；`docs/wiki/platform/testing.md` 规则 4、「Go 单元测试」、「守卫测试」表与「设计取舍」。
+## D-50 窗口确认超时后重试写工具，会重复执行；同一 key 换参数被静默吞掉
+
+**现象** 写类工具（建歌单、加歌、播放、下载…）由窗口执行。`api/mcp_agent.go` 的 `dispatchToUI` 等不到回执就返回 `ui_timeout`，提示「操作可能已经执行；请先查询结果…」（D-39）。提示只管模型；外部客户端（WorkBuddy、Claude Code 这类会自动重试的）不看提示，把同一调用再发一次，sidecar 就再执行一次：多建一张同名歌单（重名加编号）、同一批歌下载两遍。真机联调里卡片按钮连点四次，四次都到了服务端。应用内对话同样：窗口确认超时后模型再调一次，命令会再下发一条。
+
+**复现** `sidecar/internal/tools/idem_test.go`「TestIdemSameKeyRunsOnce」（修复前没有 `idempotency_key`，两次调用跑两次）；`sidecar/internal/api/idempotency_test.go`「TestIdempotencyAfterTimeoutNoSecondCommand」（第一次 `ui_timeout`，窗口还没点，用同一个 key 再调：修复前窗口收到第二条 `playlist.create`）、「TestIdempotencyConcurrentSameKey」（同 key 六个请求同时进来，修复前窗口收到六条）。e2e `scripts/e2e/suites/idem.mjs`：真 stdio 桥用同一个 key 调 `create_playlist` 两次，修复前库里两张歌单。
+
+同一个 key 换参数（本缺陷的第二个面）：`sidecar/internal/tools/idem_test.go`「TestIdemSameKeyOtherArgsConflicts」（同一个 key 先建「跑步」再建「通勤」，修复前第二次返回的是「跑步」那个结果并带 `replayed: true`，第二次的参数被丢掉且没有任何报错）、「TestIdemFingerprint」（键顺序与数组顺序）；`sidecar/internal/api/idempotency_test.go`「TestIdempotencySameKeyOtherArgsConflicts」「TestIdempotencyConflictKeyOrder」（`/mcp` 与 `/api/tools/call` 整条路）。
+
+**方案**
+1. 写类工具的入参加可选 `idempotency_key`（1–64 个可见 ASCII）；sidecar 按（来源, 工具名, key）在 10 分钟内记住**第一次结果**，期内重复调用不执行、直接返回它并标 `replayed: true`（失败也算第一次结果——第一次可能已经改了东西才报错；参数校验这类没进到工具的失败不占 key）。窗口命令再按（key, op, 参数）去重：指令已发出、还没回执时用同一 key 再调，只等第一条的回执，不再下发。表在内存里，有 1024 的上限、按时间过期；不带 key 时行为与今天完全一样。应用内对话的改动调用一律由运行时给 key（会话 + 调用参数摘要），给模型的清单里没有这个参数。**key 同时记住第一次调用的参数指纹**（规范化 JSON 的 SHA-256）：之后 10 分钟内同 key 换参数不是重试而是错误，返回 `idempotency_conflict` 而不是重放第一次的结果（业界惯例：Stripe 等对同 key 不同请求体一律报错，不静默返回旧结果）；参数一致时行为不变。
+2. 窗口侧按指令 id 去重：指令 id 每次新生成，重试是另一条指令；要按 id 去重就得让重试复用 id，等于在客户端与窗口之间传 sidecar 的内部状态（D-39 方案 3 也是这个思路）。
+3. 遇到 `ui_timeout` 时 sidecar 自己补问窗口“执行了没有”：要新增往返协议，窗口可能已关或用户还没点，最后仍会落回“不知道”，而且解决不了“重试时窗口已经执行完”的常见情况。
+
+**采用** 方案 1。工具层：`sidecar/internal/tools/idem.go`（`Replays`，`Replays.Do` 一人执行、其余等同一个结果；冲突检测也在 `Do` 里，按 `argFingerprint` 比对，先于等待和收尾，所以冲突的请求既不改第一次的结果也不占执行）、`argFingerprint`（`json.Marshal` 规范化——对象键有序、数组保序、`1`/`1.0`/`json.Number` 同值——再 SHA-256，只存 64 位十六进制哈希，原始参数不落表）、`tool.go` 的 `Tool.Idempotent` / `addIdemKey` / `idemKey`、`registry.go` 的 `Invoke`（任务不传 key 给执行函数）；13 个写类工具标了 `Idempotent: true`。窗口层：`sidecar/internal/api/mcp_command_key.go`（`command`/`commandJoin`/`commandStart`/`commandEnd`/`commandLeave`），`mcp_agent.go` 的 `dispatchToUI` 先 `commandJoin` 再决定发不发，命令带 `idempotency_key`。应用内：`agent/runtime.go` 的 `runtimeKey` 与 `toolDefs`（用 `tools.SchemaForModel`，清单里去掉这个参数，模型给的 key 不作数）。窗口确认与超时的语义没改。
+
+**留痕** `internal/tools/idem_test.go`（同 key 只执行一次且返回同一结果、不同 key / 不同来源各执行一次、过期后再执行、超长与非法字符被拒、不带 key 行为不变、并发同 key 只执行一次 -race、失败是第一次结果、被拒的调用不占 key、上限与清理、schema）；`internal/api/idempotency_test.go`（`/mcp` 经窗口回执整条路、超时后重试不发第二条命令、下载同 key 只入队一次、非法 key 到不了窗口、并发、应用内对话带 / 补 key）；e2e `scripts/e2e/suites/idem.mjs`（两内核）；契约快照只改了 `tools_list_app.golden`（每个写工具多一个可选属性）；`docs/TOOLS.md`、`docs/wiki/agent/tools.md`、`docs/wiki/agent/mcp-cli.md`。

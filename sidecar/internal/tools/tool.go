@@ -5,6 +5,8 @@ package tools
 
 import (
 	"context"
+	"fmt"
+	"strings"
 )
 
 // Risk is how much a tool can change. Approval and permissions are decided by it.
@@ -97,6 +99,10 @@ type Tool struct {
 	// For any other source the tool does not exist: it is not listed and a call
 	// is unknown_tool (show_songs is only for the in-app conversation).
 	Sources []Source
+	// Idempotent marks a tool that changes something: its schema gets the optional
+	// idempotency_key and the registry replays the first result for a repeated key
+	// (idem.go, D-50). The executor never sees the key.
+	Idempotent bool
 }
 
 // For reports whether the tool exists for this source.
@@ -165,6 +171,119 @@ func (t Tool) Perm() Perm {
 	default:
 		return PermRead
 	}
+}
+
+// IdemKeyDescription is the schema text for the optional idempotency_key of an
+// idempotent tool. One key names one operation; a retry of that same operation
+// carries it again, a different operation gets a new one.
+const IdemKeyDescription = "可选。重试同一次操作请带同一个 key（例如窗口确认超时 ui_timeout、连接中断后重发）：10 分钟内重复调用不会再次执行，直接返回第一次的结果并标明 replayed: true。不同操作必须用不同的 key，否则会拿到上一个操作的结果。1~64 个可见 ASCII 字符（0x21-0x7E，不含空格）。"
+
+// idemKeyProp is the schema entry addIdemKey attaches.
+func idemKeyProp() map[string]any {
+	return map[string]any{
+		"type":        "string",
+		"description": IdemKeyDescription,
+		"maxLength":   idemKeyMax,
+	}
+}
+
+// addIdemKey puts the optional idempotency_key in an idempotent tool's schema.
+// The properties map is copied first: tools may share one (inspect_plugin and
+// install_plugin do), and only the idempotent owner may grow its schema.
+func (t *Tool) addIdemKey() {
+	if !t.Idempotent || t.Schema == nil {
+		return
+	}
+	props, _ := t.Schema["properties"].(map[string]any)
+	if t.Schema["properties"] != nil && props == nil {
+		return // a malformed schema is Register's business
+	}
+	if _, has := props[idemKeyArg]; has {
+		return
+	}
+	grown := make(map[string]any, len(props)+1)
+	for k, v := range props {
+		grown[k] = v
+	}
+	grown[idemKeyArg] = idemKeyProp()
+	t.Schema["properties"] = grown
+}
+
+// SchemaForModel is the schema a model is offered: a copy, because the request
+// encoder may touch it, and for an idempotent tool one without idempotency_key —
+// the in-app conversation keys its own calls. External callers get the registry's
+// itself and keep the key.
+func SchemaForModel(t Tool) map[string]any {
+	params := make(map[string]any, len(t.Schema)+1)
+	for k, v := range t.Schema {
+		params[k] = v
+	}
+	props, _ := params["properties"].(map[string]any)
+	if t.Idempotent && props != nil {
+		without := make(map[string]any, len(props))
+		for k, v := range props {
+			if k != idemKeyArg {
+				without[k] = v
+			}
+		}
+		props = without
+	}
+	if props == nil {
+		props = map[string]any{} // some vendors insist on it
+	}
+	params["properties"] = props
+	return params
+}
+
+// IdempotencyKeyArg is the argument name of an idempotent tool's key.
+const IdempotencyKeyArg = idemKeyArg
+
+// IdempotencyKey is the key an idempotent tool recognizes, checked, for a caller
+// that runs a tool itself (the in-app agent runtime runs approval between the
+// checks and the call, so it cannot use Registry.Invoke alone).
+func IdempotencyKey(args map[string]any) (string, *ToolError) { return idemKey(args) }
+
+// WithoutIdempotencyKey is args without the key, which no tool acts on.
+func WithoutIdempotencyKey(args map[string]any) map[string]any {
+	if _, has := args[idemKeyArg]; !has {
+		return args
+	}
+	rest := make(map[string]any, len(args))
+	for k, v := range args {
+		if k != idemKeyArg {
+			rest[k] = v
+		}
+	}
+	return rest
+}
+
+// idemKey reads and checks the caller's idempotency_key. A missing or blank key
+// means "no key". The check is literal: the key is not trimmed, so "," and ", "
+// stay different keys.
+func idemKey(args map[string]any) (string, *ToolError) {
+	raw, ok := args[idemKeyArg]
+	if !ok || raw == nil {
+		return "", nil
+	}
+	key, ok := raw.(string)
+	if !ok {
+		return "", New(CodeInvalidArgs, "idempotency_key 必须是字符串", "")
+	}
+	if strings.TrimSpace(key) == "" {
+		return "", nil
+	}
+	if len(key) > idemKeyMax {
+		return "", New(CodeInvalidArgs,
+			fmt.Sprintf("idempotency_key 太长（%d 个字符，上限 %d）", len(key), idemKeyMax),
+			"用一个短一点的 key，例如重试时沿用第一次的 key")
+	}
+	for i := 0; i < len(key); i++ {
+		if key[i] < 0x21 || key[i] > 0x7e {
+			return "", New(CodeInvalidArgs, "idempotency_key 只能包含可见 ASCII 字符（字母、数字、标点，不含空格）",
+				"例如 7f3c1a9e-2b44-4b0e-9a55-1c2d3e4f5a6b")
+		}
+	}
+	return key, nil
 }
 
 // ReadOnly is what MCP calls readOnlyHint.

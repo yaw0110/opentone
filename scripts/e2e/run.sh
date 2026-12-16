@@ -20,7 +20,7 @@ PROXY_PORT=${E2E_PROXY_PORT:-18996}
 VITE_PORT=1420                      # 固定：sidecar 的 CORS 只放行 http://localhost:1420
 TOKEN=${E2E_TOKEN:-e2e}
 SUITE_TIMEOUT=${E2E_SUITE_TIMEOUT:-900}
-DEFAULT_SUITES="app agent phone q1 q1b h1b h1c h1d h1e h1f plugins local"
+DEFAULT_SUITES="app agent phone q1 q1b h1b h1c h1d h1e h1f plugins local idem"
 ALL_SUITES="$DEFAULT_SUITES prod shots"
 export PLAYWRIGHT_BROWSERS_PATH=${PLAYWRIGHT_BROWSERS_PATH:-$WORK/browsers}
 
@@ -39,6 +39,7 @@ desc() {
     h1d)   echo "H1d 歌曲卡片的建议操作、隐藏的卡片会话记录、回合中点卡片" ;;
     h1e)   echo "H1e 模型 503 自动重试页脚与明细、sidecar 日志落盘与脱敏" ;;
     h1f)   echo "H1f 读往期会话工具（真模型：需要 OT_KEY / OT_UPSTREAM / OT_MODEL，否则 SKIP）" ;;
+    idem)  echo "幂等键（D-50）：外部来源带同一个 idempotency_key 调 create_playlist 两次，库里只有一个歌单；不同 key 各建一个" ;;
     plugins) echo "音源插件：从文件导入与确认框、设置项、搜索与播放（假数据插件）、停用、AI 安装必弹确认框、卸载、手机宽度（P01-P09）" ;;
     shots) echo "README 截图（不是测试）：生产构建 + 真实音源插件 + 真模型，在隔离的临时数据里截图（需要 OT_KEY/OT_UPSTREAM/OT_MODEL 与 SHOTS_PLUGINS；需显式点名）" ;;
     prod)  echo "生产构建检查：构建好的生产前端逐页打开、搜索、队列、Agent 卡片（需显式点名）" ;;
@@ -128,6 +129,7 @@ suite_cfg() {
     local) S_MODEL=none ;;   # 从零装插件；auto 用来证明 AI 安装仍要确认
     q1|q1b) S_MODEL=none ;;
     h1b|h1c|h1e) S_APPROVAL=auto ;;
+    idem) S_MODEL=none ;;
     h1f) S_MODEL=real; S_APPROVAL=auto; S_SHARE=1 ;;
     shots) S_MODEL=real; S_APPROVAL=ask; S_SHARE=1; S_SOURCES=0; S_FRONT=prod ;;   # 真音源、真模型，不用假数据
     prod) S_FRONT=prod ;;
@@ -190,7 +192,7 @@ run_browser() { # 套件 内核 标签 [PHASE]
   local s=$1 br=$2 tag=$3 phase=${4:-} log="$WORK/logs/$3.log" t0=$SECONDS rc pass fail skip
   say "### $s [$br]"
   ( cd "$HERE" && env OT_API="http://127.0.0.1:$API_PORT" OT_TOKEN="$TOKEN" OT_URL="http://localhost:$VITE_PORT/" FAKE_PORT="$FAKE_PORT" \
-      SHOTS="$W/shots" DB="$W/data/opentone.db" OT_DATA="$W/data" OT_HOME="$W/home" ${phase:+PHASE=$phase} \
+      SHOTS="$W/shots" DB="$W/data/opentone.db" OT_DATA="$W/data" OT_HOME="$W/home" OT_SIDECAR_BIN="$SIDECAR_BIN" ${phase:+PHASE=$phase} \
       node "suites/$s.mjs" "$br" 3>&-; echo $? > "$W/exit" ) 2>&1 | tee "$log" &
   local pipe=$!
   ( sleep "$SUITE_TIMEOUT"; pkill -f "suites/$s.mjs $br" 2>/dev/null; echo "FAIL 套件超过 ${SUITE_TIMEOUT}s 被终止" >> "$log" ) > /dev/null 2>&1 3>&- & WD=$!

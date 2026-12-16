@@ -23,6 +23,11 @@ func (s *Server) registerTools() {
 	reg.SetPolicy(func(c tools.Caller, t tools.Tool) tools.Decision {
 		return tools.Decide(c, t, s.toolState())
 	})
+	// Memory only: after a restart the same key runs again (the caller asked for
+	// a retry a long time ago). Both clocks go through now(), so a test can
+	// move time. Purged on every keyed call and capped at tools.IdemMaxKeys.
+	s.replays = tools.NewReplays(s.now)
+	reg.SetReplays(s.replays)
 	s.toolReg = reg
 	// Every tool says what it returns (B4); a tool registered without an
 	// outputSchema fails TestOutputSchemasCoverEveryTool.

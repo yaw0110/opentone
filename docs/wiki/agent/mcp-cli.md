@@ -1,6 +1,6 @@
 ---
 title: 外部 agent：MCP 与命令行
-summary: 外部 agent 怎么接进来：opentone-sidecar mcp 桥与 /mcp、手写 JSON-RPC、受限凭证与 mcp-runtime.json（D-31）、总开关与写 / 下载权限、窗口内确认、命令行 tools / tool、以及 *_by = mcp:<客户端名> 的记名。
+summary: 外部 agent 怎么接进来：opentone-sidecar mcp 桥与 /mcp、手写 JSON-RPC、受限凭证与 mcp-runtime.json（D-31）、总开关与写 / 下载权限、窗口内确认、幂等键与重试（D-50）、命令行 tools / tool、以及 *_by = mcp:<客户端名> 的记名。
 code:
   - sidecar/internal/api/mcp.go
   - sidecar/internal/api/mcp_errors.go
@@ -9,6 +9,7 @@ code:
   - sidecar/internal/api/agent_cred.go
   - sidecar/internal/api/mcp_tools.go
   - sidecar/internal/api/mcp_agent.go
+  - sidecar/internal/api/mcp_command_key.go
   - sidecar/internal/api/mcp_download.go
   - sidecar/internal/api/mcp_install.go
   - sidecar/internal/api/tool_present.go
@@ -20,6 +21,7 @@ code:
   - sidecar/internal/clientsetup/workbuddy.go
   - sidecar/internal/cli/cli.go
   - sidecar/internal/tools/policy.go
+  - sidecar/internal/tools/idem.go
   - sidecar/internal/version/version.go
   - sidecar/internal/config/config.go
   - sidecar/cmd/opentone-sidecar/main.go
@@ -30,7 +32,7 @@ code:
   - app/src/utils/present.ts
   - app/src/components/PresentCard.vue
 related: [agent/architecture.md, agent/tools.md, agent/records-traceability.md, platform/api-conventions.md, platform/logging-security.md, business/settings-data.md]
-updated: 2026-12-17（B3 结构化错误码、B4 outputSchema 与 2026-07-28）
+updated: 2026-12-17（B2 幂等键 D-50；B3 结构化错误码；B4 outputSchema 与 2026-07-28）
 ---
 
 # 外部 agent：MCP 与命令行
@@ -49,11 +51,11 @@ updated: 2026-12-17（B3 结构化错误码、B4 outputSchema 与 2026-07-28）
 4. **会话只属于窗口里的对话**：`list_sessions`、`read_session`、`show_songs` 只给 `app` 来源——外部 agent 没有对话，也不得读或写用户的对话；它们的清单里没有，调用等同 `unknown_tool`（MCP 里是 JSON-RPC `-32602`）。外部 agent 要**呈现**歌曲另有一个只给 `mcp` / `cli` 的工具 `present_songs`：经 `songs.present` 下发给窗口，用与 `show_songs` 同款的清单卡显示；它不携带、不读、不写任何会话记录，卡片上的按钮仍由用户点击才执行（点击写入的歌单行记 `mcp:<客户端名>` / `cli`，下载超过 10 首照旧确认）；`allowWrite` / `allowDownload` 关掉的建议按钮在投卡前被隐去，回执的 `dropped_actions` 列出被隐去的按钮。
 5. **外部 agent 持受限凭证，不是主 token**（D-31）：见下。
 6. **需要用户确认的操作在 OpenTone 窗口里确认**：`delete_playlist`（60 秒不操作视为拒绝）、一次超过 10 首的 `download_songs`。工具返回「用户没有确认…」或 `ui_timeout`。窗口没打开返回 `ui_offline`。
-7. **记名**：外部 agent 对数据的改动，行上的 `created_by` / `updated_by` / `deleted_by` 写 `mcp:<客户端名>`（取最近一次 `initialize` 的 `clientInfo.name`，清理控制字符、最多 64 个字符；没有则 `mcp`），命令行写 `cli`。多个客户端同时连时可能记成最近那个。
-8. 浏览器（带 `Origin`）调 `/mcp` 一律 403；调 `/api/tools*` 只能以 `app` 身份（`source_denied`）。`/mcp` 不应答 CORS 预检。
-9. 下载限速（`download_songs` 工具本身的限制，各来源都适用）：每分钟最多 100 首（按本进程实际入队计，已存在与映射被拒的不占名额），一次最多 100 首；超出 `rate_limited` / `too_many`。
-10. **出错时给机器可读的码**（B3）：`tools/call` 失败仍是 `isError: true` + 一句中文（**与以前逐字相同**），另在同一结果的 `_meta["opentone.io/error"]` 给出 `{ok:false, error:{code, message, hint, fix?}}`，字段与 `/api/tools/call` 的 `error` 相同。外部模型不必再读中文猜怎么改：`code` 直接分支，`fix` 给出要改的参数。见下「工具出错时的形状」。
-11. **每个工具都声明 `outputSchema`**（B4）：`tools/list` 里手写（不引 schema 生成库），描述 `tools/call` 成功时 `structuredContent` 的形状；测试逐个工具跑一遍真实调用比对。
+7. **重试同一次操作带同一个 `idempotency_key`**（D-50）：写类工具的入参多一个可选键，`ui_timeout`（「操作可能已经执行」）、连接中断、客户端自动重试时把它原样再带上，10 分钟内 sidecar 不会再执行，直接返回第一次的结果并带 `replayed: true`；窗口也不会收到第二条同样的命令。不同操作必须用不同 key：10 分钟内同一个 key 换了参数，sidecar 不执行也不重放，返回 `idempotency_conflict`（「这个 key 上一次用的参数不同」），换一个新的 key 再调即可；参数与上次一致的重试照旧拿到第一次的结果。1–64 个可见 ASCII，超长或含空格 / 中文是 `invalid_args`。不带 key 时与以前完全一样。机制见 [tools.md](tools.md)「幂等键」。
+8. **记名**：外部 agent 对数据的改动，行上的 `created_by` / `updated_by` / `deleted_by` 写 `mcp:<客户端名>`（取最近一次 `initialize` 的 `clientInfo.name`，清理控制字符、最多 64 个字符；没有则 `mcp`），命令行写 `cli`。多个客户端同时连时可能记成最近那个。
+9. 浏览器（带 `Origin`）调 `/mcp` 一律 403；调 `/api/tools*` 只能以 `app` 身份（`source_denied`）。`/mcp` 不应答 CORS 预检。
+10. 下载限速（`download_songs` 工具本身的限制，各来源都适用）：每分钟最多 100 首（按本进程实际入队计，已存在与映射被拒的不占名额），一次最多 100 首；超出 `rate_limited` / `too_many`。
+11. **出错时给机器可读的码**（B3）：`tools/call` 失败仍是 `isError: true` + 一句中文（**与以前逐字相同**），另在同一结果的 `_meta["opentone.io/error"]` 给出 `{ok:false, error:{code, message, hint, fix?}}`，字段与 `/api/tools/call` 的 `error` 相同。外部模型不必再读中文猜怎么改：`code` 直接分支，`fix` 给出要改的参数。见下「工具出错时的形状」。
 
 ## 流程
 
@@ -183,6 +185,8 @@ sequenceDiagram
 | `[mcp]` 配置 | `sidecar/internal/config/config.go` | `sidecar/internal/config/config.go:MCP` |
 | 呈现工具（只给 mcp / cli） | `sidecar/internal/api/tool_present.go` | `sidecar/internal/api/tool_present.go:presentTools`、`sidecar/internal/api/tool_present.go:toolPresentSongs` |
 | 窗口里的呈现卡 | `app/src/stores/present.ts`、`app/src/components/PresentCard.vue`、`app/src/components/agent/SongsCard.vue` | `app/src/stores/present.ts:usePresentStore`、`app/src/components/PresentCard.vue` |
+| 窗口命令按幂等键去重 | `sidecar/internal/api/mcp_command_key.go` | `sidecar/internal/api/mcp_command_key.go:commandKey`、`sidecar/internal/api/mcp_command_key.go:commandJoin`、`sidecar/internal/api/mcp_command_key.go:commandStart` |
+| 幂等结果（工具层） | `sidecar/internal/tools/idem.go` | `sidecar/internal/tools/idem.go:Replays`、`sidecar/internal/tools/idem.go:Replays.Do` |
 | 窗口命令与记名 | `sidecar/internal/api/mcp_agent.go`、`sidecar/internal/api/actor.go` | `sidecar/internal/api/mcp_agent.go:dispatchToUI`、`sidecar/internal/api/actor.go:actorFor`、`sidecar/internal/api/actor.go:actorHeaderValue` |
 | 下载工具（>10 首窗口确认、限速） | `sidecar/internal/api/mcp_download.go` | `sidecar/internal/api/mcp_download.go:toolDownloadSongs`、`sidecar/internal/api/mcp_download.go:mcpDownloadRate` |
 | stdio 桥 | `sidecar/internal/mcpbridge/bridge.go` | `sidecar/internal/mcpbridge/bridge.go:Run`、`sidecar/internal/mcpbridge/bridge.go:HTTPTimeout`、`sidecar/internal/mcpbridge/bridge.go:ReadRuntime` |
@@ -196,6 +200,7 @@ sequenceDiagram
 - `mcp-runtime.json`：`{url, token（受限凭证）, pid}`，0600；开关关闭时删除。
 - kv `mcp_last_client`：最近一次连接的客户端 `{name, version, at}`，设置页显示，也用于 `mcp:<客户端名>` 的记名。
 - 行上的 `*_by`：`mcp:<客户端名>` / `cli`，见 [records-traceability.md](records-traceability.md)。
+- 幂等记录只在内存（不落盘、不进数据库）：`(来源, 工具名, idempotency_key)` → 第一次的结果，10 分钟；窗口命令 `(key, op, 参数哈希)` 在窗口回答后同样保留 10 分钟。各有 1024 的上限，过期即清；重启后同一 key 视为没执行过。
 - `~/.workbuddy/mcp.json`：WorkBuddy 自己的配置，只有 `mcpServers.opentone` 的 `command` 与 `args` 由 OpenTone 增改，条目里的其它字段（如 `disabled`、`env`）不动；写前备份为 `mcp.json.bak-<时间戳>`。
 
 ## 设计取舍
@@ -207,8 +212,9 @@ sequenceDiagram
 - **受限凭证而不是主 token / 不是按客户端签发**：方案 3（给每个客户端单独签发并可撤销）需要配对界面，范围过大，留待以后；方案 2（无 Origin 的 app 降级）区分不出应用自己的请求，也堵不住 ack 冒用（D-31）。
 - **桥在 OpenTone 没开时仍答 `initialize`、回空 `tools/list`**：客户端不会把“应用没开”当成协议错误。
 - **外部 agent 看不到会话工具，但能把歌摆到窗口**：`list_sessions` / `read_session` / `show_songs` 只给 `app`，外部程序读不到也写不了对话；只想让用户看到一批歌时用 `present_songs`，窗口画同款清单卡，点击与记名照旧（R-51）；`allowWrite` / `allowDownload` 关掉的建议按钮不下发（`filterPresentActions`），清单照常投到窗口。
+- **重试的保护放在工具层、而不是让客户端自己判断**：`ui_timeout` 的提示（D-39）要求模型先查再决定，但自动重试的客户端不会看提示；key 由调用方给，sidecar 只负责「同一个 key 只执行一次」，不猜哪两次是同一次；同 key 换参数报冲突而不是静默重放，也是同一个取舍：它只能判断 key 相同，判断不了是不是「同一次」的是调用方（D-50）。结果也记失败：第一次可能已经改了东西才报错。
 - **窗口确认而不是客户端确认**：确认发生在用户真正看着的 OpenTone 窗口里；60 秒不点视为拒绝（MCP-PRD）。
-- 出处：D-31、R-37、R-39。
+- 出处：D-31、D-39、D-50、R-37、R-39。
 
 ## 改动时注意
 
@@ -216,6 +222,7 @@ sequenceDiagram
 - 窗口命令的 `op` 超时必须小于 `mcpbridge.HTTPTimeout`（100 秒）；新增需要用户确认的 op 时一并检查。
 - 给应用独有的工具设 `Sources`，外部来源的清单与数量就不会变；契约快照里只有 `sidecar/internal/api/testdata/contract/tools_list_app.golden`（应用内清单）随之变化，别的 `tools_*` 快照出现 diff 说明改到了外部来源能看到的东西。
 - 新增工具后外部 agent 的数量断言：`TestMCPProtocol`、`TestToolsListVisibility`。
+- 幂等键有测试：`sidecar/internal/tools/idem_test.go`（同 key 只跑一次、不同 key、过期、非法 key、并发、失败也算第一次结果、运行中的首次调用跨过窗口）、`sidecar/internal/api/idempotency_test.go`（走 `/mcp` 到窗口回执的整条路、超时后重试用同一 key 不再下发命令、用户越过窗口才点、应用内对话自己给 key 且清单里没有这个参数）；e2e `scripts/e2e/suites/idem.mjs`（真 stdio 桥：同 key 两次，库里只有一个歌单）。
 - 新增工具时**必须**在 `mcp_output.go` 的 `outputSchemas` 里加一条 `outputSchema`，并给它一个 `Example` 调用：`TestOutputSchemasCoverEveryTool` 会拒绝没有 schema 的工具，`TestOutputSchemasMatchResults` 会拿真实返回逐键比对。改了某个工具的返回字段，同步改 schema，否则就是测试红了之后再说。
 - 加了 `outputSchema`/`_meta` 之后，`tools/list` 与失败的 `tools/call` 都变大了：一个工具的 schema 是几十行文本，仍远小于描述。
 - 错误码只能加不能改名；新增 `fix.action` 时同时更新 `internal/tools/errors.go` 的常量、本页「工具出错时的形状」与 `docs/TOOLS.md`「错误码」。
