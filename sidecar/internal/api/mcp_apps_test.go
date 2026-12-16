@@ -1,8 +1,10 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -10,17 +12,32 @@ import (
 	"github.com/yaw0110/opentone/sidecar/internal/tools"
 )
 
-// W2 · MCP Apps. A host that declares the UI extension in initialize gets the song-list card
+// W2 · MCP Apps. A session whose client declared the UI extension in initialize (the stdio
+// bridge marks it with the X-OpenTone-MCP-UI header on every /mcp POST) gets the song-list card
 // resource, _meta.ui.resourceUri on the card's tools and present_songs' card result instead of
-// the OpenTone window card. Every other client keeps the pre-MCP-Apps behaviour byte for byte.
+// the OpenTone window card. Every other session keeps the pre-MCP-Apps behaviour byte for byte.
 
-func mcpRPC(t *testing.T, srv *Server, method string, params any) map[string]any {
+// mcpRPCHeader posts one JSON-RPC request to /mcp with the given per-session UI capability
+// header value ("" = no header). The stdio bridge sets it to "1" only for a session whose
+// initialize declared the MCP Apps UI extension.
+func mcpRPCHeader(t *testing.T, srv *Server, uiHeader, method string, params any) map[string]any {
 	t.Helper()
 	body := map[string]any{"jsonrpc": "2.0", "id": 1, "method": method}
 	if params != nil {
 		body["params"] = params
 	}
-	rr := gateDo(t, srv, http.MethodPost, "/mcp", body)
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(raw))
+	req.Header.Set("X-Token", "t")
+	req.Header.Set("Content-Type", "application/json")
+	if uiHeader != "" {
+		req.Header.Set(mcpUIHeader, uiHeader)
+	}
+	rr := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rr, req)
 	if rr.Code != 200 {
 		t.Fatalf("%s: %d %s", method, rr.Code, rr.Body.String())
 	}
@@ -29,6 +46,22 @@ func mcpRPC(t *testing.T, srv *Server, method string, params any) map[string]any
 		t.Fatalf("%s: %v (%s)", method, err, rr.Body.String())
 	}
 	return out
+}
+
+// mcpRPCUI is one request from a UI session (ui) or a plain one (no header).
+func mcpRPCUI(t *testing.T, srv *Server, ui bool, method string, params any) map[string]any {
+	t.Helper()
+	header := ""
+	if ui {
+		header = "1"
+	}
+	return mcpRPCHeader(t, srv, header, method, params)
+}
+
+// mcpRPC is a request from a session without the UI header: the safe default (no UI).
+func mcpRPC(t *testing.T, srv *Server, method string, params any) map[string]any {
+	t.Helper()
+	return mcpRPCUI(t, srv, false, method, params)
 }
 
 func mcpInitAs(t *testing.T, srv *Server, ui bool) map[string]any {
@@ -48,7 +81,7 @@ func mcpInitAs(t *testing.T, srv *Server, ui bool) map[string]any {
 			},
 		}
 	}
-	out := mcpRPC(t, srv, "initialize", params)
+	out := mcpRPCUI(t, srv, ui, "initialize", params)
 	result, ok := out["result"].(map[string]any)
 	if !ok {
 		t.Fatalf("initialize %v", out)
@@ -56,10 +89,11 @@ func mcpInitAs(t *testing.T, srv *Server, ui bool) map[string]any {
 	return result
 }
 
-// mcpToolCall calls one tool and returns the raw MCP result object.
-func mcpToolCall(t *testing.T, srv *Server, name string, args map[string]any) map[string]any {
+// mcpToolCall calls one tool and returns the raw MCP result object. ui is the session's UI
+// capability header (what the bridge adds for a session that declared the extension).
+func mcpToolCall(t *testing.T, srv *Server, ui bool, name string, args map[string]any) map[string]any {
 	t.Helper()
-	out := mcpRPC(t, srv, "tools/call", map[string]any{"name": name, "arguments": args})
+	out := mcpRPCUI(t, srv, ui, "tools/call", map[string]any{"name": name, "arguments": args})
 	res, ok := out["result"].(map[string]any)
 	if !ok {
 		t.Fatalf("tools/call %s: %v", name, out)
@@ -178,7 +212,7 @@ func TestMCPAppsToolMetaOnlyForUIClients(t *testing.T) {
 	}
 
 	mcpInitAs(t, srv, true)
-	ui := mcpRPC(t, srv, "tools/list", nil)["result"].(map[string]any)["tools"].([]any)
+	ui := mcpRPCUI(t, srv, true, "tools/list", nil)["result"].(map[string]any)["tools"].([]any)
 	for _, name := range []string{"present_songs", "play", "create_playlist", "add_to_playlist", "download_songs"} {
 		meta, found := metaOf(ui, name)
 		if !found {
@@ -195,37 +229,126 @@ func TestMCPAppsToolMetaOnlyForUIClients(t *testing.T) {
 		}
 	}
 
-	// Declaring a different extension (or a different mime type) is not the UI extension.
+	// Declaring the extension is not enough on its own: the capability travels in the request's
+	// header, so a request without it (a host hitting /mcp directly) gets the plain list.
 	out := mcpRPC(t, srv, "initialize", map[string]any{
 		"protocolVersion": "2025-11-25",
-		"clientInfo":      map[string]any{"name": "Other", "version": "1"},
+		"clientInfo":      map[string]any{"name": "WorkBuddy", "version": "5.12.3"},
 		"capabilities": map[string]any{"extensions": map[string]any{
-			uiExtensionID: map[string]any{"mimeTypes": []any{"text/plain"}},
+			uiExtensionID: map[string]any{"mimeTypes": []any{mcpAppsMIME}},
 		}},
 	})
 	if _, ok := out["result"].(map[string]any); !ok {
 		t.Fatalf("initialize %v", out)
 	}
-	if srv.mcpUIEnabled() {
-		t.Fatal("a different mime type must not count as the UI extension")
+	declaredNoHeader := mcpRPC(t, srv, "tools/list", nil)["result"].(map[string]any)["tools"].([]any)
+	for _, raw := range declaredNoHeader {
+		if _, ok := raw.(map[string]any)["_meta"]; ok {
+			t.Fatalf("request without the header got _meta on %v", raw.(map[string]any)["name"])
+		}
 	}
 
-	// A card callback opens a fresh session; if the same client omits the extension there, the
-	// main session keeps its card (a different client's initialize clears it).
-	mcpInitAs(t, srv, true)
-	if !srv.mcpUIEnabled() {
-		t.Fatal("UI client should be recognised")
+	// Only the value "1" means UI: anything else (or no header) is the safe default, no UI.
+	for _, v := range []string{"0", "true", "yes"} {
+		tools := mcpRPCHeader(t, srv, v, "tools/list", nil)["result"].(map[string]any)["tools"].([]any)
+		for _, raw := range tools {
+			if _, ok := raw.(map[string]any)["_meta"]; ok {
+				t.Fatalf("header %q counted as UI on %v", v, raw.(map[string]any)["name"])
+			}
+		}
 	}
-	mcpRPC(t, srv, "initialize", map[string]any{
-		"protocolVersion": "2025-11-25",
-		"clientInfo":      map[string]any{"name": "WorkBuddy", "version": "5.12.3"},
-	})
-	if !srv.mcpUIEnabled() {
-		t.Fatal("the same client's callback session must not clear the UI capability")
+}
+
+// D-48 regression: the UI capability belongs to the session, not to the server. Two sessions hit
+// the same /mcp interleaved; the one without the header never gets _meta and present_songs always
+// takes the B1 window branch, even after the UI session's initialize ran (the old global state
+// leaked the card to whoever sent tools/list last).
+func TestMCPAppsCapabilityIsPerSession(t *testing.T) {
+	srv := toolServer(t, t.TempDir())
+	enableDownloadMCP(t, srv, true)
+	ref := seedRef(srv, "q1", true)
+
+	presentHasMeta := func(tools []any) bool {
+		for _, raw := range tools {
+			tool := raw.(map[string]any)
+			if tool["name"] != "present_songs" {
+				continue
+			}
+			_, has := tool["_meta"]
+			return has
+		}
+		t.Fatal("present_songs missing from tools/list")
+		return false
 	}
+	plainList := func() []any {
+		t.Helper()
+		return mcpRPC(t, srv, "tools/list", nil)["result"].(map[string]any)["tools"].([]any)
+	}
+	uiList := func() []any {
+		t.Helper()
+		return mcpRPCUI(t, srv, true, "tools/list", nil)["result"].(map[string]any)["tools"].([]any)
+	}
+
+	// ① claude-code initializes without the UI extension: no header, no _meta.
 	mcpInitAs(t, srv, false)
-	if srv.mcpUIEnabled() {
-		t.Fatal("a non-UI client must not get the card")
+	if presentHasMeta(plainList()) {
+		t.Fatal("no-UI session got _meta before any UI client connected")
+	}
+
+	// ② WorkBuddy initializes with the UI extension: its session carries the header.
+	mcpInitAs(t, srv, true)
+	if !presentHasMeta(uiList()) {
+		t.Fatal("UI session got no _meta")
+	}
+
+	// ③ claude-code does not re-initialize; the UI session's initialize must not change it.
+	if presentHasMeta(plainList()) {
+		t.Fatal("_meta leaked from the UI session to a session without the header")
+	}
+
+	// Its present_songs still pushes to the OpenTone window (B1), with the window receipt.
+	sub := srv.agentHub.Subscribe()
+	defer srv.agentHub.Unsubscribe(sub)
+	cmdCh := collectWindow(srv, sub.C, `{"presented":true}`)
+	win := mcpToolCall(t, srv, false, "present_songs", map[string]any{
+		"song_refs": []any{ref}, "title": "夜跑",
+	})
+	var cmd struct {
+		ID string `json:"id"`
+		Op string `json:"op"`
+	}
+	if err := json.Unmarshal(<-cmdCh, &cmd); err != nil || cmd.Op != "songs.present" || cmd.ID == "" {
+		t.Fatalf("window command op=%q id=%q err=%v", cmd.Op, cmd.ID, err)
+	}
+	if _, ok := win["_meta"]; ok {
+		t.Fatalf("no-UI session got a card result: %v", win)
+	}
+	if msg, _ := win["structuredContent"].(map[string]any)["message"].(string); !strings.HasPrefix(msg, "已在 OpenTone 窗口向用户展示「夜跑」1 首") {
+		t.Fatalf("window receipt = %v", win["structuredContent"])
+	}
+
+	// The UI session still gets the card, with no OpenTone window involved.
+	card := mcpToolCall(t, srv, true, "present_songs", map[string]any{
+		"song_refs": []any{ref}, "title": "夜跑",
+	})
+	if card["isError"] == true {
+		t.Fatalf("card result = %v", card)
+	}
+	meta, _ := card["_meta"].(map[string]any)
+	if meta["ui/resourceUri"] != songsUIURI {
+		t.Fatalf("UI session card _meta = %v", meta)
+	}
+	if data, _ := card["structuredContent"].(map[string]any); data == nil || data["title"] != "夜跑" {
+		t.Fatalf("UI session card data = %v", card["structuredContent"])
+	}
+
+	// Even after the UI session's present_songs, the no-header session stays without _meta, and
+	// the UI session keeps its own.
+	if presentHasMeta(plainList()) {
+		t.Fatal("_meta leaked after the UI session's present_songs")
+	}
+	if !presentHasMeta(uiList()) {
+		t.Fatal("UI session lost _meta")
 	}
 }
 
@@ -238,7 +361,7 @@ func TestMCPAppsPresentSongsCardVersusWindow(t *testing.T) {
 	// UI-capable host: the card is drawn in the client's conversation, so present_songs succeeds
 	// with no OpenTone window at all and returns the card data in structuredContent.
 	mcpInitAs(t, srv, true)
-	card := mcpToolCall(t, srv, "present_songs", map[string]any{
+	card := mcpToolCall(t, srv, true, "present_songs", map[string]any{
 		"song_refs": []any{ref}, "title": "夜跑", "note": "适合跑步",
 		"actions": []any{map[string]any{"kind": "play"}, map[string]any{"kind": "download"}},
 	})
@@ -295,7 +418,7 @@ func TestMCPAppsPresentSongsCardVersusWindow(t *testing.T) {
 	sub := srv.agentHub.Subscribe()
 	mcpInitAs(t, srv, false)
 	cmdCh := collectWindow(srv, sub.C, `{"presented":true}`)
-	win := mcpToolCall(t, srv, "present_songs", map[string]any{
+	win := mcpToolCall(t, srv, false, "present_songs", map[string]any{
 		"song_refs": []any{ref}, "title": "夜跑",
 	})
 	var cmd struct {
@@ -323,7 +446,7 @@ func TestMCPAppsPresentSongsCardVersusWindow(t *testing.T) {
 	// No window and no extension is still ui_offline, exactly like before MCP Apps.
 	srv.agentHub.Unsubscribe(sub)
 	mcpInitAs(t, srv, false)
-	offline := mcpToolCall(t, srv, "present_songs", map[string]any{"song_refs": []any{ref}})
+	offline := mcpToolCall(t, srv, false, "present_songs", map[string]any{"song_refs": []any{ref}})
 	if offline["isError"] != true || !strings.Contains(resultText(t, offline), agentUIOffline) {
 		t.Fatalf("offline = %v", offline)
 	}
@@ -359,7 +482,7 @@ func TestMCPAppsPresentSongsPermissions(t *testing.T) {
 			// Every suggested button goes in; the switches decide what the card shows.
 			actions := append(append([]any{}, writeActions...), map[string]any{"kind": "download"})
 			// showActionsMax is 4, so send the write ones and download separately when needed.
-			card := mcpToolCall(t, srv, "present_songs", map[string]any{
+			card := mcpToolCall(t, srv, true, "present_songs", map[string]any{
 				"song_refs": []any{ref}, "title": "夜跑", "actions": actions[:4],
 			})
 			if card["isError"] == true {
@@ -419,7 +542,7 @@ func TestMCPAppsCardCallbacksKeepPolicyAndAttribution(t *testing.T) {
 	sub := srv.agentHub.Subscribe()
 	defer srv.agentHub.Unsubscribe(sub)
 	first := collectWindow(srv, sub.C, `{"id":"pl1","name":"夜跑","added":1}`)
-	created := mcpToolCall(t, srv, "create_playlist", map[string]any{"name": "夜跑", "song_refs": []any{ref}})
+	created := mcpToolCall(t, srv, true, "create_playlist", map[string]any{"name": "夜跑", "song_refs": []any{ref}})
 	if created["isError"] == true {
 		t.Fatalf("create_playlist = %v", created)
 	}
@@ -438,7 +561,7 @@ func TestMCPAppsCardCallbacksKeepPolicyAndAttribution(t *testing.T) {
 
 	// play → same play tool, same window op; queue uses mode append.
 	second := collectWindow(srv, sub.C, `{"mode":"append","count":1}`)
-	played := mcpToolCall(t, srv, "play", map[string]any{"song_refs": []any{ref}, "mode": "append"})
+	played := mcpToolCall(t, srv, true, "play", map[string]any{"song_refs": []any{ref}, "mode": "append"})
 	if played["isError"] == true {
 		t.Fatalf("play = %v", played)
 	}
@@ -459,7 +582,7 @@ func TestMCPAppsCardCallbacksKeepPolicyAndAttribution(t *testing.T) {
 	if rr.Code != 200 {
 		t.Fatalf("config %d %s", rr.Code, rr.Body.String())
 	}
-	dl := mcpToolCall(t, srv, "download_songs", map[string]any{"song_refs": []any{ref}})
+	dl := mcpToolCall(t, srv, true, "download_songs", map[string]any{"song_refs": []any{ref}})
 	if dl["isError"] != true || !strings.Contains(resultText(t, dl), tools.TextDownloadOff) {
 		t.Fatalf("download callback = %v", dl)
 	}
@@ -470,7 +593,7 @@ func TestMCPAppsCardCallbacksKeepPolicyAndAttribution(t *testing.T) {
 	if rr.Code != 200 {
 		t.Fatalf("config %d %s", rr.Code, rr.Body.String())
 	}
-	pl := mcpToolCall(t, srv, "create_playlist", map[string]any{"name": "夜跑", "song_refs": []any{ref}})
+	pl := mcpToolCall(t, srv, true, "create_playlist", map[string]any{"name": "夜跑", "song_refs": []any{ref}})
 	if pl["isError"] != true || !strings.Contains(resultText(t, pl), tools.TextWriteOff) {
 		t.Fatalf("write callback = %v", pl)
 	}
@@ -488,7 +611,8 @@ func TestMCPAppsHostFlow(t *testing.T) {
 	srv.rememberClient("WorkBuddy", "5.12.3")
 	ref := seedRef(srv, "q1", true)
 
-	// 1. initialize declares capabilities.extensions["io.modelcontextprotocol/ui"].
+	// 1. initialize declares capabilities.extensions["io.modelcontextprotocol/ui"]; its bridge
+	// marks every later /mcp request of the session with the UI capability header.
 	init := mcpInitAs(t, srv, true)
 	if caps := init["capabilities"].(map[string]any); caps["resources"] == nil {
 		t.Fatalf("capabilities = %v", caps)
@@ -496,7 +620,7 @@ func TestMCPAppsHostFlow(t *testing.T) {
 
 	// 2. tools/list: present_songs and the card's action tools are in the catalog.
 	var catalog []string
-	for _, raw := range mcpRPC(t, srv, "tools/list", nil)["result"].(map[string]any)["tools"].([]any) {
+	for _, raw := range mcpRPCUI(t, srv, true, "tools/list", nil)["result"].(map[string]any)["tools"].([]any) {
 		tool := raw.(map[string]any)
 		if meta, _ := tool["_meta"].(map[string]any); meta != nil {
 			if meta["ui"].(map[string]any)["resourceUri"] != songsUIURI {
@@ -512,14 +636,14 @@ func TestMCPAppsHostFlow(t *testing.T) {
 	}
 
 	// 3. resources/read: the host fetches the HTML with the MCP Apps mime type.
-	read := mcpRPC(t, srv, "resources/read", map[string]any{"uri": songsUIURI})
+	read := mcpRPCUI(t, srv, true, "resources/read", map[string]any{"uri": songsUIURI})
 	entry := read["result"].(map[string]any)["contents"].([]any)[0].(map[string]any)
 	if entry["mimeType"] != mcpAppsMIME || !strings.Contains(entry["text"].(string), "ui/notifications/tool-result") {
 		t.Fatalf("resources/read = %v", entry["mimeType"])
 	}
 
 	// 4. tools/call present_songs: the host pushes this result to the card, which reads structuredContent.
-	card := mcpToolCall(t, srv, "present_songs", map[string]any{
+	card := mcpToolCall(t, srv, true, "present_songs", map[string]any{
 		"song_refs": []any{ref}, "title": "夜跑", "note": "外部大脑挑的",
 		"actions": []any{map[string]any{"kind": "play"}},
 	})
@@ -542,7 +666,7 @@ func TestMCPAppsHostFlow(t *testing.T) {
 	sub := srv.agentHub.Subscribe()
 	defer srv.agentHub.Unsubscribe(sub)
 	cmdCh := collectWindow(srv, sub.C, `{"mode":"now","count":1}`)
-	played := mcpToolCall(t, srv, "play", map[string]any{"song_refs": refs, "mode": "now"})
+	played := mcpToolCall(t, srv, true, "play", map[string]any{"song_refs": refs, "mode": "now"})
 	if played["isError"] == true {
 		t.Fatalf("play = %v", played)
 	}

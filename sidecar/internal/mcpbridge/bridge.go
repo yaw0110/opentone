@@ -149,17 +149,40 @@ func describeResult(res clientsetup.Result) string {
 	return text
 }
 
+// session is one MCP client session: one bridge process per stdio connection. It remembers
+// whether this session's initialize declared the MCP Apps UI extension so every /mcp POST of
+// the session can carry the answer in a header. Nothing is shared between sessions.
+type session struct {
+	ui bool
+}
+
+// noteInitialize reads an initialize request and records whether this session's client declares
+// the MCP Apps UI extension (mime text/html;profile=mcp-app). A later initialize without the
+// extension clears it: the capability belongs to the session that declared it, not to an earlier
+// one.
+func (s *session) noteInitialize(line []byte) {
+	var msg struct {
+		Params json.RawMessage `json:"params"`
+	}
+	if json.Unmarshal(line, &msg) != nil {
+		s.ui = false
+		return
+	}
+	s.ui = version.DeclaresUI(msg.Params)
+}
+
 // Run reads JSON-RPC lines from stdin until EOF and exits 0.
 func Run(stdin io.Reader, stdout, stderr io.Writer, configPath string) int {
 	sc := bufio.NewScanner(stdin)
 	sc.Buffer(make([]byte, 0, 64*1024), 4<<20)
 	client := &http.Client{Timeout: HTTPTimeout}
+	sess := &session{}
 	for sc.Scan() {
 		line := append([]byte(nil), bytes.TrimSpace(sc.Bytes())...)
 		if len(line) == 0 {
 			continue
 		}
-		handleLine(client, stdout, stderr, configPath, line)
+		handleLine(client, stdout, stderr, configPath, sess, line)
 	}
 	if err := sc.Err(); err != nil {
 		fmt.Fprintf(stderr, "mcp: %v\n", err)
@@ -168,7 +191,7 @@ func Run(stdin io.Reader, stdout, stderr io.Writer, configPath string) int {
 	return 0
 }
 
-func handleLine(client *http.Client, stdout, stderr io.Writer, configPath string, line []byte) {
+func handleLine(client *http.Client, stdout, stderr io.Writer, configPath string, sess *session, line []byte) {
 	if line[0] == '[' {
 		_ = writeLine(stdout, rpcErr(nil, -32600, "batch requests are not supported"))
 		return
@@ -178,7 +201,10 @@ func handleLine(client *http.Client, stdout, stderr io.Writer, configPath string
 		_ = writeLine(stdout, rpcErr(nil, -32700, "parse error"))
 		return
 	}
-	body, silent, err := postMCP(client, configPath, line)
+	if method == "initialize" {
+		sess.noteInitialize(line)
+	}
+	body, silent, err := postMCP(client, configPath, line, sess.ui)
 	if silent {
 		return
 	}
@@ -197,7 +223,7 @@ func handleLine(client *http.Client, stdout, stderr io.Writer, configPath string
 	_ = writeLine(stdout, body)
 }
 
-func postMCP(client *http.Client, configPath string, line []byte) ([]byte, bool, error) {
+func postMCP(client *http.Client, configPath string, line []byte, ui bool) ([]byte, bool, error) {
 	rt, err := readRuntime(configPath)
 	if err != nil {
 		return nil, false, errors.New("runtime file unavailable")
@@ -212,6 +238,9 @@ func postMCP(client *http.Client, configPath string, line []byte) ([]byte, bool,
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("X-Token", rt.Token)
+	if ui {
+		req.Header.Set(version.UIHeader, "1")
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, false, err

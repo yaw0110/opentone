@@ -786,3 +786,18 @@ D-07 到 D-10 的复现方式相同：把下面列出的新测试原样放到旧
 **采用** 方案 1（`sidecar/internal/api/tool_present.go:filterPresentActions`，在校验之前过滤，所以被禁的 `add_to_playlist` 指向已删歌单也不会让整次调用失败；`presentModelReply` 增加 `dropped_actions` 与 `message` 说明）。`show_songs`（app 来源）不看这两个开关，行为不变。e2e A14 的关闭断言改成 `waitFor({ state: "hidden" })`，落库等待改为轮询条件。
 
 **留痕** 上述测试与 e2e A14/A15；`docs/wiki/agent/tools.md`、`docs/wiki/agent/mcp-cli.md`、`docs/wiki/agent/records-traceability.md`（卡片点击记名差异的理由）、`docs/wiki/glossary.md`、`docs/TOOLS.md`。
+
+## D-48 MCP Apps 的 UI 能力记在 sidecar 全局状态上，多客户端同连会串台
+
+**现象** `sidecar/internal/api/mcp_apps.go` 的 `setMCPUI` 把「客户端是否声明了 UI 扩展」记在 server 的全局字段 `s.mcpUI` / `s.mcpUIWho` 上，按「最近一次 `initialize`」判定，客户端身份还取自自报的 `clientInfo.name`。两个会话打同一个 `/mcp` 时：claude-code 先 `initialize`（不声明 UI）→ `tools/list` 里 `present_songs` 没有 `_meta.ui`；WorkBuddy 再 `initialize`（声明 UI）；claude-code 不重发 `initialize` 再 `tools/list` → `present_songs` 带上了 `_meta.ui`。此后 claude-code 调 `present_songs` 会走 UI 分支，拿到一张它画不出来的卡片结果，而且不再往 OpenTone 窗口投卡——用户在客户端和窗口都看不到东西。真机上 WorkBuddy 与 Claude Code / Codex 同时连着是常态。
+
+**复现** `sidecar/internal/api/mcp_apps_test.go` 的 `TestMCPAppsCapabilityIsPerSession`：同一 server 上两个会话交错三步（不带头的 claude-code `initialize` → 带头的 WorkBuddy `initialize` → claude-code 不重发 `initialize` 再 `tools/list`），断言不带头的会话始终没有 `_meta`、`present_songs` 始终走窗口分支（窗口收到 `songs.present`、回执是「已在 OpenTone 窗口…」），带头的会话始终走卡片分支；修复前第三步 `tools/list` 与 `present_songs` 都会串成卡片。桥侧 `sidecar/internal/mcpbridge/bridge_test.go` 的 `TestBridgeForwardsUICapabilityHeaderPerSession`：声明 / 不声明 / 别的 mime / 桥重启（新会话）四种情况下后续请求有没有带 `X-OpenTone-MCP-UI: 1`。能力判定本身有 `sidecar/internal/version/version_test.go` 的 `TestDeclaresUI`。
+
+**方案**
+1. 能力跟着会话走：stdio 桥（本来就是一个客户端连接一个进程）转发 `initialize` 时自己解析 `capabilities.extensions["io.modelcontextprotocol/ui"]` 的 `mimeTypes` 是否含 `text/html;profile=mcp-app`，记住在这个桥进程上；此后该会话每次 POST `/mcp` 带 `X-OpenTone-MCP-UI: 1`（没声明就不带）。服务端删掉全局字段，`/mcp` 入口按**这个请求的头**决定走不走 UI 分支（结果放进该请求的 ctx），没有头一律按不支持 UI（今天的 B1 窗口卡行为）。头是自家桥加的，不是外部可信输入，且只影响「卡片 vs 窗口」的呈现，不放宽任何权限。
+2. 用 MCP 的会话 id（`Mcp-Session-Id` 头）在服务端建表：`/mcp` 目前每个 POST 独立、不签发会话 id，要自己造一套生命周期与清理；桥已经是每会话一个进程，服务端只缺一个请求头，方案 1 更小。
+3. 按 `clientInfo.name` 维护一张客户端能力表（最新的那个名字算数）：名字是自报的，两个客户端同名就错，且一个客户端有多个会话时仍无法区分。
+
+**采用** 方案 1。`sidecar/internal/version/version.go` 放共享常量与 `DeclaresUI`（`UIHeader = "X-OpenTone-MCP-UI"`）；`sidecar/internal/mcpbridge/bridge.go` 的 `session.noteInitialize` 在每个 `initialize` 上重算（同一会话再收到不带扩展的 `initialize` 会清掉，桥重启是新会话不继承）；`sidecar/internal/api/mcp.go:handleMCP` 按头把该请求标成 UI（`sidecar/internal/api/mcp_apps.go:mcpUIRequest`），`tools/list` 与 `present_songs` 都只看该请求的 ctx，`s.mcpUI` / `s.mcpUIWho` / `setMCPUI` / `mcpUIEnabled` 整个删掉。**已知限制**：直接打 `/mcp`（不经桥）的 UI 宿主拿不到卡片，这是有意的取舍。
+
+**留痕** 上述测试；`docs/wiki/agent/mcp-cli.md`（「MCP Apps」：按会话分叉、安全默认、头不放宽权限、已知限制）、`docs/wiki/agent/tools.md`、`docs/TOOLS.md`。

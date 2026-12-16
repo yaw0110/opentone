@@ -27,7 +27,7 @@ code:
   - app/src/utils/present.ts
   - app/src/components/PresentCard.vue
 related: [agent/architecture.md, agent/tools.md, agent/records-traceability.md, platform/api-conventions.md, platform/logging-security.md, business/settings-data.md]
-updated: 2026-12-17（MCP Apps：卡片画在客户端对话里）
+updated: 2026-12-18（D-48：UI 能力跟着会话走，桥按会话带 X-OpenTone-MCP-UI 头）
 ---
 
 # 外部 agent：MCP 与命令行
@@ -43,7 +43,7 @@ updated: 2026-12-17（MCP Apps：卡片画在客户端对话里）
 1. **只在本机**：MCP 走 stdio 桥，不开额外端口；sidecar 仍只监听 `127.0.0.1`。手机（进程内运行，`embedded`）没有 MCP，也不写运行时文件。
 2. **总开关 + 两档权限**（`config.toml` 的 `[mcp]`）：`enabled`（默认**关**）、`allowWrite`（歌单与播放，默认**开**）、`allowDownload`（下载，默认**关**）。总开关关时，外部来源看不到任何工具、`/mcp` 返回 403 `mcp_disabled`；`allowWrite` 关时写档与 `get_now_playing` 不出现在清单里；`allowDownload` 关时下载档不出现。判定在 `tools.Decide`，见 [tools.md](tools.md)。`present_songs` 是只读工具不受 `tools.Decide` 拦，但它的建议按钮同样受这两档约束（关掉的那档按钮从卡片上隐去，回执的 `dropped_actions` 说明；清单照常投到窗口）。
 3. **不分档**：没有激活与功能检查；外部 agent 能调什么只由上面的开关决定。
-4. **会话只属于窗口里的对话**：`list_sessions`、`read_session`、`show_songs` 只给 `app` 来源——外部 agent 没有对话，也不得读或写用户的对话；它们的清单里没有，调用等同 `unknown_tool`（MCP 里是 JSON-RPC `-32602`）。外部 agent 要**呈现**歌曲另有一个只给 `mcp` / `cli` 的工具 `present_songs`：经 `songs.present` 下发给窗口，用与 `show_songs` 同款的清单卡显示；它不携带、不读、不写任何会话记录，卡片上的按钮仍由用户点击才执行（点击写入的歌单行记 `mcp:<客户端名>` / `cli`，下载超过 10 首照旧确认）；`allowWrite` / `allowDownload` 关掉的建议按钮在投卡前被隐去，回执的 `dropped_actions` 列出被隐去的按钮。**声明了 MCP Apps UI 扩展的客户端**（WorkBuddy 5.12.3 等）不吃窗口卡，改由 `present_songs` 在客户端自己的对话里画卡，见下节「MCP Apps」。
+4. **会话只属于窗口里的对话**：`list_sessions`、`read_session`、`show_songs` 只给 `app` 来源——外部 agent 没有对话，也不得读或写用户的对话；它们的清单里没有，调用等同 `unknown_tool`（MCP 里是 JSON-RPC `-32602`）。外部 agent 要**呈现**歌曲另有一个只给 `mcp` / `cli` 的工具 `present_songs`：经 `songs.present` 下发给窗口，用与 `show_songs` 同款的清单卡显示；它不携带、不读、不写任何会话记录，卡片上的按钮仍由用户点击才执行（点击写入的歌单行记 `mcp:<客户端名>` / `cli`，下载超过 10 首照旧确认）；`allowWrite` / `allowDownload` 关掉的建议按钮在投卡前被隐去，回执的 `dropped_actions` 列出被隐去的按钮。**声明了 MCP Apps UI 扩展的会话**（WorkBuddy 5.12.3 等）不吃窗口卡，改由 `present_songs` 在客户端自己的对话里画卡，见下节「MCP Apps」。
 5. **外部 agent 持受限凭证，不是主 token**（D-31）：见下。
 6. **需要用户确认的操作在 OpenTone 窗口里确认**：`delete_playlist`（60 秒不操作视为拒绝）、一次超过 10 首的 `download_songs`。工具返回「用户没有确认…」或 `ui_timeout`。窗口没打开返回 `ui_offline`。
 7. **记名**：外部 agent 对数据的改动，行上的 `created_by` / `updated_by` / `deleted_by` 写 `mcp:<客户端名>`（取最近一次 `initialize` 的 `clientInfo.name`，清理控制字符、最多 64 个字符；没有则 `mcp`），命令行写 `cli`。多个客户端同时连时可能记成最近那个。
@@ -77,7 +77,7 @@ sequenceDiagram
 
 - 只支持**单条请求**（不支持批量，`-32600`）；带 `id` 才应答，通知（无 `id`）回 `202`；方法：`initialize`、`ping`、`tools/list`、`tools/call`、`resources/list`、`resources/read`、`resources/templates/list`，其它 `-32601`。
 - `initialize` 按客户端的 `protocolVersion` 协商（`2025-03-26` / `2025-06-18` / `2025-11-25`，其它回 `2025-11-25`），声明 `tools`（`listChanged: false`）与 `resources`（`listChanged: false`、`subscribe: false`），`serverInfo` 是 `opentone` 加应用版本，`instructions` 提示“先用 search_songs 搜索，拿到 song_ref，再调用其它工具，不要编造”。`resources` 能力对所有客户端都声明，但只有声明了 UI 扩展的客户端才拿到 `_meta` 与卡片（见下节）。
-- `tools/list` 是注册表对来源 `mcp` 的视图，`annotations` 由风险推出：`readOnlyHint`、`destructiveHint`、`openWorldHint`。声明了 MCP Apps UI 扩展的客户端还会在卡片目录里的 5 个工具上看到 `_meta.ui.resourceUri = "ui://opentone/songs"`。
+- `tools/list` 是注册表对来源 `mcp` 的视图，`annotations` 由风险推出：`readOnlyHint`、`destructiveHint`、`openWorldHint`。带着 UI 能力头（`X-OpenTone-MCP-UI: 1`，见下节）的请求还会在卡片目录里的 5 个工具上看到 `_meta.ui.resourceUri = "ui://opentone/songs"`。
 - `tools/call` 成功返回 `{content: [{type: "text", text: <紧凑 JSON>}], structuredContent}`——**给模型那份**（`tools.ForModel`）；失败 `isError: true`，文本是 `ToolError.Text()`（“message，hint”）。未知工具是 JSON-RPC 错误 `-32602`。
 
 ### stdio 桥
@@ -130,14 +130,16 @@ sequenceDiagram
 
 支持 MCP Apps（SEP-1865）的客户端（实测 WorkBuddy 5.12.3；ChatGPT Apps 同源）能把歌曲清单卡画在**它自己的对话里**，卡片上的按钮回调现有工具并真正执行。画不了界面的客户端（Claude Code、Codex 等）照旧走 B1 的窗口卡，行为与以前逐字节相同。
 
-**按能力分叉**（`sidecar/internal/api/mcp.go:dispatchMCP`、`sidecar/internal/api/mcp_apps.go:mcpClientDeclaresUI`）：
+**按能力分叉，且能力跟着会话走**（`sidecar/internal/mcpbridge/bridge.go:Run`、`sidecar/internal/version/version.go:DeclaresUI`、`sidecar/internal/api/mcp.go:handleMCP`、`sidecar/internal/api/mcp_apps.go:mcpUIRequest`）：
 
-1. 客户端在 `initialize` 的 `capabilities.extensions["io.modelcontextprotocol/ui"] = { mimeTypes: ["text/html;profile=mcp-app"] }` 里声明扩展；sidecar 记住最近一次 `initialize` 的结果（`sidecar/internal/api/mcp_apps.go:setMCPUI`）。没有这个扩展（或 mimeTypes 不含该 profile）的客户端：`tools/list` 没有 `_meta`、`present_songs` 结果没有 `_meta`，仍然经 `songs.present` 投到 OpenTone 窗口，回执仍是「已在 OpenTone 窗口向用户展示…」。
-2. 客户端声明了扩展时：
+1. 客户端在 `initialize` 的 `capabilities.extensions["io.modelcontextprotocol/ui"] = { mimeTypes: ["text/html;profile=mcp-app"] }` 里声明扩展。**stdio 桥自己解析这条 `initialize`**（`sidecar/internal/mcpbridge/bridge.go:session.noteInitialize`，按 `sidecar/internal/version/version.go:DeclaresUI` 判定，看扩展 id 与 mime），把它记在这个桥进程（= 一个会话）上；此后该会话每次 POST `/mcp` 都带请求头 `X-OpenTone-MCP-UI: 1`，没声明就不带（桥重启 = 新会话，不继承上一次的判断；同一会话里再收到不带扩展的 `initialize` 会清掉）。**服务端没有全局能力状态**：`/mcp` 每次请求在入口按这个头决定走不走 UI 分支（`sidecar/internal/api/mcp.go:handleMCP` 把结果放进该请求的 ctx，`tools/list` 与 `mcpCall` 都只看 ctx），不再读「最近一次 initialize」，也不按自报的 `clientInfo.name` 猜——两个会话交错时互不影响。**安全默认**：没有这个头（或值不是 `1`）一律按「不支持 UI」：`tools/list` 没有 `_meta`、`present_songs` 结果没有 `_meta`，仍然经 `songs.present` 投到 OpenTone 窗口，回执仍是「已在 OpenTone 窗口向用户展示…」。这个头由本项目的桥添加，不是外部可信输入；它只决定「卡片画在客户端还是投到窗口」的呈现方式，不放宽任何权限（权限仍由 `tools.Decide` 与 `[mcp]` 开关判定，见下「权限照旧生效」）。
+2. 会话带了 UI 能力头时：
    - `tools/list` 在卡片目录的 5 个工具上加 `_meta.ui.resourceUri = "ui://opentone/songs"`：`present_songs`、`play`、`create_playlist`、`add_to_playlist`、`download_songs`（`sidecar/internal/api/mcp_apps.go:uiCatalogTools`）。宿主据此把它们登记进 catalog，卡片才调得到它们。
    - 宿主对 `resources/read` 取 `ui://opentone/songs`，mime 是 `text/html;profile=mcp-app`，`contents[0].text` 是内嵌的卡片 HTML（`sidecar/internal/api/mcp_apps_songs.html`，`go:embed` 进二进制）。`resources/list` 只有这一条资源；`resources/templates/list` 返回空；未知 uri 是 `-32002`。
    - `present_songs` **不投窗口**：返回卡片的 `structuredContent`（`songs`（每首带 `song_ref`、歌名、歌手、时长、音源）、`title`、`note`、过滤后的 `actions`、`permissions: {write, download}`），`content` 里是给模型的回执（`已在客户端对话里向用户展示「…」N 首…`），结果 `_meta` 同时带 `ui.resourceUri` 与 `ui/resourceUri` 两种写法。窗口没开也不会 `ui_offline`，因为没有窗口的事。
 3. **资源只读、只暴露 UI 资源**：不要把用户数据做成 MCP 资源（那会绕过工具层的权限判定）。用户数据只经工具，受 `tools.Decide` 与 `[mcp]` 开关约束。
+
+**已知限制**：UI 能力只由 OpenTone 自己的 stdio 桥写进请求头。**直接打 `/mcp`（不经桥）的 UI 宿主拿不到卡片**——即使它在 `initialize` 里声明了扩展，因为请求没有 `X-OpenTone-MCP-UI` 头，一律按不支持的会话处理（走 B1 窗口卡）。这是有意的取舍：`/mcp` 的每个 POST 是独立请求，服务端没有会话 id，靠全局状态或客户端名猜正是 D-48 串台的原因；要么把能力绑在会话上（桥），要么保持安全的默认。
 
 **卡片（`sidecar/internal/api/mcp_apps_songs.html`）** 是自包含 HTML（内联 CSS/JS，不外链、不加载封面图——宿主 CSP 对外部图片的放行未知，第一版纯文字：歌名 / 歌手 / 时长 / 音源），跑在宿主的沙箱 iframe 里，不注入任何全局对象，一切经 `parent.postMessage` 发 JSON-RPC：
 
@@ -165,11 +167,12 @@ sequenceDiagram
 | 关卡 | `sidecar/internal/tools/policy.go` | `sidecar/internal/tools/policy.go:Decide` |
 | `[mcp]` 配置 | `sidecar/internal/config/config.go` | `sidecar/internal/config/config.go:MCP` |
 | 呈现工具（只给 mcp / cli） | `sidecar/internal/api/tool_present.go` | `sidecar/internal/api/tool_present.go:presentTools`、`sidecar/internal/api/tool_present.go:toolPresentSongs`、`sidecar/internal/api/tool_present.go:presentCard`、`sidecar/internal/api/tool_present.go:presentModelReply` |
-| MCP Apps 资源与卡片目录 | `sidecar/internal/api/mcp_apps.go`、`sidecar/internal/api/mcp_apps_songs.html` | `sidecar/internal/api/mcp_apps.go:mcpClientDeclaresUI`、`sidecar/internal/api/mcp_apps.go:uiResourceList`、`sidecar/internal/api/mcp_apps.go:mcpResourceRead`、`sidecar/internal/api/mcp_apps.go:uiCatalogTools`、`sidecar/internal/api/mcp_apps.go:uiCard` |
+| MCP Apps 资源与卡片目录 | `sidecar/internal/api/mcp_apps.go`、`sidecar/internal/api/mcp_apps_songs.html` | `sidecar/internal/api/mcp_apps.go:mcpUIRequest`、`sidecar/internal/api/mcp_apps.go:uiResourceList`、`sidecar/internal/api/mcp_apps.go:mcpResourceRead`、`sidecar/internal/api/mcp_apps.go:uiCatalogTools`、`sidecar/internal/api/mcp_apps.go:uiCard` |
 | 窗口里的呈现卡 | `app/src/stores/present.ts`、`app/src/components/PresentCard.vue`、`app/src/components/agent/SongsCard.vue` | `app/src/stores/present.ts:usePresentStore`、`app/src/components/PresentCard.vue` |
 | 窗口命令与记名 | `sidecar/internal/api/mcp_agent.go`、`sidecar/internal/api/actor.go` | `sidecar/internal/api/mcp_agent.go:dispatchToUI`、`sidecar/internal/api/actor.go:actorFor`、`sidecar/internal/api/actor.go:actorHeaderValue` |
 | 下载工具（>10 首窗口确认、限速） | `sidecar/internal/api/mcp_download.go` | `sidecar/internal/api/mcp_download.go:toolDownloadSongs`、`sidecar/internal/api/mcp_download.go:mcpDownloadRate` |
-| stdio 桥 | `sidecar/internal/mcpbridge/bridge.go` | `sidecar/internal/mcpbridge/bridge.go:Run`、`sidecar/internal/mcpbridge/bridge.go:HTTPTimeout`、`sidecar/internal/mcpbridge/bridge.go:ReadRuntime` |
+| stdio 桥 | `sidecar/internal/mcpbridge/bridge.go` | `sidecar/internal/mcpbridge/bridge.go:Run`、`sidecar/internal/mcpbridge/bridge.go:session.noteInitialize`、`sidecar/internal/mcpbridge/bridge.go:HTTPTimeout`、`sidecar/internal/mcpbridge/bridge.go:ReadRuntime` |
+| MCP Apps 能力判定与请求头 | `sidecar/internal/version/version.go` | `sidecar/internal/version/version.go:DeclaresUI`、`sidecar/internal/version/version.go:UIHeader` |
 | 命令行 | `sidecar/internal/cli/cli.go` | `sidecar/internal/cli/cli.go:Run`、`sidecar/internal/cli/cli.go:mergeArgs` |
 | 子命令分流 | `sidecar/cmd/opentone-sidecar/main.go` | `sidecar/cmd/opentone-sidecar/main.go:subcommand` |
 | 设置页 | `app/src/views/SettingsView.vue`、`app/src/utils/mcpSetup.ts` | `app/src/utils/mcpSetup.ts:mcpSnippet`、`app/src/utils/mcpSetup.ts:workbuddySnippet` |
@@ -199,5 +202,5 @@ sequenceDiagram
 - 给应用独有的工具设 `Sources`，外部来源的清单与数量就不会变；契约快照里只有 `sidecar/internal/api/testdata/contract/tools_list_app.golden`（应用内清单）随之变化，别的 `tools_*` 快照出现 diff 说明改到了外部来源能看到的东西。
 - 新增工具后外部 agent 的数量断言：`TestMCPProtocol`、`TestToolsListVisibility`。
 - 改了 `initialize` 返回的版本，要同时改发版四处版本号（`CLAUDE.md`「发 Release」）。
-- MCP Apps 的卡片 HTML 必须自包含：不外链 CSS/JS/图片、不 `fetch`、不 `innerHTML`；新增的协议方法或按钮要同步 `sidecar/internal/api/mcp_apps_test.go` 的静态断言（`TestMCPAppsCardHTMLIsSelfContained`）。卡片的协议字符串（`ui/notifications/size` 等）是实测过的，不要按想象改名。`present_songs` 的两条路（窗口 / 卡片）都有测试（`TestMCPAppsPresentSongsCardVersusWindow`）；`tools_list_app.golden` 不变，`mcp` 清单的工具数也不变。
+- MCP Apps 的卡片 HTML 必须自包含：不外链 CSS/JS/图片、不 `fetch`、不 `innerHTML`；新增的协议方法或按钮要同步 `sidecar/internal/api/mcp_apps_test.go` 的静态断言（`TestMCPAppsCardHTMLIsSelfContained`）。卡片的协议字符串（`ui/notifications/size` 等）是实测过的，不要按想象改名。`present_songs` 的两条路（窗口 / 卡片）都有测试（`TestMCPAppsPresentSongsCardVersusWindow`）；UI 能力必须按会话判定（`X-OpenTone-MCP-UI` 头），不要改回服务端全局状态，回归测试是 `TestMCPAppsCapabilityIsPerSession`，桥侧是 `sidecar/internal/mcpbridge/bridge_test.go:TestBridgeForwardsUICapabilityHeaderPerSession`；`tools_list_app.golden` 不变，`mcp` 清单的工具数也不变。
 - `mcp --install` 会写用户主目录下的客户端配置；测试一律用 `--config-path` 或临时 `HOME`，不要碰真实的 `~/.workbuddy/mcp.json`。

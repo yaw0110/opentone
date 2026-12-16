@@ -92,7 +92,13 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		writeRPC(w, rpcErrRaw(id, -32600, "invalid request"))
 		return
 	}
-	writeRPC(w, s.dispatchMCP(r.Context(), method, head["params"], id))
+	// The UI capability is per session and arrives with every request as a header from the
+	// stdio bridge; no header means no UI (the window card).
+	ctx := r.Context()
+	if mcpUIRequest(r) {
+		ctx = withUIRequest(ctx)
+	}
+	writeRPC(w, s.dispatchMCP(ctx, method, head["params"], id))
 }
 
 func (s *Server) dispatchMCP(ctx context.Context, method string, params, id json.RawMessage) []byte {
@@ -103,7 +109,7 @@ func (s *Server) dispatchMCP(ctx context.Context, method string, params, id json
 		b, _ := rpcResult(id, map[string]any{})
 		return b
 	case "tools/list":
-		b, _ := rpcResult(id, map[string]any{"tools": s.mcpToolList()})
+		b, _ := rpcResult(id, map[string]any{"tools": s.mcpToolList(uiClientFrom(ctx))})
 		return b
 	case "tools/call":
 		return s.mcpCall(ctx, params, id)
@@ -130,9 +136,9 @@ func (s *Server) mcpInitialize(params, id json.RawMessage) []byte {
 	}
 	_ = json.Unmarshal(params, &p)
 	s.rememberClient(p.ClientInfo.Name, p.ClientInfo.Version)
-	// Only a host that declares the MCP Apps UI extension gets the card and its _meta; every
-	// other client keeps the tools-only behaviour (present_songs still pushes to the window).
-	s.setMCPUI(mcpClientDeclaresUI(params), cleanClientField(p.ClientInfo.Name))
+	// The MCP Apps UI capability is not recorded here: the stdio bridge parses this initialize
+	// and marks the session's later requests with UIHeader, so the branch follows that request's
+	// header (see withUIRequest) instead of server-wide state that another client could overwrite.
 	b, _ := rpcResult(id, version.InitializeResult(p.ProtocolVersion))
 	return b
 }
@@ -150,9 +156,6 @@ func (s *Server) mcpCall(ctx context.Context, params, id json.RawMessage) []byte
 	}
 	if _, ok := s.toolReg.LookupFor(tools.SourceMCP, p.Name); !ok {
 		return rpcErrRaw(id, -32602, "unknown tool: "+p.Name)
-	}
-	if s.mcpUIEnabled() {
-		ctx = withUIClient(ctx)
 	}
 	result, terr := s.toolReg.Invoke(ctx, tools.Caller{Source: tools.SourceMCP}, p.Name, p.Arguments)
 	if terr != nil {

@@ -132,11 +132,11 @@ func (s *Server) readTools() []tools.Tool {
 
 // mcpToolList is tools/list: the registry's view for source mcp, with
 // annotations derived from Risk (read → readOnlyHint, destructive → destructiveHint).
-// A UI-capable host also gets _meta.ui.resourceUri on the tools of the card's catalog; to every
-// other client the list is exactly what it was before MCP Apps.
-func (s *Server) mcpToolList() []map[string]any {
+// A request from a UI-capable session (ui, read from that request's header) also gets
+// _meta.ui.resourceUri on the tools of the card's catalog; to every other client the list is
+// exactly what it was before MCP Apps.
+func (s *Server) mcpToolList(ui bool) []map[string]any {
 	list := s.toolReg.Visible(tools.Caller{Source: tools.SourceMCP})
-	ui := s.mcpUIEnabled()
 	out := make([]map[string]any, 0, len(list))
 	for _, t := range list {
 		ann := map[string]any{

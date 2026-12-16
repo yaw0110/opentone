@@ -4,17 +4,26 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"net/http"
 	"strings"
+
+	"github.com/yaw0110/opentone/sidecar/internal/version"
 )
 
 // MCP Apps (SEP-1865): the sidecar serves one UI resource — the song-list card present_songs
-// draws in a host that supports the UI extension — and the tools of its catalog. Only clients
-// that declare the extension in initialize get the card: everyone else keeps the tools-only
-// behaviour (present_songs still pushes the card to the OpenTone window).
+// draws in a host that supports the UI extension — and the tools of its catalog. Only sessions
+// whose client declared the extension in initialize get the card: everyone else keeps the
+// tools-only behaviour (present_songs still pushes the card to the OpenTone window).
+//
+// The capability is per session, not server-wide: the stdio bridge (one process per client
+// session) parses initialize itself and marks every /mcp POST of that session with UIHeader.
+// /mcp reads the header on each request. No header means no UI — the safe default — and no
+// guess from the last initialize or the client's self-reported name.
 const (
 	songsUIURI    = "ui://opentone/songs"
-	mcpAppsMIME   = "text/html;profile=mcp-app"
-	uiExtensionID = "io.modelcontextprotocol/ui"
+	mcpAppsMIME   = version.UIAppMIMEType
+	uiExtensionID = version.UIExtensionID
+	mcpUIHeader   = version.UIHeader
 )
 
 // songsCardHTML is the self-contained card (inline CSS/JS, no external requests): it runs in the
@@ -45,62 +54,19 @@ type uiCard struct {
 	Data  map[string]any
 }
 
-// mcpClientDeclaresUI reports whether initialize's capabilities.extensions declares the MCP Apps
-// UI extension with our mime type. A host declaring other extensions (or none) is not a UI host.
-func mcpClientDeclaresUI(params json.RawMessage) bool {
-	var p struct {
-		Capabilities struct {
-			Extensions map[string]struct {
-				MimeTypes []string `json:"mimeTypes"`
-			} `json:"extensions"`
-		} `json:"capabilities"`
-	}
-	if len(params) == 0 || json.Unmarshal(params, &p) != nil {
-		return false
-	}
-	ext, ok := p.Capabilities.Extensions[uiExtensionID]
-	if !ok {
-		return false
-	}
-	for _, m := range ext.MimeTypes {
-		if strings.EqualFold(strings.TrimSpace(m), mcpAppsMIME) {
-			return true
-		}
-	}
-	return false
-}
-
-func (s *Server) setMCPUI(on bool, client string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if on {
-		s.mcpUI = true
-		s.mcpUIWho = client
-		return
-	}
-	// A card callback opens a fresh session (initialize + tools/list + tools/call). If that
-	// session is the same client but does not declare the extension again, keep the capability
-	// so the main session's next present_songs still gets the card; a different client clears it.
-	if client != "" && client == s.mcpUIWho {
-		return
-	}
-	s.mcpUI = false
-	s.mcpUIWho = ""
-}
-
-// mcpUIEnabled reports whether the most recent initialize declared the UI extension. The MCP
-// transport is stateless per POST; every session starts with initialize (the bridge forwards
-// it), so the last one is the client that is talking.
-func (s *Server) mcpUIEnabled() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.mcpUI
+// mcpUIRequest reports whether this /mcp request belongs to a session whose client declared the
+// MCP Apps UI extension. The stdio bridge adds the header only for such a session; a missing
+// header (or any value other than "1") is the safe default: no UI, present_songs pushes the card
+// to the OpenTone window. The header is added by our bridge, not a browser input, and it only
+// picks the presentation (card vs window) — it never relaxes a permission.
+func mcpUIRequest(r *http.Request) bool {
+	return strings.TrimSpace(r.Header.Get(mcpUIHeader)) == "1"
 }
 
 type uiClientKey struct{}
 
-// withUIClient marks ctx as a call from a UI-capable MCP host (only mcpCall sets it).
-func withUIClient(ctx context.Context) context.Context {
+// withUIRequest marks ctx as a request from a UI-capable MCP session (only handleMCP sets it).
+func withUIRequest(ctx context.Context) context.Context {
 	return context.WithValue(ctx, uiClientKey{}, true)
 }
 

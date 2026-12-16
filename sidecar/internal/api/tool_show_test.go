@@ -30,7 +30,7 @@ func TestShowSongsOnlyForApp(t *testing.T) {
 			t.Fatalf("%s sees %d %v", src, len(names), names)
 		}
 	}
-	for _, line := range s2(srv.mcpToolList()) {
+	for _, line := range s2(srv.mcpToolList(false)) {
 		if line == "show_songs" {
 			t.Fatal("tools/list shows show_songs")
 		}

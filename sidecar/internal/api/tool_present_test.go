@@ -33,7 +33,7 @@ func TestPresentSongsVisibility(t *testing.T) {
 			t.Fatalf("%s sees %d %v", src, len(names), names)
 		}
 	}
-	mcpNames := s2(srv.mcpToolList())
+	mcpNames := s2(srv.mcpToolList(false))
 	if !has(mcpNames, "present_songs") || has(mcpNames, "show_songs") {
 		t.Fatalf("tools/list %v", mcpNames)
 	}

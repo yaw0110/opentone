@@ -65,8 +65,6 @@ type Server struct {
 	embedded       bool // mobile / RootDir: MCP is unavailable and writes no runtime file
 	publicURL      string
 	mcpLast        *mcpClientInfo
-	mcpUI          bool   // last initialize declared the MCP Apps UI extension
-	mcpUIWho       string // the client that declared it (a card callback session may omit it)
 	bgSem          chan struct{}
 	bgCtx          context.Context
 	bgCancel       context.CancelFunc
