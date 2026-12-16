@@ -130,6 +130,62 @@ sequenceDiagram
 
 支持 MCP Apps（SEP-1865）的客户端（实测 WorkBuddy 5.12.3；ChatGPT Apps 同源）能把歌曲清单卡画在**它自己的对话里**，卡片上的按钮回调现有工具并真正执行。画不了界面的客户端（Claude Code、Codex 等）照旧走 B1 的窗口卡，行为与以前逐字节相同。
 
+```mermaid
+flowchart TB
+  subgraph H["支持 UI 扩展的客户端（实测 WorkBuddy）"]
+    M["模型"]
+    C["MCP 客户端：initialize 声明 io.modelcontextprotocol/ui"]
+    CAT["MCP Apps catalog：只登记带 _meta.ui.resourceUri 的工具（升级后不重连就不刷新）"]
+    IF["沙箱 iframe：卡片 = ui://opentone/songs 的 HTML，自包含、无外部请求、无用户数据"]
+  end
+  B["opentone-sidecar mcp（stdio 桥）：一个进程一个会话，本会话声明过就加 X-OpenTone-MCP-UI: 1"]
+  subgraph S["sidecar（只监听 127.0.0.1）"]
+    EP["/mcp：按请求头分叉，不存全局能力状态"]
+    RES["resources/list 与 read：只暴露这一个 UI 资源"]
+    REG["tools.Decide（[mcp] 三开关）与工具注册表"]
+  end
+  W["OpenTone 窗口：播放器、歌单、确认框"]
+  M --> C
+  C --> B
+  B -->|POST /mcp，受限凭证| EP
+  EP --> RES
+  EP --> REG
+  C --> CAT
+  CAT --> IF
+  IF -->|parent.postMessage 的 JSON-RPC，只在用户点击时| B
+  REG -->|写操作仍下发窗口执行| W
+```
+
+```mermaid
+sequenceDiagram
+  participant U as 用户
+  participant M as 模型
+  participant Host as 宿主客户端
+  participant Card as 卡片（沙箱 iframe）
+  participant B as stdio 桥
+  participant S as sidecar
+  U->>M: 挑几首适合写代码的歌
+  M->>B: tools/call present_songs
+  B->>S: POST /mcp（X-OpenTone-MCP-UI: 1）
+  S-->>M: 回执 + structuredContent + _meta 的 ui/resourceUri
+  Host->>S: resources/read ui://opentone/songs
+  S-->>Host: text/html;profile=mcp-app
+  Host->>Card: 渲染进对话
+  Card->>Host: ui/initialize
+  Host-->>Card: hostCapabilities（tools/call、ui/message、updateModelContext 等）
+  Card->>Host: ui/notifications/initialized
+  Host-->>Card: ui/notifications/tool-result（初始数据，零额外往返）
+  Card->>Host: ui/notifications/size（高度，不发会被压扁）
+  U->>Card: 点存为歌单或点某一行
+  Note over Card,Host: 自动发起的调用不会被转发，只认用户手势
+  Card->>B: tools/call create_playlist 或 play（宿主新开一个会话）
+  B->>S: POST /mcp
+  S->>S: tools.Decide 过开关，执行，记名 mcp 客户端名
+  S-->>Card: 结果
+  Card->>Host: updateModelContext 与 ui/message
+  Host-->>M: 模型下一句就知道发生了什么
+```
+
 **按能力分叉，且能力跟着会话走**（`sidecar/internal/mcpbridge/bridge.go:Run`、`sidecar/internal/version/version.go:DeclaresUI`、`sidecar/internal/api/mcp.go:handleMCP`、`sidecar/internal/api/mcp_apps.go:mcpUIRequest`）：
 
 1. 客户端在 `initialize` 的 `capabilities.extensions["io.modelcontextprotocol/ui"] = { mimeTypes: ["text/html;profile=mcp-app"] }` 里声明扩展。**stdio 桥自己解析这条 `initialize`**（`sidecar/internal/mcpbridge/bridge.go:session.noteInitialize`，按 `sidecar/internal/version/version.go:DeclaresUI` 判定，看扩展 id 与 mime），把它记在这个桥进程（= 一个会话）上；此后该会话每次 POST `/mcp` 都带请求头 `X-OpenTone-MCP-UI: 1`，没声明就不带（桥重启 = 新会话，不继承上一次的判断；同一会话里再收到不带扩展的 `initialize` 会清掉）。**服务端没有全局能力状态**：`/mcp` 每次请求在入口按这个头决定走不走 UI 分支（`sidecar/internal/api/mcp.go:handleMCP` 把结果放进该请求的 ctx，`tools/list` 与 `mcpCall` 都只看 ctx），不再读「最近一次 initialize」，也不按自报的 `clientInfo.name` 猜——两个会话交错时互不影响。**安全默认**：没有这个头（或值不是 `1`）一律按「不支持 UI」：`tools/list` 没有 `_meta`、`present_songs` 结果没有 `_meta`，仍然经 `songs.present` 投到 OpenTone 窗口，回执仍是「已在 OpenTone 窗口向用户展示…」。这个头由本项目的桥添加，不是外部可信输入；它只决定「卡片画在客户端还是投到窗口」的呈现方式，不放宽任何权限（权限仍由 `tools.Decide` 与 `[mcp]` 开关判定，见下「权限照旧生效」）。
