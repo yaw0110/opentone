@@ -787,6 +787,20 @@ D-07 到 D-10 的复现方式相同：把下面列出的新测试原样放到旧
 
 **留痕** 上述测试与 e2e A14/A15；`docs/wiki/agent/tools.md`、`docs/wiki/agent/mcp-cli.md`、`docs/wiki/agent/records-traceability.md`（卡片点击记名差异的理由）、`docs/wiki/glossary.md`、`docs/TOOLS.md`。
 
+## D-49 跑 go test 会往用户真实的音乐文件夹里写假文件
+
+**现象** 用户机器上出现 `~/Music/OpenTone/A - done.mp3`（71680 字节 = `70*1024`，正是 `sidecar/internal/api/mcp_download_test.go` 里 `TestMCPDownloadExists` 那段假音频的大小，时间戳也正好是某次 `go test` 的时间）。测试把 `Config` / `DataDir` 都指到了 `t.TempDir()`，但新建的 config.toml 里没有 `downloadDir`，`config.normalize` 便回落到 `config.DefaultDownloadDir()` = `~/Music/OpenTone`（由 `os.UserHomeDir()` 推出），下载测试就把文件下载进了用户的真实音乐库。这类事以前清理过一次又复发，所以这次带守卫。
+
+**复现** `sidecar/internal/api/downloaddir_guard_test.go` 两条守卫。`TestTestServerGetsATempDownloadDir`：用共享辅助起一个 server，`GET /api/config` 的 `downloadDir` 必须落在临时目录内；修复前读出来是 `$HOME/Music/OpenTone`。`TestEveryTestServerGetsATempDownloadDir`：扫 `internal/api` 的测试源码，凡直接 `New(Options{...})` / `api.New(api.Options{...})` 而所在函数既没有调 `newTestConfig(` 也没有自己写 `downloadDir` 的都报错；修复前列出 13 处（含 `TestMCPDownloadExists`、`TestMCPRetryDownload` 与各共享辅助）。
+
+**方案**
+1. 每个测试 server 的 config.toml 都由 `newTestConfig(t, dir)` 生成，它把 `downloadDir` 指到 `<dir>/downloads`（`dir` 是测试的 `t.TempDir()`）；已存在的 config.toml 保留、只在缺 `downloadDir` 时补一行（重启类测试共用目录时不受影响）。所有共享辅助与直接 `New` 的测试都改用它；再加扫源码与运行时读 `/api/config` 两条守卫。
+2. 在测试包的 `TestMain` 里把 `HOME` 指到临时目录：能兜住之后的测试，但会把缺陷藏起来（测试照样不设 `downloadDir`，换一个包或去掉 `TestMain` 就复发），也拦不住别处对 `~/.workbuddy`、配置目录的写入。
+3. 在 `config` 里给测试加开关改默认下载目录：生产代码为测试开分支，测试环境与用户环境不一致，不采用。
+
+**采用** 方案 1。理由：与仓库已有的守卫方式一致（`sidecar/internal/store/softdelete_test.go` 的 `removeAllowed`、`TestNoPhysicalDeletes`：扫源码，让新写的代码自己撞墙并给出改法），失败信息能直接指到新增的那处 `New(Options{...})`；全局改 `HOME` 会把别处依赖真实主目录的毛病一起掩盖。
+
+**留痕** 上述两条守卫；`sidecar/internal/api/tools_http_test.go:newTestConfig`、`sidecar/internal/api/server_test.go:newTestConfig`；`docs/wiki/platform/testing.md` 规则 4、「Go 单元测试」、「守卫测试」表与「设计取舍」。
 ## D-50 窗口确认超时后重试写工具，会重复执行；同一 key 换参数被静默吞掉
 
 **现象** 写类工具（建歌单、加歌、播放、下载…）由窗口执行。`api/mcp_agent.go` 的 `dispatchToUI` 等不到回执就返回 `ui_timeout`，提示「操作可能已经执行；请先查询结果…」（D-39）。提示只管模型；外部客户端（WorkBuddy、Claude Code 这类会自动重试的）不看提示，把同一调用再发一次，sidecar 就再执行一次：多建一张同名歌单（重名加编号）、同一批歌下载两遍。真机联调里卡片按钮连点四次，四次都到了服务端。应用内对话同样：窗口确认超时后模型再调一次，命令会再下发一条。

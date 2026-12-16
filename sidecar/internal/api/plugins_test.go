@@ -73,7 +73,7 @@ func newPluginEnv(t *testing.T) *pluginEnv {
 	}))
 	t.Cleanup(e.audio.Close)
 	var err error
-	e.srv, err = New(Options{Token: "t", Config: filepath.Join(e.dir, "config.toml"), DataDir: filepath.Join(e.dir, "data"),
+	e.srv, err = New(Options{Token: "t", Config: newTestConfig(t, e.dir), DataDir: filepath.Join(e.dir, "data"),
 		Registry: provider.NewRegistry(&provider.Fake{IDVal: "netease", NameVal: "网易云"})})
 	if err != nil {
 		t.Fatal(err)

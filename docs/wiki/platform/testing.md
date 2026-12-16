@@ -6,6 +6,7 @@ code:
   - sidecar/internal/api/contract_test.go
   - sidecar/internal/api/cors_headers_test.go
   - sidecar/internal/api/agent_cred_test.go
+  - sidecar/internal/api/downloaddir_guard_test.go
   - sidecar/internal/api/tools_http_test.go
   - sidecar/internal/api/cache_bench_test.go
   - sidecar/internal/api/d1_bench_test.go
@@ -22,7 +23,7 @@ code:
   - scripts/e2e/fake/model.mjs
   - .github/workflows/ci.yml
 related: [00-overview.md, platform/api-conventions.md, platform/data-store.md, platform/build-release.md]
-updated: 2026-12-14
+updated: 2026-12-16
 ---
 
 # 测试体系
@@ -44,7 +45,7 @@ updated: 2026-12-14
    CI（`.github/workflows/ci.yml`）只跑 `go vet` + `go test ./...`（**没有 `-race`**）与前端 `npm test` + `vue-tsc`；`-race` 与 `wiki-check` 靠本地。
 2. **修缺陷先写能复现的测试**，再改代码，再记 `docs/DEFECTS.md`（硬规则）。测试在修之前必须失败。
 3. **Go 单测直接调处理器（httptest），不经过浏览器**，所以**发现不了 CORS、预检、Cookie、渲染、时序类问题**（D-42 就是这样漏过去的）：涉及前端自定义请求头、流式、重连的改动，要靠 `cors_headers_test.go` 这类专门的测试和浏览器 E2E。
-4. **测试里不得使用真实的用户数据、真实的 Key、真实的下载目录**：sidecar 一律 `--config` / `--data` 指到临时目录；下载目录也改到临时目录；模型用假模型；需要真模型时 Key 只进环境变量（见「真模型基准」）。
+4. **测试不得写用户的真实目录**（下载目录、配置目录、`~/.workbuddy`），也不得使用真实的用户数据、真实的 Key：sidecar 一律 `--config` / `--data` 指到临时目录；**下载目录必须显式指到 `t.TempDir()`**——起测试 sidecar 的 config.toml 由 `sidecar/internal/api/tools_http_test.go:newTestConfig`（`api_test` 包的同一函数在 `sidecar/internal/api/server_test.go:newTestConfig`）写，缺了它 `downloadDir` 会回落到 `~/Music/OpenTone`（D-49），由 `sidecar/internal/api/downloaddir_guard_test.go:TestEveryTestServerGetsATempDownloadDir` 与 `sidecar/internal/api/downloaddir_guard_test.go:TestTestServerGetsATempDownloadDir` 守着；模型用假模型；需要真模型时 Key 只进环境变量（见「真模型基准」）。
 5. **前端 vitest 是 node 环境**（`app/vite.config.ts` 的 `test.environment: "node"`，只收 `src/**/*.{test,spec}.ts`），**没有 DOM**，所以组件逻辑要抽成纯 `.ts` 再测（如 `app/src/ui/songRow.ts`、`app/src/ui/collapse.ts`）；组件的视觉与交互靠浏览器 E2E。
 
 ## 各层
@@ -53,7 +54,7 @@ updated: 2026-12-14
 
 - 分布：`sidecar/internal/*` 每个包都有（`api` 最多），共约 90 个测试文件。`-race` 必开：回合、下载队列、SSE 中心都是并发代码。
 - **替身**：`sidecar/internal/provider/fake.go:Fake` 是内存里的平台（可注入 `SearchFn`、`URLFn` 等），契约快照和绝大多数 API 测试用它。
-- **起一个完整的 sidecar**：`sidecar/internal/api/server_test.go:newTestServer`、`sidecar/internal/api/tools_http_test.go:toolServer`；`t.TempDir()` 做配置与数据目录；`t.Cleanup` 关服务。
+- **起一个完整的 sidecar**：`sidecar/internal/api/server_test.go:newTestServer`、`sidecar/internal/api/tools_http_test.go:toolServer`；`t.TempDir()` 做配置与数据目录，config.toml 走 `newTestConfig(t, dir)`（它的 `downloadDir` 指向 `<dir>/downloads`，见 D-49，不要改回 `filepath.Join(dir, "config.toml")`）；`t.Cleanup` 关服务。
 - **时间**：不要 `time.Sleep` 等到期。`Server` 有可注入的 `nowFn`（换源试用到期）。
 - **下载测试**用本地 `httptest` 服务伺服假音频，不碰网络；ffmpeg 相关的在没有 ffmpeg 的环境里应跳过或走缺失分支。
 - **有些测试会访问真实平台**（真实的搜索基准、`cache_bench`），默认用环境变量门控，不会在普通 `go test` 里跑。
@@ -81,6 +82,8 @@ updated: 2026-12-14
 | `sidecar/internal/logsink/logsink_test.go:TestRedact` | 脱敏规则（D-44 的三个用例在内） |
 | `app/src/platformBoundary.test.ts` | `app/src` 里除 `platform.ts` 与测试外不得 `import @tauri-apps/*`（静态或动态，R-47） |
 | `sidecar/internal/store/softdelete_test.go:TestUpgradeIsIdempotentAndAFreshDatabaseHasTheSameSchema` | 新库与升级库的列一致 |
+| `sidecar/internal/api/downloaddir_guard_test.go:TestEveryTestServerGetsATempDownloadDir` | 测试里直接 `New(Options{...})` 的地方必须给 `downloadDir` 指到临时目录，否则回落到 `~/Music/OpenTone`（D-49） |
+| `sidecar/internal/api/downloaddir_guard_test.go:TestTestServerGetsATempDownloadDir` | 共享辅助建出的 server 读回来的 `downloadDir` 确实在临时目录内（D-49） |
 
 ### wiki-check
 
@@ -154,8 +157,9 @@ scripts/e2e/run.sh prod                # 生产构建检查，不在默认集合
 
 | 职责 | 文件 | 关键符号 |
 |---|---|---|
-| 起测试 sidecar | `sidecar/internal/api/server_test.go` | `newTestServer` |
-| 带假平台的测试 sidecar | `sidecar/internal/api/tools_http_test.go` | `toolServer` |
+| 起测试 sidecar | `sidecar/internal/api/server_test.go` | `newTestServer`、`newTestConfig` |
+| 带假平台的测试 sidecar | `sidecar/internal/api/tools_http_test.go` | `toolServer`、`newTestConfig` |
+| 测试下载目录守卫 | `sidecar/internal/api/downloaddir_guard_test.go` | `TestEveryTestServerGetsATempDownloadDir`、`TestTestServerGetsATempDownloadDir` |
 | 契约快照 | `sidecar/internal/api/contract_test.go` | `TestContractSnapshots`、`updateGoldens`、`formatContract` |
 | CORS 预检 | `sidecar/internal/api/cors_headers_test.go` | `preflightAllowed` |
 | 守卫 | `sidecar/internal/store/softdelete_test.go` | `physicalDeleteAllowed`、`removeAllowed` |
@@ -168,6 +172,7 @@ scripts/e2e/run.sh prod                # 生产构建检查，不在默认集合
 
 - **契约快照而不是逐接口断言**：快照让“任何响应变化都可见”，代价是更新时要审 diff；我们接受这个代价，因为前端、MCP、命令行都依赖这些形状。
 - **守卫测试扫源码**：违反全局规则的往往是**别人新写的代码**，靠评审记不住；让测试扫 `DELETE FROM`、`os.Remove`、前端的 `X-*` 头，规则就跟着代码走。
+- **测试的下载目录靠 `newTestConfig` + 扫源码守卫，而不是在 `TestMain` 里全局改 `HOME`**（D-49）：全局改 `HOME` 能让测试“不落进真实音乐库”，但缺陷被藏起来（测试照样不设 `downloadDir`，换个包或去掉 `TestMain` 就复发），也拦不住别处写 `~/.workbuddy`、配置目录；扫源码的守卫会把改法直接指到新增的那处 `New(Options{...})`。E2E 那边是子进程，仍然给 sidecar 单独的 `HOME`。
 - **E2E 脚本进仓库、一条命令重跑**：以前散在临时目录，每期要重新发现上面那些坑；收进 `scripts/e2e/` 后端口、路径、令牌都参数化，假模型合成一个。代价是套件依赖界面文案，改文案要同步改脚本。
 - **假模型而非真模型做回归**：快、免费、剧情可控、可注入 503 与断流；真模型只用来测缓存命中和质量，成本高且不稳定。
 
@@ -175,6 +180,7 @@ scripts/e2e/run.sh prod                # 生产构建检查，不在默认集合
 
 - 新增接口：加 `contractCase` 并 `-update`；新增前端请求头：先放行 CORS，`TestCORSAllowsEveryXHeaderMentionedInFrontendSource` 会提醒你。
 - 新增会 `os.Remove` 的代码或 `DELETE FROM`：要先过守卫（[data-store.md](data-store.md)）。
+- 新增会起 sidecar 的测试：config 用 `newTestConfig(t, dir)`，不要直接 `filepath.Join(dir, "config.toml")`；`downloaddir_guard_test.go` 的守卫会失败并提示改法（D-49）。
 - 改了 `sidecar` 的歌单规则：同步 `app/src/test/fakeLibraryApi.ts`。
 - 改了 wiki 页里的路径或符号名：跑 `scripts/wiki-check.sh`。
 - 想加一个浏览器用例：放进 `scripts/e2e/suites/`，复用 `scripts/e2e/lib/` 的 `open / say / waitIdle`；需要新剧情就在 `scripts/e2e/fake/model.mjs` 加关键字并更新 README 的关键字表；在 `run.sh` 的套件表里登记；两个内核都要过。

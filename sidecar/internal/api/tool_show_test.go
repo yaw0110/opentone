@@ -176,7 +176,7 @@ func TestAgentShowSongsExpiredRef(t *testing.T) {
 func TestListToolsCoversOnlyForUI(t *testing.T) {
 	dir := t.TempDir()
 	srv, err := New(Options{
-		Token: "t", Config: filepath.Join(dir, "config.toml"), DataDir: filepath.Join(dir, "data"),
+		Token: "t", Config: newTestConfig(t, dir), DataDir: filepath.Join(dir, "data"),
 		Registry: prov.NewRegistry(&prov.Fake{
 			IDVal: "qq", NameVal: "QQ",
 			ToplistsFn: func() ([]model.TopList, error) {
