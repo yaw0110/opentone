@@ -7,14 +7,14 @@ import { usePlayerStore } from "../../stores/player";
 import { toast } from "../../stores/toast";
 import { useWorkspaceStore } from "../../stores/workspace";
 import { askConfirm } from "../../ui/confirmBar";
-import Icon from "../../ui/Icon.vue";
+import Icon, { type IconName } from "../../ui/Icon.vue";
 import SongList from "../../ui/SongList.vue";
 import type { ToolItem } from "../../utils/agentStream";
 import { actionKey, actionLabel, runCardAction, type CardActionDeps } from "../../utils/cardActions";
 import { anchorBeforeFold } from "../../utils/fold";
 import type { PresentedCard } from "../../utils/present";
 import { externalOrigin, sessionOrigin } from "../../utils/queueOrigin";
-import { showcaseOf, type SuggestedAction } from "../../utils/showcase";
+import { CARD_PLAYLIST_NAME, showcaseOf, type SuggestedAction } from "../../utils/showcase";
 
 /**
  * show_songs (step) and present_songs (present): the songs as a playable list card. The same markup and
@@ -50,10 +50,59 @@ const saved = computed(() => {
 });
 const shown = computed(() => (more.value ? card.value.songs : card.value.songs.slice(0, SHOWN)));
 
+/**
+ * The one row of buttons on a presented card: the model's suggestions first, then the card's own
+ * buttons the server says its suggestions did not cover (`builtins`) — each action once. A payload
+ * without `builtins` / `play_button` (an older server) keeps the card's own three as before.
+ *
+ * The in-app (show_songs) card keeps its 播放全部 / 加入队列 in the header and draws the model's
+ * suggestions below as 建议, as it always has.
+ */
+const merged = computed(() => presented.value && (props.present?.card.builtins !== undefined || props.present?.card.playButton === false));
 /** The conversation the card lives in (or, for a presented card, the outside caller), as a play-queue group. */
 const origin = computed(() =>
   props.present ? externalOrigin(props.present.source || "mcp") : sessionOrigin(chat.currentId, chat.sessions.find((s) => s.id === chat.currentId)?.title),
 );
+
+const ownIcons: Record<"save_playlist" | "add_to_playlist", IconName> = { save_playlist: "heart", add_to_playlist: "plus" };
+/** One button of a presented card's row: a suggestion the model made, or the card's own button. */
+interface RowButton {
+  /** Set for a button that runs a suggested action. */
+  action?: SuggestedAction;
+  /** Set for the card's own 存为歌单 / 加入歌单. */
+  own?: SuggestedAction;
+  kind: string;
+  label: string;
+  icon: IconName;
+  primary: boolean;
+}
+/** The row of a presented card: the model's suggestions, then the card's own buttons it did not cover. */
+const rowButtons = computed<RowButton[]>(() => {
+  const out: RowButton[] = [];
+  const c = props.present?.card;
+  for (const a of card.value.actions) out.push({ action: a, kind: a.kind, label: actionLabel(a), icon: iconOf(a), primary: out.length === 0 });
+  for (const b of c?.builtins ?? []) {
+    if (b.kind !== "save_playlist" && b.kind !== "add_to_playlist") continue;
+    if (card.value.actions.some((a) => a.kind === b.kind)) continue;
+    const own: SuggestedAction = b.kind === "save_playlist" ? { kind: b.kind, name: ownPlaylistName.value } : { kind: b.kind };
+    out.push({ own, kind: b.kind, label: b.kind === "save_playlist" ? "存为歌单" : "加入歌单", icon: ownIcons[b.kind], primary: out.length === 0 });
+  }
+  // Nothing on the row plays the songs: the card's own 播放全部 comes first.
+  if (!out.some((b) => b.kind === "play") && c?.playButton !== false) out.unshift({ action: { kind: "play" }, kind: "play", label: "播放全部", icon: "play", primary: true });
+  return out;
+});
+/** present_songs' own 存为歌单 makes a fixed playlist: its title is model text, not a command. */
+const ownPlaylistName = computed(() => (props.present?.card.actionsHandle ? CARD_PLAYLIST_NAME : card.value.title));
+function onOwn(b: RowButton) {
+  if (!b.own) return;
+  if (b.own.kind === "save_playlist" && saved.value) toast(`已存为歌单「${saved.value.name}」`, { kind: "info" });
+  else void run(b.own);
+}
+/** A used row button says what happened (a saved playlist keeps saying it). */
+function ownDone(b: RowButton): { label: string } | null {
+  if (b.own?.kind !== "save_playlist" || !saved.value) return null;
+  return { label: `已存为歌单《${saved.value.name}》` };
+}
 
 const deps: CardActionDeps = {
   lib,
@@ -147,7 +196,10 @@ function fold() {
           <p v-if="card.note" class="note">{{ card.note }}</p>
         </div>
       </div>
-      <div v-if="card.state === 'ok' && card.songs.length" class="acts">
+      <!-- One row, one button per action: on a presented card the model's suggestions take the card's
+           own button's place (the server merged them); the in-app card keeps its own here and the
+           model's suggestions follow as 建议. -->
+      <div v-if="card.state === 'ok' && card.songs.length && !merged" class="acts">
         <button type="button" class="cap sm" :class="{ primary: !card.actions.length }" @click="onPlay"><Icon name="play" :size="12" filled />播放全部</button>
         <button type="button" class="cap sm" @click="onQueue"><Icon name="queue" :size="13" />加入队列</button>
         <button type="button" class="cap sm" :title="saved ? `在音乐区打开「${saved.name}」` : '用这组歌新建一个我的歌单'" @click="onSave">
@@ -155,21 +207,34 @@ function fold() {
         </button>
       </div>
     </header>
-    <div v-if="card.state === 'ok' && card.songs.length && card.actions.length" class="sugg" role="group" :aria-label="presented ? '建议操作' : '助手的建议操作'">
-      <span class="sl"><Icon name="sparkle" :size="12" />建议</span>
-      <button
-        v-for="a in card.actions"
-        :key="actionKey(a)"
-        type="button"
-        class="cap sm primary"
-        :class="{ used: !!doneOf(a) }"
-        :disabled="busy.has(actionKey(a)) || (!!doneOf(a) && !doneOf(a)?.open)"
-        :title="doneOf(a)?.open ? '在音乐区打开' : undefined"
-        @click="onSuggested(a)"
-      >
-        <Icon :name="doneOf(a) ? 'check' : iconOf(a)" :size="13" :filled="!doneOf(a) && a.kind === 'play'" />
-        <span class="sbl">{{ doneOf(a)?.label ?? actionLabel(a) }}</span>
-      </button>
+    <div v-if="merged ? card.state === 'ok' && card.songs.length && rowButtons.length : card.state === 'ok' && card.songs.length && card.actions.length" class="sugg" role="group" :aria-label="presented ? '对这张清单的操作' : '助手的建议操作'">
+      <span v-if="!merged" class="sl"><Icon name="sparkle" :size="12" />建议</span>
+      <template v-for="b in rowButtons" :key="b.action ? actionKey(b.action) : b.kind">
+        <button
+          v-if="b.action"
+          type="button"
+          class="cap sm"
+          :class="{ primary: b.primary, used: !!doneOf(b.action) }"
+          :disabled="busy.has(actionKey(b.action)) || (!!doneOf(b.action) && !doneOf(b.action)?.open)"
+          :title="doneOf(b.action)?.open ? '在音乐区打开' : undefined"
+          @click="onSuggested(b.action)"
+        >
+          <Icon :name="doneOf(b.action) ? 'check' : iconOf(b.action)" :size="13" :filled="!doneOf(b.action) && b.action.kind === 'play'" />
+          <span class="sbl">{{ doneOf(b.action)?.label ?? actionLabel(b.action) }}</span>
+        </button>
+        <button
+          v-else
+          type="button"
+          class="cap sm"
+          :class="{ primary: b.primary, used: !!ownDone(b) }"
+          :disabled="!b.own || busy.has(actionKey(b.own)) || !!ownDone(b)"
+          :title="b.own?.kind === 'save_playlist' && saved ? `在音乐区打开「${saved.name}」` : undefined"
+          @click="onOwn(b)"
+        >
+          <Icon :name="ownDone(b) ? 'check' : b.icon" :size="13" />
+          <span class="sbl">{{ ownDone(b)?.label ?? b.label }}</span>
+        </button>
+      </template>
     </div>
     <div v-if="card.state === 'loading'" class="skeleton"><i /><i /><i /></div>
     <p v-else-if="card.state === 'error'" class="bad"><Icon name="alert" :size="13" />{{ card.error }}</p>

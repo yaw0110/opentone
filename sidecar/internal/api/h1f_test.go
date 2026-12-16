@@ -68,7 +68,7 @@ func TestSessionToolsAreOnlyForTheInAppAssistant(t *testing.T) {
 				t.Fatalf("%s %s: %s", src, tool, code)
 			}
 		}
-		for _, line := range s2(srv.mcpToolList()) {
+		for _, line := range s2(srv.mcpToolList(false)) {
 			if line == tool {
 				t.Fatalf("tools/list shows %s", tool)
 			}

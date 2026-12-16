@@ -65,14 +65,18 @@ func TestH1dShowSongsActions(t *testing.T) {
 		t.Fatal(terr)
 	}
 	model := tools.ForModel(res).(map[string]any)
-	if model["suggested_actions"] != 3 || !strings.Contains(model["message"].(string), "3 个建议操作，用户点击前不会执行") {
+	// One row, nothing twice: the named save/add replace the card's own 存为歌单 / 加入歌单, the bare
+	// play is the card's own 播放全部, so two buttons — not five.
+	if model["suggested_actions"] != 2 || !strings.Contains(model["message"].(string), "2 个建议操作，用户点击前不会执行") {
 		t.Fatalf("model %v", model)
 	}
 	ui := tools.ForUI(res).(showSongsUI)
-	if len(ui.Actions) != 3 || ui.Actions[0] != (showAction{Kind: "save_playlist", Name: "夜跑"}) ||
-		ui.Actions[1] != (showAction{Kind: "add_to_playlist", PlaylistID: pl.ID, PlaylistName: "通勤"}) ||
-		ui.Actions[2] != (showAction{Kind: "play"}) {
+	if len(ui.Actions) != 2 || ui.Actions[0] != (showAction{Kind: "save_playlist", Name: "夜跑", Label: "存为歌单《夜跑》"}) ||
+		ui.Actions[1] != (showAction{Kind: "add_to_playlist", PlaylistID: pl.ID, PlaylistName: "通勤", Label: "加入《通勤》"}) {
 		t.Fatalf("ui actions %+v", ui.Actions)
+	}
+	if len(ui.Builtins) != 0 || ui.ActionsHandle != cardActionsHandle {
+		t.Fatalf("ui builtins %+v handle %q", ui.Builtins, ui.ActionsHandle)
 	}
 	// No actions: the receipt is what it was.
 	res, _ = call(nil)

@@ -133,8 +133,18 @@ async function exec(op: string, args: Record<string, unknown>, source?: string, 
       if (!songs.length) throw new Error("请提供歌曲");
       const title = typeof args.title === "string" ? args.title : "";
       const note = typeof args.note === "string" ? args.note : "";
+      // actions / builtins / actions_handle: the server already merged the model's suggestions with
+      // the card's own buttons into one row (cardButtons); the card draws exactly what it is sent.
       return usePresentStore().show(
-        { songs, ...(title ? { title } : {}), ...(note ? { note } : {}), ...(args.actions !== undefined ? { actions: args.actions } : {}) },
+        {
+          songs,
+          ...(title ? { title } : {}),
+          ...(note ? { note } : {}),
+          ...(args.actions !== undefined ? { actions: args.actions } : {}),
+          ...(args.builtins !== undefined ? { builtins: args.builtins } : {}),
+          ...(typeof args.actions_handle === "string" ? { actions_handle: args.actions_handle } : {}),
+          ...(args.play_button !== undefined ? { play_button: args.play_button } : {}),
+        },
         source,
         by,
       );

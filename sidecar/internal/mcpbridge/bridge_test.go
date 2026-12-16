@@ -10,8 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/yaw0110/opentone/sidecar/internal/version"
 )
 
 func TestBridgeForwardAndFallback(t *testing.T) {
@@ -92,16 +95,18 @@ func TestBridgeForwardAndFallback(t *testing.T) {
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"Cursor","version":"1"}}}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
 		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_songs"}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"resources/list"}`,
+		`{"jsonrpc":"2.0","id":5,"method":"resources/templates/list"}`,
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
 	}, "\n") + "\n"
 	if code := Run(strings.NewReader(missing), &down, &errw, cfg); code != 0 {
 		t.Fatal(code)
 	}
 	ml := splitLines(down.String())
-	if len(ml) != 3 {
+	if len(ml) != 5 {
 		t.Fatalf("fallback lines %d\n%s", len(ml), down.String())
 	}
-	if !strings.Contains(ml[0], `"protocolVersion":"2025-06-18"`) || !strings.Contains(ml[0], `"name":"opentone"`) {
+	if !strings.Contains(ml[0], `"protocolVersion":"2025-06-18"`) || !strings.Contains(ml[0], `"name":"opentone"`) || !strings.Contains(ml[0], `"resources"`) {
 		t.Fatalf("init fallback %s", ml[0])
 	}
 	if !strings.Contains(ml[1], `"tools":[]`) {
@@ -109,6 +114,9 @@ func TestBridgeForwardAndFallback(t *testing.T) {
 	}
 	if !strings.Contains(ml[2], `"isError":true`) || !strings.Contains(ml[2], NotRunningText) {
 		t.Fatalf("call fallback %s", ml[2])
+	}
+	if !strings.Contains(ml[3], `"resources":[]`) || !strings.Contains(ml[4], `"resourceTemplates":[]`) {
+		t.Fatalf("resources fallback %s / %s", ml[3], ml[4])
 	}
 
 	disabled := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -172,7 +180,7 @@ func TestBridgeTimeoutSaysNotResponding(t *testing.T) {
 	client := &http.Client{Timeout: 40 * time.Millisecond}
 	line := []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"delete_playlist"}}`)
 	var out, errw bytes.Buffer
-	handleLine(client, &out, &errw, cfg, line)
+	handleLine(client, &out, &errw, cfg, &session{}, line)
 	if !strings.Contains(out.String(), NotRespondingText) || strings.Contains(out.String(), "没有运行") {
 		t.Fatalf("timeout stdout %s stderr %s", out.String(), errw.String())
 	}
@@ -186,7 +194,7 @@ func TestBridgeTimeoutSaysNotResponding(t *testing.T) {
 	writeRT("http://" + addr)
 	out.Reset()
 	errw.Reset()
-	handleLine(client, &out, &errw, cfg, line)
+	handleLine(client, &out, &errw, cfg, &session{}, line)
 	if !strings.Contains(out.String(), NotRunningText) || strings.Contains(out.String(), NotRespondingText) {
 		t.Fatalf("refused stdout %s stderr %s", out.String(), errw.String())
 	}
@@ -207,6 +215,94 @@ func splitLines(s string) []string {
 		}
 	}
 	return out
+}
+
+// D-48: the bridge reads the MCP Apps UI extension out of initialize and remembers it for its
+// own session only, marking every forwarded request with version.UIHeader. A new bridge process
+// (a new session) starts again from no capability; a later initialize in the same session
+// replaces the earlier answer.
+func TestBridgeForwardsUICapabilityHeaderPerSession(t *testing.T) {
+	var (
+		mu   sync.Mutex
+		seen []string // version.UIHeader value of each forwarded request, in order
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var head map[string]json.RawMessage
+		_ = json.Unmarshal(body, &head)
+		mu.Lock()
+		seen = append(seen, r.Header.Get(version.UIHeader))
+		mu.Unlock()
+		if _, ok := head["id"]; !ok {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":` + string(head["id"]) + `,"result":{"protocolVersion":"2025-11-25","tools":[]}}`))
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(cfg, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(map[string]any{"url": srv.URL, "token": "sekret", "pid": os.Getpid()})
+	if err := os.WriteFile(filepath.Join(dir, "mcp-runtime.json"), append(raw, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	run := func(lines ...string) []string {
+		t.Helper()
+		mu.Lock()
+		seen = nil
+		mu.Unlock()
+		var out, errw bytes.Buffer
+		if code := Run(strings.NewReader(strings.Join(lines, "\n")+"\n"), &out, &errw, cfg); code != 0 {
+			t.Fatalf("exit %d stderr %s", code, errw.String())
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), seen...)
+	}
+	all := func(v string, n int) []string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = v
+		}
+		return out
+	}
+
+	initUI := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"extensions":{"io.modelcontextprotocol/ui":{"mimeTypes":["text/html;profile=mcp-app"]}}}}}`
+	initPlain := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"Claude Code","version":"1"}}}`
+	initOtherMime := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"extensions":{"io.modelcontextprotocol/ui":{"mimeTypes":["text/plain"]}}}}}`
+	notify := `{"jsonrpc":"2.0","method":"notifications/initialized"}`
+	list := `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`
+	call := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_songs","arguments":{"query":"晴天"}}}`
+
+	// Declaring the extension marks the whole session, including the initialize itself.
+	if got := run(initUI, notify, list, call); strings.Join(got, ",") != strings.Join(all("1", 4), ",") {
+		t.Fatalf("UI session headers = %q, want all 1", got)
+	}
+	// Not declaring it sends no header at all.
+	if got := run(initPlain, notify, list); strings.Join(got, ",") != strings.Join(all("", 3), ",") {
+		t.Fatalf("plain session headers = %q, want all empty", got)
+	}
+	// Another mime type is not the UI extension.
+	if got := run(initOtherMime, list); strings.Join(got, ",") != strings.Join(all("", 2), ",") {
+		t.Fatalf("other mime headers = %q, want all empty", got)
+	}
+	// A bridge restart is a new session: it does not inherit the previous session's capability.
+	if got := run(initUI, list); strings.Join(got, ",") != strings.Join(all("1", 2), ",") {
+		t.Fatalf("first session headers = %q, want all 1", got)
+	}
+	if got := run(initPlain, list); strings.Join(got, ",") != strings.Join(all("", 2), ",") {
+		t.Fatalf("restarted session inherited the capability: %q", got)
+	}
+	// A later initialize in the same session replaces the answer.
+	if got := run(initUI, list, initPlain, list); strings.Join(got, ",") != "1,1,," {
+		t.Fatalf("re-initialize headers = %q, want 1,1,,", got)
+	}
 }
 
 func TestMCPSetupWorkBuddy(t *testing.T) {

@@ -29,9 +29,52 @@ func (s *Server) registerTools() {
 	s.replays = tools.NewReplays(s.now)
 	reg.SetReplays(s.replays)
 	s.toolReg = reg
+	setMCPUIDescriptions(reg)
 	// Every tool says what it returns (B4); a tool registered without an
 	// outputSchema fails TestOutputSchemasCoverEveryTool.
 	s.outputs = s.outputSchemas()
+}
+
+// setMCPUIDescriptions gives tools/list its per-capability wording without touching the registry:
+// the stored Description stays the non-UI one (the OpenTone window is where the tool really runs
+// for the command line and for clients without the UI extension), and only a UI-capable session's
+// tools/list rows get the UI version. Same fork as _meta.ui.resourceUri (mcp_apps.go:uiCatalogTools):
+// these are the tools the card calls and present_songs draws it.
+func setMCPUIDescriptions(reg *tools.Registry) {
+	ui := map[string]string{"present_songs": presentSongsDescription(true)}
+	for name := range uiCatalogTools {
+		if name == "present_songs" {
+			continue // handled above: it is not a registry tool the window runs
+		}
+		ui[name] = uiDescription(reg, name)
+	}
+	mcpUIDescriptions = ui
+}
+
+// uiDescription is a catalog tool's description for a card host. The window confirmations in
+// download_songs / delete_playlist never happen in the card's own conversation (the card's put
+// button calls create_playlist directly), so the sentence says where the user confirms instead.
+// Every catalog tool is kept in sync with windowConfirmation by TestMCPUIDescriptionsStayInSync.
+func uiDescription(reg *tools.Registry, name string) string {
+	t, ok := reg.LookupFor(tools.SourceMCP, name)
+	if !ok {
+		return ""
+	}
+	return strings.ReplaceAll(t.Description, windowConfirmation, windowConfirmUI)
+}
+
+// mcpUIDescriptions holds the UI-capable wording by tool name, filled at registration.
+var mcpUIDescriptions map[string]string
+
+// toolDescriptionFor is the description tools/list shows this request: the UI version for a
+// UI-capable session, the registry's own otherwise.
+func toolDescriptionFor(name, stored string, ui bool) string {
+	if ui {
+		if d, ok := mcpUIDescriptions[name]; ok {
+			return d
+		}
+	}
+	return stored
 }
 
 // toolState snapshots the switches for the policy.

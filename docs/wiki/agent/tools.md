@@ -146,12 +146,13 @@ sequenceDiagram
 - 给模型的回执：`已向用户展示「…」N 首，并展示了 M 个建议操作，用户点击前不会执行`（另带 `suggested_actions`）。没有 `actions` 时回执与以前逐字相同。
 - 建议操作只是卡片上的按钮：**用户点之前什么都不执行，所以不走审批**；点击后由前端用现有逻辑执行（行上记 `user`），再通过 `POST …/notes` 写成会话里的隐藏记录告诉模型（见 [records-traceability.md](records-traceability.md)）。提示词要求：只有用户明确说“直接存 / 直接加 / 直接下载”才调写工具。
 
-### `present_songs`：外部来源的清单卡（B1，R-51）
+### `present_songs`：外部来源的清单卡（B1，R-51；MCP Apps 见 R-52）
 
-`present_songs` 只给 `mcp` / `cli`（`Sources`），语义是「把这批歌投到 OpenTone 窗口，显示成清单卡」：入参与 `show_songs` 相同（`song_refs` 1–50、`title`?、`note`?、`actions`? 最多 4 个），校验也共用 `parseShowCard`。它经 `dispatchToUI` 下发 `songs.present`（载荷只有整首歌、标题、说明与校验过的 `actions`，**没有 session**），窗口把它放进独立的 `app/src/stores/present.ts`，由 `app/src/components/PresentCard.vue` 用 **同一个 `SongsCard.vue`** 画出来（App 模式与 Agent 模式都能看到，标题写「来自 外部 agent · <客户端名> / 命令行」）。窗口回执后工具返回一句回执（`已在 OpenTone 窗口向用户展示「…」N 首`，带建议操作时同样加「用户点击前不会执行」）；窗口没开是 `ui_offline`，没回执是 `ui_timeout`，窗口拒绝是 `rejected`。
+`present_songs` 只给 `mcp` / `cli`（`Sources`），语义是「把这批歌摆给用户看，显示成清单卡」：入参与 `show_songs` 相同（`song_refs` 1–50、`title`?、`note`?、`actions`? 最多 4 个），校验也共用 `parseShowCard`。**请求没有 UI 能力头（`X-OpenTone-MCP-UI: 1`，由 stdio 桥按会话加）的**——没声明 MCP Apps UI 扩展的客户端（Claude Code 等），以及直接打 `/mcp` 不经桥的宿主——走窗口卡（B1）：经 `dispatchToUI` 下发 `songs.present`（载荷只有整首歌、标题、说明与校验过的 `actions`，**没有 session**），窗口把它放进独立的 `app/src/stores/present.ts`，由 `app/src/components/PresentCard.vue` 用 **同一个 `SongsCard.vue`** 画出来（App 模式与 Agent 模式都能看到，标题写「来自 外部 agent · <客户端名> / 命令行」）。窗口回执后工具返回一句回执（`已在 OpenTone 窗口向用户展示「…」N 首`，带建议操作时同样加「用户点击前不会执行」）；窗口没开是 `ui_offline`，没回执是 `ui_timeout`，窗口拒绝是 `rejected`。**带 UI 能力头的会话**（声明了 UI 扩展的客户端经桥转发，如 WorkBuddy 5.12.3）不碰窗口：`presentCard` 返回 `uiCard`，`mcpCall` 把卡片数据放进 `structuredContent`、回执放进 `content`、`_meta` 带 `ui://opentone/songs`，卡片画在客户端对话里，按钮回调现有工具（`play`/`create_playlist`/`add_to_playlist`/`download_songs`），权限与记名照旧（见 [mcp-cli.md](mcp-cli.md)「MCP Apps」）。
 
 - **不碰会话**：`present_songs` 不发 `session`，前端 `songs.present` 只写 present store，`SongsCard` 在呈现模式下不读 `chat.notes` 也不调 `chat.recordNote`，呈现没有 note；`list_sessions` / `read_session` / `show_songs` 仍是 app 专属。规则 4 「不得读用户的对话」不变，只放开「呈现」。
 - **建议按钮受 `[mcp]` 开关约束**（`sidecar/internal/api/tool_present.go:filterPresentActions`）：`present_songs` 本身是 `RiskRead`，`tools.Decide` 不会拦它，所以组装卡片前按调用者的开关过滤 `actions`——`allowWrite` 关 → 去掉 `save_playlist`、`add_to_playlist`、`play`、`queue`；`allowDownload` 关 → 去掉 `download`。**调用不会失败**：清单本身是只读的，照常投到窗口，只是被禁的按钮不在载荷里（过滤在校验之前，被禁的 `add_to_playlist` 指向已删歌单也不会让整次调用失败）。回执多带 `dropped_actions`（如 `["download"]`），`message` 写明「下载按钮已按用户的设置隐去」。`show_songs`（app 来源）不看这两个开关，行为不变；前端不知道开关，不负责隐藏。
+- **一排按钮、同一个动作只出现一次**（W2c，`sidecar/internal/api/tool_show.go:cardButtons`）：模型具名的建议（带歌单名的 `save_playlist`、`add_to_playlist`）顶掉卡片自带的「存为歌单」「加入歌单」，光秃秃的 `play` / `queue` 就是卡片自带的「播放全部」「加入队列」，`download` 是纯建议；`show_songs` 的界面结果里因此多了 `builtins`（模型没顶掉的卡片自带按钮）与 `actions_handle`（"show_songs"），回执的 `suggested_actions` 数的是这一排实际的按钮数。`present_songs` 同理，卡片数据里另有 `play_button`（是否还要补「播放全部」）、`row_play`（每行可点播这一首，跟 `allowWrite` 走）与 `actions_handle: "present_songs"`。详见 [mcp-cli.md](mcp-cli.md)「MCP Apps」。
 - **按钮仍是用户的**：卡片按钮走同一份 `runCardAction`（`app/src/utils/cardActions.ts`），用户点了才执行，不经过模型审批；下载 >10 首照旧 `askConfirm`。点击写入的歌单/加歌行记 `by`（`mcp:<客户端名>` / `cli`，经 `lib.as` 带 `X-OpenTone-Actor`），与 `show_songs`（记 `user`）的记名不同，理由见 [records-traceability.md](records-traceability.md)。
 - **播放分组**：卡片上的播放 / 加入队列进 `externalOrigin(source)` 组，不归任何会话。
 
@@ -188,6 +189,7 @@ sequenceDiagram
 | 审批卡片的摘要句 | `sidecar/internal/api/tool_summary.go` | `sidecar/internal/api/tool_summary.go:withSummaries` |
 | `show_songs` 与建议操作 | `sidecar/internal/api/tool_show.go` | `sidecar/internal/api/tool_show.go:appTools`、`sidecar/internal/api/tool_show.go:parseShowActions`、`sidecar/internal/api/tool_show.go:parseShowCard`、`sidecar/internal/api/tool_show.go:toolShowSongs` |
 | `present_songs` 与窗口里的呈现卡 | `sidecar/internal/api/tool_present.go`、`app/src/stores/present.ts`、`app/src/components/PresentCard.vue`、`app/src/components/agent/SongsCard.vue` | `sidecar/internal/api/tool_present.go:presentTools`、`sidecar/internal/api/tool_present.go:toolPresentSongs`、`sidecar/internal/api/tool_present.go:filterPresentActions`、`app/src/stores/present.ts:usePresentStore`、`app/src/utils/showcase.ts:showcaseOfPresented` |
+| MCP Apps 卡片与资源 | `sidecar/internal/api/mcp_apps.go`、`sidecar/internal/api/mcp_apps_songs.html` | `sidecar/internal/api/mcp_apps.go:mcpUIRequest`、`sidecar/internal/api/mcp_apps.go:uiCatalogTools`、`sidecar/internal/api/mcp_apps.go:mcpResourceRead`、`sidecar/internal/api/tool_present.go:presentCard`、`sidecar/internal/version/version.go:DeclaresUI` |
 | 会话读取工具 | `sidecar/internal/api/tool_sessions.go` | `sidecar/internal/api/tool_sessions.go:sessionTools`、`sidecar/internal/api/tool_sessions.go:toolReadSession` |
 | `song_ref` | `sidecar/internal/api/songref.go`、`sidecar/internal/store/songrefs.go` | `sidecar/internal/api/songref.go:songRef`、`sidecar/internal/api/songref.go:refStore`、`sidecar/internal/store/songrefs.go:PruneSongRefs` |
 | 谁在写（记名） | `sidecar/internal/api/actor.go` | `sidecar/internal/api/actor.go:actorOf`、`sidecar/internal/api/actor.go:actorFor`、`sidecar/internal/api/actor.go:putBy` |
@@ -211,6 +213,8 @@ sequenceDiagram
 - **外部 agent 呈现出独立的 `present_songs` 而不是放开 `show_songs`**：`show_songs` 的结果与卡片状态属于对话（落库、notes、`user` 记名）；外部来源没有对话也不该读写它。另开一个只给 mcp / cli 的呈现工具，窗口复用同款卡片，`session` 永远不随它下发，边界落在类型与来源限制上（R-51）。
 - **读历史会话代替记忆表**：不建变更表、记忆表；跨会话追溯靠让 AI 读会话（借鉴 pi 的会话文件做法）。
 - **ui_timeout 沿用旧码、补提示**：已发布的码不改名（D-39）。
+- **按会话能力分叉，而不是读配置开关或全局状态**：MCP Apps 的卡片只出现在 `initialize` 声明了 `io.modelcontextprotocol/ui` 扩展的会话里——桥解析 `initialize` 后，在这个会话（一个桥进程）的每个 `/mcp` 请求上加 `X-OpenTone-MCP-UI: 1` 头，服务端按请求头分叉并把结果放进该请求的 ctx；没有头就是安全默认（不支持 UI）。画不了界面的客户端（Claude Code、Codex）继续用 B1 的窗口卡，清单与工具行为不变；多客户端交错不会串台（R-52、D-48）。
+- 出处：D-31、D-32、D-39、D-43、R-37、R-38、R-39、R-41、R-45、R-51、R-52。
 - **幂等键是可选入参**，冲突时新加一个错误码 `idempotency_conflict`：客户端已经有重试（会自动重发）而 sidecar 不知道哪两次是同一次操作，唯一能对上的就是调用方给的 key。放在工具层（注册表统一加 schema、统一记结果），窗口命令另按（key, op, 参数）去重，是因为最需要保护的正是「指令已发出、还没回执」的那一段。不带 key 时一个字节都不变，应用内对话由运行时补 key，现有调用方不用改；同 key 换参数报 `idempotency_conflict`，是给外部调用方新加的一个错误，不写 key 的人看不到（D-50）。
 - 出处：D-31、D-32、D-39、D-43、D-50、R-37、R-38、R-39、R-41、R-45。
 

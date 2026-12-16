@@ -23,8 +23,23 @@ export interface Showcase {
   note: string;
   songs: Song[];
   actions: SuggestedAction[];
+  /**
+   * The card's own buttons the model's suggestions did not cover, in the order they go after the
+   * suggestions (present_songs' merged row). Absent: the card draws its own three, as before.
+   */
+  builtins?: SuggestedAction[];
+  /**
+   * present_songs' card: its own 存为歌单 / 加入歌单 buttons must not make a playlist named after
+   * the model's title (the title is text the model chose), so they use CARD_PLAYLIST_NAME.
+   */
+  actionsHandle?: string;
+  /** false: a suggestion already plays the songs, so the card draws no extra 播放全部. */
+  playButton?: boolean;
   error?: string;
 }
+
+/** The playlist present_songs' own 存为歌单 button makes (the server's cardDefaultPlaylistTitle). */
+export const CARD_PLAYLIST_NAME = "推荐歌曲";
 
 const ACTION_KINDS = new Set(["save_playlist", "add_to_playlist", "play", "queue", "download"]);
 
@@ -62,11 +77,30 @@ function isSong(v: unknown): v is Song {
  * A card pushed by an outside agent (present_songs): no conversation, no step — the same
  * Showcase shape so SongsCard draws it with the same markup and styles.
  */
-export function showcaseOfPresented(p: { title?: string; note?: string; songs?: unknown; actions?: unknown }): Showcase {
+export function showcaseOfPresented(p: {
+  title?: string;
+  note?: string;
+  songs?: unknown;
+  actions?: unknown;
+  builtins?: unknown;
+  actions_handle?: unknown;
+  play_button?: unknown;
+}): Showcase {
   const title = str(p.title) || SHOWCASE_DEFAULT_TITLE;
   const note = str(p.note);
   const songs = Array.isArray(p.songs) ? p.songs.filter(isSong) : [];
-  return { state: "ok", title, note, songs, actions: actionsOf(p.actions) };
+  const out: Showcase = { state: "ok", title, note, songs, actions: actionsOf(p.actions) };
+  // The server's built-in buttons are bare ({kind}) — actionsOf wants save/add to be named — so
+  // keep the kind alone; only the two the card draws (存为歌单 / 加入歌单) are ever sent.
+  if (Array.isArray(p.builtins)) {
+    out.builtins = p.builtins
+      .map((b) => str(obj(b).kind) as SuggestedAction["kind"])
+      .filter((k) => k === "save_playlist" || k === "add_to_playlist")
+      .map((kind) => ({ kind }));
+  }
+  if (str(p.actions_handle)) out.actionsHandle = str(p.actions_handle);
+  if (p.play_button === false) out.playButton = false;
+  return out;
 }
 
 /** What the card shows, from the step alone: the stored `ui` result carries whole songs, so it survives a reopen. */

@@ -244,6 +244,16 @@ func (s *Server) handleAgentAck(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// windowConfirmation describes how the interface confirms in the OpenTone window — which is the
+// truth for every client except a UI-capable one, whose card runs the same tools from its own
+// conversation. Said only to non-UI clients (tools_http.go:setMCPUIDescriptions): told "在 OpenTone
+// 窗口里确认" a model talking to a card host reads a reason for the call to fail.
+const (
+	windowConfirmation = "会在 OpenTone 窗口里请用户确认"
+	// windowConfirmUI is what a UI-capable client reads instead (tools_http.go:uiDescription).
+	windowConfirmUI = "会先请用户确认"
+)
+
 func (s *Server) writeTools() []tools.Tool {
 	songRefs := refsProp("search_songs 等工具返回的 song_ref。必须先搜索，不要编造。")
 	pl := strProp("歌单 id，来自 list_my_playlists")
@@ -256,10 +266,12 @@ func (s *Server) writeTools() []tools.Tool {
 			}),
 			Call: s.toolCreatePlaylist},
 		{Risk: tools.RiskWrite, Idempotent: true, Name: "add_to_playlist",
-			Description: "往歌单里加歌，已有的会跳过。playlist_id 来自 list_my_playlists，歌曲必须先搜索拿到 song_ref。",
-			Schema: objSchema([]string{"playlist_id", "song_refs"}, map[string]any{
-				"playlist_id": pl,
-				"song_refs":   songRefs,
+			Description: "往歌单里加歌，已有的会跳过。playlist_id 来自 list_my_playlists，歌曲必须先搜索拿到 song_ref。卡片自带的加入歌单按钮会传 card_default_playlist。",
+			Schema: objSchema([]string{"song_refs"}, map[string]any{
+				"playlist_id":           pl,
+				"card_default_playlist": playlistRefProp(),
+				"song_refs":             songRefs,
+				"builtins":              cardActionSchema(),
 			}),
 			Call: s.toolAddPlaylist},
 		{Risk: tools.RiskDestructive, Idempotent: true, Name: "remove_from_playlist",
@@ -284,7 +296,7 @@ func (s *Server) writeTools() []tools.Tool {
 			}),
 			Call: s.toolRenamePlaylist},
 		{Risk: tools.RiskDestructive, Idempotent: true, Name: "delete_playlist",
-			Description: "删除歌单。会在 OpenTone 窗口里请用户确认，60 秒不操作视为拒绝。默认歌单不能删。playlist_id 来自 list_my_playlists。",
+			Description: "删除歌单。" + windowConfirmation + "，60 秒不操作视为拒绝。默认歌单不能删。playlist_id 来自 list_my_playlists。",
 			Schema:      objSchema([]string{"playlist_id"}, map[string]any{"playlist_id": pl}),
 			Call:        s.toolDeletePlaylist},
 		{Risk: tools.RiskWrite, Idempotent: true, Name: "play",
@@ -295,6 +307,7 @@ func (s *Server) writeTools() []tools.Tool {
 					"type": "string", "enum": []string{"now", "next", "append"},
 					"description": "now、next 或 append",
 				},
+				"builtins": cardActionSchema(),
 			}),
 			Call: s.toolPlay},
 		{Risk: tools.RiskWrite, Idempotent: true, Name: "playback_control",
@@ -319,6 +332,44 @@ func refsProp(desc string) map[string]any {
 		"description": desc,
 		"items":       map[string]any{"type": "string"},
 	}
+}
+
+// cardActionSchema is the optional arguments of a card's own buttons (builtins): 存为歌单 needs a
+// name, 加入歌单 a playlist; the rest take none. The card always sends them, and only when the
+// user clicked the button.
+func cardActionSchema() map[string]any {
+	return map[string]any{
+		"type":        "array",
+		"description": "卡片自带的按钮（builtins）。调用时原样带上 present_songs / show_songs 返回的 builtins，卡片靠它显示按钮；不要自己编。只由卡片在用户点击时传入，模型调用时省略。",
+		"items": map[string]any{
+			"type":     "object",
+			"required": []string{"kind"},
+			"properties": map[string]any{
+				"kind": map[string]any{"type": "string", "enum": []string{actionSavePlaylist, actionAddToPlaylist, actionPlay, actionQueue, actionDownload}},
+				"name": strProp("save_playlist 的歌单名（卡片自带的存为歌单用固定名）"),
+			},
+		},
+	}
+}
+
+// playlistRefProp is add_to_playlist's target: the toolbox's playlist_id, or the card_default_playlist
+// a card's own 加入歌单 button sends (the client's card cannot list the user's playlists, and the
+// server picks the name so the card's title cannot steer which playlist gets the songs).
+func playlistRefProp() map[string]any {
+	return strProp("要加入的歌单：自己的歌单 id（来自 list_my_playlists），或卡片自带的加入歌单按钮传来的 card_default_playlist")
+}
+
+const cardDefaultPlaylistArg = "card_default_playlist"
+
+// cardDefaultPlaylist resolves add_to_playlist's card_ref: "present_songs" picks the default
+// playlist by the fixed card name (not the list title, which is the model's text). Card clicks are
+// attributed anyway; this only keeps the destination out of the model's reach.
+func cardDefaultPlaylist(ref string) (string, error) {
+	switch strings.TrimSpace(ref) {
+	case presentCardActionsHandle:
+		return cardDefaultPlaylistArg, nil
+	}
+	return "", errArgs("card_default_playlist 只能是卡片自带按钮传来的 present_songs")
 }
 
 func (s *Server) optionalSongs(args map[string]any) ([]util.Song, error) {
@@ -386,6 +437,9 @@ func (s *Server) songsByRefs(refs []string) ([]util.Song, error) {
 }
 
 func requirePlaylistID(args map[string]any) (string, error) {
+	if ref := argString(args, cardDefaultPlaylistArg); ref != "" {
+		return cardDefaultPlaylist(ref)
+	}
 	id := argString(args, "playlist_id")
 	if id == "" {
 		return "", tools.New(tools.CodeInvalidArgs, "请提供歌单 id", "来自 list_my_playlists")

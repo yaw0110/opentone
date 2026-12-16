@@ -92,7 +92,13 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		writeRPC(w, rpcErrRaw(id, -32600, "invalid request"))
 		return
 	}
-	writeRPC(w, s.dispatchMCP(r.Context(), method, head["params"], id))
+	// The UI capability is per session and arrives with every request as a header from the
+	// stdio bridge; no header means no UI (the window card).
+	ctx := r.Context()
+	if mcpUIRequest(r) {
+		ctx = withUIRequest(ctx)
+	}
+	writeRPC(w, s.dispatchMCP(ctx, method, head["params"], id))
 }
 
 func (s *Server) dispatchMCP(ctx context.Context, method string, params, id json.RawMessage) []byte {
@@ -103,10 +109,18 @@ func (s *Server) dispatchMCP(ctx context.Context, method string, params, id json
 		b, _ := rpcResult(id, map[string]any{})
 		return b
 	case "tools/list":
-		b, _ := rpcResult(id, map[string]any{"tools": s.mcpToolList()})
+		b, _ := rpcResult(id, map[string]any{"tools": s.mcpToolList(uiClientFrom(ctx))})
 		return b
 	case "tools/call":
 		return s.mcpCall(ctx, params, id)
+	case "resources/list":
+		b, _ := rpcResult(id, map[string]any{"resources": uiResourceList()})
+		return b
+	case "resources/templates/list":
+		b, _ := rpcResult(id, map[string]any{"resourceTemplates": []any{}})
+		return b
+	case "resources/read":
+		return s.mcpResourceRead(params, id)
 	default:
 		return rpcErrRaw(id, -32601, "method not found")
 	}
@@ -122,6 +136,9 @@ func (s *Server) mcpInitialize(params, id json.RawMessage) []byte {
 	}
 	_ = json.Unmarshal(params, &p)
 	s.rememberClient(p.ClientInfo.Name, p.ClientInfo.Version)
+	// The MCP Apps UI capability is not recorded here: the stdio bridge parses this initialize
+	// and marks the session's later requests with UIHeader, so the branch follows that request's
+	// header (see withUIRequest) instead of server-wide state that another client could overwrite.
 	b, _ := rpcResult(id, version.InitializeResult(p.ProtocolVersion))
 	return b
 }
@@ -146,7 +163,13 @@ func (s *Server) mcpCall(ctx context.Context, params, id json.RawMessage) []byte
 	if terr != nil {
 		return mcpToolError(id, terr)
 	}
-	b, err := rpcResult(id, toolSuccess(tools.ForModel(result)))
+	var payload map[string]any
+	if card, ok := result.(uiCard); ok {
+		payload = toolCardSuccess(card.Model, card.Data)
+	} else {
+		payload = toolSuccess(tools.ForModel(result))
+	}
+	b, err := rpcResult(id, payload)
 	if err != nil {
 		return mcpToolError(id, tools.New(tools.CodeInternal, "结果编码失败", ""))
 	}
@@ -161,6 +184,20 @@ func toolSuccess(v any) map[string]any {
 	return map[string]any{
 		"content":           []map[string]any{{"type": "text", "text": string(text)}},
 		"structuredContent": v,
+	}
+}
+
+// toolCardSuccess is a UI resource's tool result: the model reads the receipt in content, the
+// card paints structuredContent, and _meta names the resource in both spellings.
+func toolCardSuccess(model any, data map[string]any) map[string]any {
+	text, err := json.Marshal(model)
+	if err != nil {
+		text = []byte(`{}`)
+	}
+	return map[string]any{
+		"content":           []map[string]any{{"type": "text", "text": string(text)}},
+		"structuredContent": data,
+		"_meta":             uiResultMeta(),
 	}
 }
 
