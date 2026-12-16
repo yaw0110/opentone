@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"github.com/yaw0110/opentone/sidecar/internal/clientsetup"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -96,7 +97,7 @@ func TestMCPClientsList(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Claude Desktop installed with an opentone entry already in it.
-	claudeDir := filepath.Join(home, "Library", "Application Support", "Claude")
+	claudeDir := claudeConfigDir(home)
 	if err := os.MkdirAll(claudeDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +132,7 @@ func TestMCPInstallOpensMasterSwitchOnlyWhenAsked(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("layout checked on unix")
 	}
-	claudeDir := filepath.Join(home, "Library", "Application Support", "Claude")
+	claudeDir := claudeConfigDir(home)
 	if err := os.MkdirAll(claudeDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +229,7 @@ func TestMCPInstallReportsMasterSwitchFailure(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("layout checked on unix")
 	}
-	claudeDir := filepath.Join(home, "Library", "Application Support", "Claude")
+	claudeDir := claudeConfigDir(home)
 	if err := os.MkdirAll(claudeDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -310,4 +311,11 @@ func sidecarCommandForTest() string {
 		exe = resolved
 	}
 	return exe
+}
+
+// claudeConfigDir is where clientsetup puts Claude Desktop's config under home on
+// this platform (macOS Library, Linux XDG_CONFIG_HOME, Windows APPDATA).
+func claudeConfigDir(home string) string {
+	c, _ := clientsetup.Lookup(clientsetup.ClaudeDesktop)
+	return filepath.Dir(c.PathIn(home))
 }
