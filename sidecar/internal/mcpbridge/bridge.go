@@ -295,6 +295,12 @@ func fallback(method string, id json.RawMessage, line []byte, text string) []byt
 			"isError": true,
 		})
 		return b
+	case "resources/list":
+		b, _ := rpcResult(id, map[string]any{"resources": []any{}})
+		return b
+	case "resources/templates/list":
+		b, _ := rpcResult(id, map[string]any{"resourceTemplates": []any{}})
+		return b
 	case "ping":
 		b, _ := rpcResult(id, map[string]any{})
 		return b

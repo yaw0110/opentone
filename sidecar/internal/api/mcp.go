@@ -107,6 +107,14 @@ func (s *Server) dispatchMCP(ctx context.Context, method string, params, id json
 		return b
 	case "tools/call":
 		return s.mcpCall(ctx, params, id)
+	case "resources/list":
+		b, _ := rpcResult(id, map[string]any{"resources": uiResourceList()})
+		return b
+	case "resources/templates/list":
+		b, _ := rpcResult(id, map[string]any{"resourceTemplates": []any{}})
+		return b
+	case "resources/read":
+		return s.mcpResourceRead(params, id)
 	default:
 		return rpcErrRaw(id, -32601, "method not found")
 	}
@@ -122,6 +130,9 @@ func (s *Server) mcpInitialize(params, id json.RawMessage) []byte {
 	}
 	_ = json.Unmarshal(params, &p)
 	s.rememberClient(p.ClientInfo.Name, p.ClientInfo.Version)
+	// Only a host that declares the MCP Apps UI extension gets the card and its _meta; every
+	// other client keeps the tools-only behaviour (present_songs still pushes to the window).
+	s.setMCPUI(mcpClientDeclaresUI(params), cleanClientField(p.ClientInfo.Name))
 	b, _ := rpcResult(id, version.InitializeResult(p.ProtocolVersion))
 	return b
 }
@@ -140,11 +151,20 @@ func (s *Server) mcpCall(ctx context.Context, params, id json.RawMessage) []byte
 	if _, ok := s.toolReg.LookupFor(tools.SourceMCP, p.Name); !ok {
 		return rpcErrRaw(id, -32602, "unknown tool: "+p.Name)
 	}
+	if s.mcpUIEnabled() {
+		ctx = withUIClient(ctx)
+	}
 	result, terr := s.toolReg.Invoke(ctx, tools.Caller{Source: tools.SourceMCP}, p.Name, p.Arguments)
 	if terr != nil {
 		return rpcToolError(id, terr.Text())
 	}
-	b, err := rpcResult(id, toolSuccess(tools.ForModel(result)))
+	var payload map[string]any
+	if card, ok := result.(uiCard); ok {
+		payload = toolCardSuccess(card.Model, card.Data)
+	} else {
+		payload = toolSuccess(tools.ForModel(result))
+	}
+	b, err := rpcResult(id, payload)
 	if err != nil {
 		return rpcToolError(id, "结果编码失败")
 	}
@@ -159,6 +179,20 @@ func toolSuccess(v any) map[string]any {
 	return map[string]any{
 		"content":           []map[string]any{{"type": "text", "text": string(text)}},
 		"structuredContent": v,
+	}
+}
+
+// toolCardSuccess is a UI resource's tool result: the model reads the receipt in content, the
+// card paints structuredContent, and _meta names the resource in both spellings.
+func toolCardSuccess(model any, data map[string]any) map[string]any {
+	text, err := json.Marshal(model)
+	if err != nil {
+		text = []byte(`{}`)
+	}
+	return map[string]any{
+		"content":           []map[string]any{{"type": "text", "text": string(text)}},
+		"structuredContent": data,
+		"_meta":             uiResultMeta(),
 	}
 }
 

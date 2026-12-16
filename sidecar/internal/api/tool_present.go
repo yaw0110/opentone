@@ -112,11 +112,12 @@ func (s *Server) filterPresentActions(ctx context.Context, args map[string]any) 
 }
 
 // presentModelReply is the one-line receipt an outside model reads: the card is on the screen,
-// the buttons have not run, and dropped lists the suggestions the user's switches hid.
-func presentModelReply(card showCard, dropped []string) map[string]any {
-	msg := fmt.Sprintf("已在 OpenTone 窗口向用户展示 %d 首", len(card.Songs))
+// the buttons have not run, and dropped lists the suggestions the user's switches hid. prefix is
+// where the card was drawn: 「已在 OpenTone 窗口向用户展示」 or 「已在客户端对话里向用户展示」.
+func presentModelReply(card showCard, dropped []string, prefix string) map[string]any {
+	msg := fmt.Sprintf("%s %d 首", prefix, len(card.Songs))
 	if card.Title != "" {
-		msg = fmt.Sprintf("已在 OpenTone 窗口向用户展示「%s」%d 首", card.Title, len(card.Songs))
+		msg = fmt.Sprintf("%s「%s」%d 首", prefix, card.Title, len(card.Songs))
 	}
 	model := map[string]any{"shown": len(card.Songs), "message": msg}
 	if len(card.Actions) > 0 {
@@ -135,11 +136,21 @@ func presentModelReply(card showCard, dropped []string) map[string]any {
 	return model
 }
 
+const (
+	presentWindowPrefix = "已在 OpenTone 窗口向用户展示"
+	presentCardPrefix   = "已在客户端对话里向用户展示"
+)
+
 func (s *Server) toolPresentSongs(ctx context.Context, args map[string]any) (any, error) {
 	args, dropped := s.filterPresentActions(ctx, args)
 	card, err := s.parseShowCard(args)
 	if err != nil {
 		return nil, err
+	}
+	// A host that declared the MCP Apps UI extension draws the card itself: nothing goes to the
+	// OpenTone window, and the card's buttons call the existing tools (see presentCard).
+	if uiClientFrom(ctx) {
+		return s.presentCard(card, dropped), nil
 	}
 	payload := map[string]any{"songs": card.Songs}
 	if card.Title != "" {
@@ -156,5 +167,34 @@ func (s *Server) toolPresentSongs(ctx context.Context, args map[string]any) (any
 	if _, err := s.dispatchToUI(ctx, "songs.present", payload, agentOpTimeout("songs.present")); err != nil {
 		return nil, err
 	}
-	return presentModelReply(card, dropped), nil
+	return presentModelReply(card, dropped, presentWindowPrefix), nil
+}
+
+// presentCard is present_songs for a UI-capable host: the card is painted in the client's own
+// conversation, so the OpenTone window is not involved. Data is the card's structuredContent:
+// the songs with their song_ref (the card calls the existing tools with them), title, note, the
+// actions the [mcp] switches left, and those switches themselves so the card hides the buttons
+// it would otherwise offer (the server-side tools.Decide refuses them either way).
+func (s *Server) presentCard(card showCard, dropped []string) uiCard {
+	songs := make([]mcpSong, 0, len(card.Songs))
+	for _, song := range card.Songs {
+		songs = append(songs, s.bindSong(song))
+	}
+	data := map[string]any{
+		"songs": songs,
+		"permissions": map[string]any{
+			"write":    s.mcpAllowWrite(),
+			"download": s.mcpAllowDownload(),
+		},
+	}
+	if card.Title != "" {
+		data["title"] = card.Title
+	}
+	if card.Note != "" {
+		data["note"] = card.Note
+	}
+	if len(card.Actions) > 0 {
+		data["actions"] = card.Actions
+	}
+	return uiCard{Model: presentModelReply(card, dropped, presentCardPrefix), Data: data}
 }

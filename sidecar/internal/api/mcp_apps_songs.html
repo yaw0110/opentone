@@ -1,0 +1,596 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>歌曲清单</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #ffffff;
+    --card: #f6f6f8;
+    --text: #1c1c1e;
+    --text-2: #5f6368;
+    --text-3: #8a8f98;
+    --line: #e4e5ea;
+    --hover: #ececf0;
+    --accent: #4f7cff;
+    --accent-text: #ffffff;
+    --danger: #d93a3a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #17181b;
+      --card: #202227;
+      --text: #f2f3f5;
+      --text-2: #b3b7bf;
+      --text-3: #878c96;
+      --line: #30333a;
+      --hover: #2b2e34;
+      --accent: #6d92ff;
+      --accent-text: #0e1014;
+      --danger: #ff6b6b;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #17181b;
+    --card: #202227;
+    --text: #f2f3f5;
+    --text-2: #b3b7bf;
+    --text-3: #878c96;
+    --line: #30333a;
+    --hover: #2b2e34;
+    --accent: #6d92ff;
+    --accent-text: #0e1014;
+    --danger: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: transparent; }
+  body {
+    color: var(--text);
+    font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  .card {
+    padding: 12px 8px 8px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--card);
+  }
+  .ch {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+    padding: 0 8px 8px;
+  }
+  .ttl { display: flex; flex: 1 1 200px; align-items: center; gap: 9px; min-width: 0; }
+  .mark {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 28px;
+    height: 28px;
+    border-radius: 9px;
+    background: var(--hover);
+    color: var(--text);
+    font-size: 13px;
+  }
+  .tt { min-width: 0; }
+  h3 {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.35;
+  }
+  .tl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cnt { flex: none; color: var(--text-3); font-size: 11px; font-weight: 400; }
+  .note {
+    margin: 2px 0 0;
+    color: var(--text-2);
+    font-size: 11px;
+    line-height: 1.5;
+    user-select: text;
+  }
+  .acts, .sugg { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 8px 8px; }
+  .sl { display: inline-flex; align-items: center; margin-right: 2px; color: var(--text-3); font-size: 11px; }
+  button.cap {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 28px;
+    max-width: 100%;
+    padding: 0 10px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background .12s ease, color .12s ease, border-color .12s ease;
+  }
+  button.cap:hover:not(:disabled) { background: var(--hover); }
+  button.cap.primary { border-color: transparent; background: var(--accent); color: var(--accent-text); }
+  button.cap.primary:hover:not(:disabled) { filter: brightness(1.06); }
+  button.cap.used { border-color: transparent; background: var(--hover); color: var(--text); }
+  button.cap:disabled { opacity: .62; cursor: default; }
+  .sbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+  .row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; }
+  .row:hover { background: var(--hover); }
+  .idx { flex: none; width: 18px; color: var(--text-3); font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; }
+  .meta { flex: 1; min-width: 0; }
+  .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+  .ar { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-size: 11px; }
+  .side { display: flex; flex: none; align-items: center; gap: 6px; color: var(--text-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .plat {
+    padding: 1px 6px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    color: var(--text-2);
+    font-size: 10px;
+  }
+  .more {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 30px;
+    margin-top: 4px;
+    border: 0;
+    border-radius: 10px;
+    background: none;
+    color: var(--text-2);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .more:hover { background: var(--hover); color: var(--text); }
+  .status { margin: 0; padding: 0 8px 6px; color: var(--danger); font-size: 12px; }
+  .status:empty { display: none; }
+  .muted { padding: 4px 8px 6px; color: var(--text-3); font-size: 12px; }
+  @media (max-width: 520px) {
+    .acts .cap, .sugg .cap { flex: 1 1 auto; justify-content: center; min-height: 36px; }
+    .sugg .sl { width: 100%; }
+  }
+</style>
+</head>
+<body>
+<section id="card" class="card" aria-label="歌曲清单">
+  <p id="waiting" class="muted">正在等待歌曲…</p>
+</section>
+<script>
+(function () {
+  "use strict";
+
+  // MCP Apps view (SEP-1865). Runs in the host's sandboxed iframe: no globals are injected by the
+  // host and nothing here loads from the network. All data comes from the host's
+  // ui/notifications/tool-result; every tool call happens only when the user clicks a button.
+
+  var PROTOCOL = "2026-01-26";
+  var SHOWN = 10;
+  var reqId = 1;
+  var pending = {};
+  var initResolved = false;
+  var initWaiters = [];
+  var hostCaps = {};
+  var data = null;
+  var busy = {};
+  var done = {};
+  var expanded = false;
+  var status = "";
+  var statusIsError = false;
+
+  function parentWin() { return window.parent; }
+  function post(msg) {
+    try { parentWin().postMessage(msg, "*"); } catch (e) { /* host gone */ }
+  }
+  function request(method, params) {
+    return new Promise(function (resolve, reject) {
+      var id = reqId++;
+      var timer = setTimeout(function () {
+        if (pending[id]) {
+          delete pending[id];
+          reject({ code: -32000, message: "宿主没有响应" });
+        }
+      }, 15000);
+      pending[id] = {
+        resolve: function (v) { clearTimeout(timer); resolve(v); },
+        reject: function (e) { clearTimeout(timer); reject(e); }
+      };
+      post({ jsonrpc: "2.0", id: id, method: method, params: params || {} });
+    });
+  }
+  function notify(method, params) {
+    post({ jsonrpc: "2.0", method: method, params: params || {} });
+  }
+
+  // ---- theme --------------------------------------------------------------------------------
+  function applyTheme(theme) {
+    if (theme === "light" || theme === "dark") document.documentElement.setAttribute("data-theme", theme);
+  }
+  function applyHostContext(ctx) {
+    if (!ctx || typeof ctx !== "object") return;
+    if (typeof ctx.theme === "string") applyTheme(ctx.theme);
+  }
+  try {
+    var q = new URLSearchParams(window.location.search).get("theme");
+    if (q === "light" || q === "dark") applyTheme(q);
+  } catch (e) { /* no query available */ }
+
+  // ---- height: the host sizes the iframe from these notifications ---------------------------
+  function sendSize() {
+    var rect = document.documentElement.getBoundingClientRect();
+    var h = Math.ceil(rect.height);
+    var w = Math.ceil(rect.width);
+    notify("ui/notifications/size", { height: h });
+    notify("ui/notifications/size-changed", { width: w, height: h });
+  }
+  var sizeQueued = false;
+  function scheduleSize() {
+    if (sizeQueued) return;
+    sizeQueued = true;
+    var run = function () { sizeQueued = false; sendSize(); };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
+    else setTimeout(run, 16);
+  }
+  window.addEventListener("resize", scheduleSize);
+  if (typeof ResizeObserver === "function") new ResizeObserver(scheduleSize).observe(document.body);
+
+  // ---- host messages ------------------------------------------------------------------------
+  window.addEventListener("message", function (ev) {
+    var msg = ev.data;
+    if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0") return;
+    if (msg.method === undefined && msg.id !== undefined) {
+      var p = pending[msg.id];
+      if (!p) return;
+      delete pending[msg.id];
+      if (msg.error) p.reject(msg.error);
+      else p.resolve(msg.result);
+      return;
+    }
+    switch (msg.method) {
+      case "ui/notifications/tool-result": {
+        var params = msg.params || {};
+        var sc = params.structuredContent || (params.result && params.result.structuredContent) || null;
+        if (!sc && params.content && params.content[0] && typeof params.content[0].text === "string") {
+          try { sc = JSON.parse(params.content[0].text); } catch (e) { sc = null; }
+        }
+        if (!sc && params && Array.isArray(params.songs)) sc = params;
+        if (sc && typeof sc === "object") setData(sc);
+        break;
+      }
+      case "ui/notifications/host-context-changed": {
+        var hc = msg.params || {};
+        if (hc.hostContext && typeof hc.hostContext === "object") hc = hc.hostContext;
+        applyHostContext(hc);
+        break;
+      }
+      case "ui/notifications/tool-input":
+      case "ui/notifications/tool-input-partial":
+      case "ui/notifications/tool-cancelled":
+        break;
+      default:
+        // A host request this card does not implement: answer so the host is not left waiting.
+        if (msg.method !== undefined && msg.id !== undefined) {
+          post({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "method not found" } });
+        }
+        break;
+    }
+  });
+
+  // ---- handshake ----------------------------------------------------------------------------
+  function finishInit(result) {
+    if (initResolved) return;
+    initResolved = true;
+    if (result && typeof result === "object") {
+      if (result.hostCapabilities && typeof result.hostCapabilities === "object") hostCaps = result.hostCapabilities;
+      if (result.hostContext) applyHostContext(result.hostContext);
+    }
+    notify("ui/notifications/initialized", {});
+    var waiters = initWaiters;
+    initWaiters = [];
+    for (var i = 0; i < waiters.length; i++) waiters[i]();
+    scheduleSize();
+  }
+  function whenInit() {
+    return new Promise(function (resolve) {
+      if (initResolved) resolve();
+      else initWaiters.push(resolve);
+    });
+  }
+  request("ui/initialize", {
+    protocolVersion: PROTOCOL,
+    appInfo: { name: "opentone-songs", version: "1.0.0" },
+    appCapabilities: { availableDisplayModes: ["inline"] }
+  }).then(function (r) { finishInit(r); }, function () { finishInit(null); });
+  setTimeout(function () { finishInit(null); }, 4000);
+
+  // ---- actions ------------------------------------------------------------------------------
+  function refsOf(songs) {
+    var out = [];
+    for (var i = 0; i < songs.length; i++) {
+      if (songs[i] && typeof songs[i].song_ref === "string" && songs[i].song_ref) out.push(songs[i].song_ref);
+    }
+    return out;
+  }
+  function actionKey(a) { return a.kind + ":" + (a.name || "") + ":" + (a.playlistId || ""); }
+  function actionLabel(a) {
+    switch (a.kind) {
+      case "save_playlist": return "存为歌单《" + (a.name || "") + "》";
+      case "add_to_playlist": return "加入《" + (a.playlistName || "歌单") + "》";
+      case "play": return "播放这些歌";
+      case "queue": return "加入播放队列";
+      case "download": return "下载这些歌";
+      default: return a.kind;
+    }
+  }
+  function allowed(kind) {
+    var p = (data && data.permissions) || {};
+    if (kind === "download") return p.download !== false;
+    if (kind === "play" || kind === "queue" || kind === "save_playlist" || kind === "add_to_playlist") return p.write !== false;
+    return false;
+  }
+  function textOf(result) {
+    if (!result || !result.content) return "";
+    var parts = [];
+    for (var i = 0; i < result.content.length; i++) {
+      var c = result.content[i];
+      if (c && c.type === "text" && typeof c.text === "string" && c.text) parts.push(c.text);
+    }
+    return parts.join("\n");
+  }
+  function errorText(err) {
+    if (!err) return "操作没有完成";
+    if (typeof err === "string") return err;
+    return err.message || "操作没有完成";
+  }
+  function fail(msg) {
+    status = String(msg || "操作没有完成");
+    statusIsError = true;
+  }
+
+  function doneLabel(a, sc) {
+    if (a.kind === "save_playlist") {
+      var name = sc.name || a.name || (data && data.title) || "歌单";
+      return a.name ? "已存为歌单《" + name + "》" : "已存为歌单";
+    }
+    if (a.kind === "add_to_playlist") return "已加入《" + (a.playlistName || "歌单") + "》";
+    if (a.kind === "download") return "已加入下载";
+    return "";
+  }
+  function receiptFor(a, sc, n) {
+    var prefix = "用户在歌曲卡片上：";
+    if (a.kind === "save_playlist") {
+      var name = sc.name || a.name || (data && data.title) || "歌单";
+      var added = typeof sc.added === "number" ? sc.added : n;
+      return prefix + "存为歌单《" + name + "》（" + added + " 首）";
+    }
+    if (a.kind === "add_to_playlist") {
+      var pname = a.playlistName || "歌单";
+      var got = typeof sc.added === "number" ? sc.added : 0;
+      var skipped = typeof sc.skipped === "number" ? sc.skipped : 0;
+      if (got === 0 && skipped > 0) return prefix + "《" + pname + "》里已经有这些歌了";
+      return prefix + "加入歌单《" + pname + "》（新增 " + got + " 首" + (skipped ? "，" + skipped + " 首本来就在" : "") + "）";
+    }
+    if (a.kind === "play") return prefix + "播放全部（" + n + " 首）";
+    if (a.kind === "queue") return prefix + "加入播放队列（" + n + " 首）";
+    if (a.kind === "download") {
+      var bad = 0;
+      var rows = (sc && sc.results) || [];
+      for (var i = 0; i < rows.length; i++) {
+        var st = rows[i] && rows[i].status;
+        if (st && st !== "queued" && st !== "exists") bad++;
+      }
+      return prefix + "下载（" + n + " 首" + (bad ? "，" + bad + " 首未加入" : "") + "）";
+    }
+    return prefix + a.kind;
+  }
+  function receiptData(a, sc, n) {
+    var out = { action: a.kind, count: n };
+    if (a.kind === "save_playlist") {
+      if (sc.id) out.playlistId = sc.id;
+      out.name = sc.name || a.name || "";
+      if (typeof sc.added === "number") out.added = sc.added;
+    } else if (a.kind === "add_to_playlist") {
+      if (a.playlistId) out.playlistId = a.playlistId;
+      out.name = a.playlistName || "";
+      if (typeof sc.added === "number") out.added = sc.added;
+    }
+    return out;
+  }
+  // Tell the model what the click did (updateModelContext) and leave a visible receipt in the
+  // conversation (ui/message). Both are best-effort: a host may refuse either.
+  function report(text, structured) {
+    request("ui/update-model-context", {
+      content: [{ type: "text", text: text }],
+      structuredContent: structured
+    }).catch(function () {});
+    request("ui/message", {
+      role: "user",
+      content: [{ type: "text", text: text }]
+    }).catch(function () {});
+  }
+
+  function runAction(a) {
+    if (!data) return;
+    var key = actionKey(a);
+    if (busy[key] || done[key]) return;
+    if (!allowed(a.kind)) return;
+    var songs = data.songs || [];
+    var refs = refsOf(songs);
+    if (!refs.length) return;
+    var call;
+    var playlistName = a.name || data.title || "推荐歌曲";
+    if (a.kind === "play") call = { name: "play", args: { song_refs: refs, mode: "now" } };
+    else if (a.kind === "queue") call = { name: "play", args: { song_refs: refs, mode: "append" } };
+    else if (a.kind === "save_playlist") call = { name: "create_playlist", args: { name: playlistName, song_refs: refs } };
+    else if (a.kind === "add_to_playlist") call = { name: "add_to_playlist", args: { playlist_id: a.playlistId || "", song_refs: refs } };
+    else if (a.kind === "download") call = { name: "download_songs", args: { song_refs: refs } };
+    else return;
+
+    busy[key] = true;
+    status = "";
+    statusIsError = false;
+    render();
+    whenInit().then(function () {
+      return request("tools/call", { name: call.name, arguments: call.args });
+    }).then(function (result) {
+      delete busy[key];
+      if (result && result.isError) {
+        fail(textOf(result) || "操作没有完成");
+        render();
+        return;
+      }
+      var sc = (result && result.structuredContent) || {};
+      var label = doneLabel(a, sc);
+      if (label) done[key] = { label: label };
+      var receipt = receiptFor(a, sc, songs.length);
+      render();
+      report(receipt, receiptData(a, sc, songs.length));
+    }, function (err) {
+      delete busy[key];
+      fail(errorText(err));
+      render();
+    });
+  }
+
+  // ---- rendering ----------------------------------------------------------------------------
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+  function button(a, label, opts) {
+    opts = opts || {};
+    var key = actionKey(a);
+    var b = el("button", "cap" + (opts.primary ? " primary" : "") + (done[key] ? " used" : ""));
+    b.type = "button";
+    b.appendChild(el("span", "sbl", label));
+    if (done[key] || busy[key]) b.disabled = true;
+    b.addEventListener("click", function () { runAction(a); });
+    return b;
+  }
+  function fmtDuration(sec) {
+    if (!sec || typeof sec !== "number" || sec <= 0) return "";
+    var s = Math.round(sec);
+    var m = Math.floor(s / 60);
+    var r = s % 60;
+    return m + ":" + (r < 10 ? "0" : "") + r;
+  }
+
+  function setData(next) {
+    data = next;
+    expanded = false;
+    status = "";
+    statusIsError = false;
+    render();
+    scheduleSize();
+  }
+
+  function render() {
+    var root = document.getElementById("card");
+    if (!root) return;
+    while (root.firstChild) root.removeChild(root.firstChild);
+    if (!data) {
+      root.appendChild(el("p", "muted", "正在等待歌曲…"));
+      return;
+    }
+    var songs = data.songs || [];
+    var title = data.title || "推荐歌曲";
+    root.setAttribute("aria-label", title);
+
+    // header
+    var head = el("header", "ch");
+    var ttl = el("div", "ttl");
+    ttl.appendChild(el("span", "mark", "♪"));
+    var tt = el("div", "tt");
+    var h3 = el("h3");
+    h3.appendChild(el("span", "tl", title));
+    h3.appendChild(el("span", "cnt", songs.length + " 首"));
+    tt.appendChild(h3);
+    if (data.note) tt.appendChild(el("p", "note", data.note));
+    ttl.appendChild(tt);
+    head.appendChild(ttl);
+    root.appendChild(head);
+
+    // suggested actions (the model's list, already filtered by the [mcp] switches on the server)
+    var suggests = [];
+    var actions = data.actions || [];
+    for (var i = 0; i < actions.length; i++) {
+      var a = actions[i];
+      if (a && typeof a.kind === "string" && allowed(a.kind)) suggests.push(a);
+    }
+
+    if (songs.length) {
+      // the card's own three buttons, hidden when the user's switches forbid them
+      var acts = el("div", "acts");
+      if (allowed("play")) acts.appendChild(button({ kind: "play" }, "播放全部", { primary: suggests.length === 0 }));
+      if (allowed("queue")) acts.appendChild(button({ kind: "queue" }, "加入队列"));
+      if (allowed("save_playlist")) {
+        var saveKey = actionKey({ kind: "save_playlist", name: "" });
+        acts.appendChild(button({ kind: "save_playlist", name: "" }, done[saveKey] ? done[saveKey].label : "存为歌单"));
+      }
+      if (acts.childNodes.length) root.appendChild(acts);
+
+      if (suggests.length) {
+        var row = el("div", "sugg");
+        row.setAttribute("role", "group");
+        row.setAttribute("aria-label", "建议操作");
+        row.appendChild(el("span", "sl", "建议"));
+        for (var j = 0; j < suggests.length; j++) {
+          var sa = suggests[j];
+          var sk = actionKey(sa);
+          row.appendChild(button(sa, done[sk] ? done[sk].label : actionLabel(sa), { primary: true }));
+        }
+        root.appendChild(row);
+      }
+    }
+
+    if (status) root.appendChild(el("p", "status", status));
+
+    if (!songs.length) {
+      root.appendChild(el("p", "muted", "这组歌已经不可用"));
+      return;
+    }
+
+    // the list: title, artist, duration, source — plain text, no remote images
+    var list = el("ul", "list");
+    var shown = expanded ? songs : songs.slice(0, SHOWN);
+    for (var k = 0; k < shown.length; k++) {
+      var s = shown[k];
+      if (!s || typeof s !== "object") continue;
+      var li = el("li", "row");
+      li.appendChild(el("span", "idx", k + 1));
+      var meta = el("div", "meta");
+      meta.appendChild(el("div", "nm", s.name || ""));
+      if (s.artist) meta.appendChild(el("div", "ar", s.artist));
+      li.appendChild(meta);
+      var side = el("div", "side");
+      if (s.platform) side.appendChild(el("span", "plat", s.platform));
+      var dur = fmtDuration(s.duration);
+      if (dur) side.appendChild(el("span", "dur", dur));
+      li.appendChild(side);
+      list.appendChild(li);
+    }
+    root.appendChild(list);
+
+    if (songs.length > SHOWN) {
+      var more = el("button", "more");
+      more.type = "button";
+      more.textContent = expanded ? "收起到前 " + SHOWN + " 首" : "展开其余 " + (songs.length - SHOWN) + " 首";
+      more.addEventListener("click", function () { expanded = !expanded; render(); scheduleSize(); });
+      root.appendChild(more);
+    }
+  }
+
+  scheduleSize();
+})();
+</script>
+</body>
+</html>

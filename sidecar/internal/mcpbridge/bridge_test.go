@@ -92,16 +92,18 @@ func TestBridgeForwardAndFallback(t *testing.T) {
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"Cursor","version":"1"}}}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
 		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_songs"}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"resources/list"}`,
+		`{"jsonrpc":"2.0","id":5,"method":"resources/templates/list"}`,
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
 	}, "\n") + "\n"
 	if code := Run(strings.NewReader(missing), &down, &errw, cfg); code != 0 {
 		t.Fatal(code)
 	}
 	ml := splitLines(down.String())
-	if len(ml) != 3 {
+	if len(ml) != 5 {
 		t.Fatalf("fallback lines %d\n%s", len(ml), down.String())
 	}
-	if !strings.Contains(ml[0], `"protocolVersion":"2025-06-18"`) || !strings.Contains(ml[0], `"name":"opentone"`) {
+	if !strings.Contains(ml[0], `"protocolVersion":"2025-06-18"`) || !strings.Contains(ml[0], `"name":"opentone"`) || !strings.Contains(ml[0], `"resources"`) {
 		t.Fatalf("init fallback %s", ml[0])
 	}
 	if !strings.Contains(ml[1], `"tools":[]`) {
@@ -109,6 +111,9 @@ func TestBridgeForwardAndFallback(t *testing.T) {
 	}
 	if !strings.Contains(ml[2], `"isError":true`) || !strings.Contains(ml[2], NotRunningText) {
 		t.Fatalf("call fallback %s", ml[2])
+	}
+	if !strings.Contains(ml[3], `"resources":[]`) || !strings.Contains(ml[4], `"resourceTemplates":[]`) {
+		t.Fatalf("resources fallback %s / %s", ml[3], ml[4])
 	}
 
 	disabled := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

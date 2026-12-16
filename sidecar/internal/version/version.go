@@ -24,7 +24,8 @@ func InitializeResult(clientProtocol string) map[string]any {
 	return map[string]any{
 		"protocolVersion": Negotiate(clientProtocol),
 		"capabilities": map[string]any{
-			"tools": map[string]any{"listChanged": false},
+			"tools":     map[string]any{"listChanged": false},
+			"resources": map[string]any{"listChanged": false, "subscribe": false},
 		},
 		"serverInfo": map[string]any{
 			"name":    "opentone",

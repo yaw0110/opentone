@@ -132,8 +132,11 @@ func (s *Server) readTools() []tools.Tool {
 
 // mcpToolList is tools/list: the registry's view for source mcp, with
 // annotations derived from Risk (read → readOnlyHint, destructive → destructiveHint).
+// A UI-capable host also gets _meta.ui.resourceUri on the tools of the card's catalog; to every
+// other client the list is exactly what it was before MCP Apps.
 func (s *Server) mcpToolList() []map[string]any {
 	list := s.toolReg.Visible(tools.Caller{Source: tools.SourceMCP})
+	ui := s.mcpUIEnabled()
 	out := make([]map[string]any, 0, len(list))
 	for _, t := range list {
 		ann := map[string]any{
@@ -143,12 +146,16 @@ func (s *Server) mcpToolList() []map[string]any {
 		if !t.ReadOnly() {
 			ann["destructiveHint"] = t.Destructive()
 		}
-		out = append(out, map[string]any{
+		row := map[string]any{
 			"name":        t.Name,
 			"description": t.Description,
 			"inputSchema": t.Schema,
 			"annotations": ann,
-		})
+		}
+		if ui && uiCatalogTools[t.Name] {
+			row["_meta"] = uiToolMeta()
+		}
+		out = append(out, row)
 	}
 	return out
 }
