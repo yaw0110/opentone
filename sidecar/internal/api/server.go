@@ -54,6 +54,7 @@ type Server struct {
 	matchSem       chan struct{}
 	songRefs       *refStore
 	toolReg        *tools.Registry
+	outputs        map[string]toolSchema // tools/list outputSchema per tool (mcp_output.go)
 	agent          *agent.Runtime
 	plugins        *plugin.Manager
 	localLib       *local.Library
@@ -65,6 +66,7 @@ type Server struct {
 	embedded       bool // mobile / RootDir: MCP is unavailable and writes no runtime file
 	publicURL      string
 	mcpLast        *mcpClientInfo
+	windowForTest  func(ctx context.Context, op string, args any) (json.RawMessage, error) // see dispatchToUI
 	bgSem          chan struct{}
 	bgCtx          context.Context
 	bgCancel       context.CancelFunc

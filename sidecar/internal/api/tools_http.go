@@ -24,6 +24,9 @@ func (s *Server) registerTools() {
 		return tools.Decide(c, t, s.toolState())
 	})
 	s.toolReg = reg
+	// Every tool says what it returns (B4); a tool registered without an
+	// outputSchema fails TestOutputSchemasCoverEveryTool.
+	s.outputs = s.outputSchemas()
 }
 
 // toolState snapshots the switches for the policy.
