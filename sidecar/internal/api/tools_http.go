@@ -29,6 +29,9 @@ func (s *Server) registerTools() {
 	s.replays = tools.NewReplays(s.now)
 	reg.SetReplays(s.replays)
 	s.toolReg = reg
+	// Every tool says what it returns (B4); a tool registered without an
+	// outputSchema fails TestOutputSchemasCoverEveryTool.
+	s.outputs = s.outputSchemas()
 }
 
 // toolState snapshots the switches for the policy.

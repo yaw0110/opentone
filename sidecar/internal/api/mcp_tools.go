@@ -131,7 +131,8 @@ func (s *Server) readTools() []tools.Tool {
 }
 
 // mcpToolList is tools/list: the registry's view for source mcp, with
-// annotations derived from Risk (read → readOnlyHint, destructive → destructiveHint).
+// annotations derived from Risk (read → readOnlyHint, destructive → destructiveHint)
+// and the hand-written outputSchema of what tools/call returns.
 func (s *Server) mcpToolList() []map[string]any {
 	list := s.toolReg.Visible(tools.Caller{Source: tools.SourceMCP})
 	out := make([]map[string]any, 0, len(list))
@@ -143,12 +144,16 @@ func (s *Server) mcpToolList() []map[string]any {
 		if !t.ReadOnly() {
 			ann["destructiveHint"] = t.Destructive()
 		}
-		out = append(out, map[string]any{
+		row := map[string]any{
 			"name":        t.Name,
 			"description": t.Description,
 			"inputSchema": t.Schema,
 			"annotations": ann,
-		})
+		}
+		if schema := s.mcpOutputSchema(t); schema != nil {
+			row["outputSchema"] = schema
+		}
+		out = append(out, row)
 	}
 	return out
 }

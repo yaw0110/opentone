@@ -16,7 +16,9 @@
 
 **只对应用内可见的工具**：`tools.Tool.Sources` 限定来源。`show_songs`、`list_sessions`、`read_session` 只给 `app`：`mcp`/`cli` 的清单里没有它，调用就是 `unknown_tool`（MCP 里是 JSON-RPC -32602），与不存在的工具一样。
 
-**只对外部来源可见的工具**：`present_songs` 只给 `mcp` / `cli`（`app` 的应用内对话用 `show_songs`）。`app` 的清单是 **33** 个；`mcp` / `cli` 最多 **31** 个（33 个里减去 3 个只给 `app` 的，再加 `present_songs`；受 `[mcp]` 开关与两档权限再少几个）。
+**只对外部来源可见的工具**：`present_songs` 只给 `mcp` / `cli`（`app` 的应用内对话用 `show_songs`）。注册表里一共 **34** 个工具；`app` 的清单是 **33** 个；`mcp` / `cli` 最多 **31** 个（34 个里减去 3 个只给 `app` 的；受 `[mcp]` 开关与两档权限再少几个）。
+
+**每个工具都有输入与输出 schema**：`inputSchema` 是调用的参数，`outputSchema`（MCP `tools/list` 里；手写在 `sidecar/internal/api/mcp_output.go`）描述 `tools/call` 成功时 `structuredContent` 的形状。参数里 schema 没写的键会被拒（`invalid_args`，`fix` 指回正确的参数名），不会被静静忽略。
 
 **给模型的与给界面的分开**：执行函数可以返回 `tools.Shown{Model, UI}`。模型、MCP、命令行、`POST /api/tools/call` 都只拿 `Model`；应用内对话的 `tool_result` 事件与存档拿 `UI`。`show_songs` 给模型一句回执、给界面整首歌；`search_playlists`、`search_albums`、`list_toplists` 给界面的每行多一个 `cover`，给模型的与以前逐字相同。
 
@@ -86,6 +88,8 @@
 
 ## 错误码
 
+所有入口给的都是同一个 `code`（`sidecar/internal/tools/errors.go`，一经发布不改名）：`POST /api/tools/call` 放在 `error.code`，MCP 的 `tools/call` 放在 `_meta["opentone.io/error"].error.code`，两者字段同形（`code`、`message`、`hint`，`invalid_args` 时还有 `fix`）。
+
 | code | 什么时候 | 示例（MCP 显示「message，hint」） |
 |---|---|---|
 | `invalid_args` | 缺参数、类型不对、不在枚举里、来源不认识、`idempotency_key` 超长或含非可见 ASCII | 「缺少参数 query，按工具说明补上再调用」「mode 只能是 now、next 或 append」「idempotency_key 太长（65 个字符，上限 64）」 |
@@ -107,6 +111,37 @@
 | `internal` | 我们自己的失败（数据库、编码）；原文只进日志 | 「读取歌单失败，请稍后重试」 |
 
 码一经发布不改名。新增码加在 `sidecar/internal/tools/errors.go` 并补这张表。
+
+### `fix`：结构化的改法
+
+参数类错误另带 `fix`，调用方按它改参数重试，不用读中文：
+
+| `fix.action` | 含义 | 用到的字段 |
+|---|---|---|
+| `missing_param` | 缺必填参数 | `param`；`other` = 疑似写错的那种写法（客户端把 `song_refs` 写成 `song_ids` 时，报的就是「缺少参数 song_refs」+ `fix.param = song_refs`） |
+| `wrong_value` | 参数类型或取值不对 | `param`；`values` = 允许的值（枚举、布尔、数组元素类型） |
+| `unknown_param` | 参数名不在 schema 里 | `param`；`values` = 可用参数；`other` = 最像的那个 |
+| `drop_param` | 两个参数只能给一个 | `param`、`other` |
+| `unknown_tool` | 没有这个工具，先重新列工具 | —（`status = "list"`） |
+
+`fix.status` 为空 = 就地改参数重试；`list` = 先重新 `tools/list`；`user` = 只有用户能解开（例如窗口没开、设置里的开关关着）。
+
+`POST /api/tools/call` 的例子：
+
+```json
+{"ok": false, "error": {"code": "invalid_args", "message": "缺少参数 song_refs", "hint": "按工具说明补上再调用",
+  "fix": {"action": "missing_param", "param": "song_refs"}}}
+```
+
+MCP `tools/call` 失败时（`isError: true` + 同一句文本照旧，另加 `_meta`）：
+
+```json
+{"isError": true,
+ "content": [{"type": "text", "text": "缺少参数 song_refs，按工具说明补上再调用"}],
+ "_meta": {"opentone.io/error": {"ok": false, "error": {
+   "code": "invalid_args", "message": "缺少参数 song_refs", "hint": "按工具说明补上再调用",
+   "fix": {"action": "missing_param", "param": "song_refs"}}}}}
+```
 
 应用内 agent 的工具结果另有三个码，只出现在聊天事件流里：`rejected`（用户在对话里拒绝或 5 分钟没确认，文案「用户拒绝了这次操作」）、`cancelled`（回合被取消，工具没执行；若指令已发给窗口还没回执，文案是「用户取消了这次对话；这个操作已发给 OpenTone 窗口，可能已经执行」，D-39）、`truncated`（模型回复因输出上限被截断，这一轮的调用一个都不执行，D-38）、`step_limit`（超出步数上限没执行：一轮超过 12 个调用、本回合用满 8 轮或 60 次调用；`message` 是界面那行灰字用的短理由，如「已用满 8 轮」，`hint` 告诉模型怎么收尾）。只读模式下模型硬调写工具得到 `permission_off`「当前是只读模式，不能执行改动」。
 
@@ -138,9 +173,9 @@ opentone-sidecar tool create_playlist name=晴天 song_refs=s_xxxxxxxxxxxx idemp
 
 1. **定名与参数**：小写下划线、动词开头；参数名沿用已有概念（`playlist_id`、`song_refs`、`platform`、`limit`）。写类工具只收 `song_ref`，不收歌名。
 2. **写执行函数**：放在 `sidecar/internal/api`（需要 `*Server`），签名 `func(ctx context.Context, args map[string]any) (any, error)`。参数已由注册表按 schema 校验过，空白字符串的可选参数视同省略；业务上的检查（空数组、上限、`song_ref` 解析用 `s.songsByRefs`）仍在函数里做。返回的歌曲用 `s.bindSong` 签发 `song_ref`。要知道来源用 `tools.CallerFrom(ctx)`。
-3. **出错**只返回 `*tools.ToolError`：`tools.New(code, message, hint)`，或 `errArgs` / `errRefExpired` / `errUpstream` / `errInternal`。不要把 `err.Error()` 拼进文案；其它类型的 error 会被注册表换成「操作没有完成，请稍后重试」并只记日志。
+3. **出错**只返回 `*tools.ToolError`：`tools.New(code, message, hint)`，或 `errArgs` / `errRefExpired` / `errUpstream` / `errInternal`；能说清怎么改的，挂一个 `fix`（`tools.New(...).WithFix(&tools.Fix{Action: tools.FixWrongValue, Param: "mode", Values: ...})`），`hint` 会由它生成。不要把 `err.Error()` 拼进文案；其它类型的 error 会被注册表换成「操作没有完成，请稍后重试」并只记日志。
 4. **注册**：在 `readTools` / `writeTools` / `downloadTools`（`mcp_tools.go`、`mcp_agent.go`、`mcp_download.go`）加一项 `tools.Tool{Name, Description, Schema, Risk, OpenWorld, Gate, Call}`。改动类工具再在 `tool_summary.go` 的 `withSummaries` 里加一句审批卡片用的中文摘要（如「删除歌单『跑步』」），没有就显示工具说明。说明写清「何时用、参数从哪来、返回什么」；schema 用 `objSchema` / `strProp` / `intProp` / `refsProp` 手写，枚举写进 `enum`。`Risk` 决定权限档与 MCP annotations；只有「风险是 read 但要走窗口」这类特例才设 `Gate`。**改动类工具一律设 `Idempotent: true`**：注册表给它的 schema 自动加上 `idempotency_key`，并按（来源, 工具名, key）重放第一次的结果（`internal/tools/idem.go`）；执行函数看不到这个 key。
 5. **改窗口执行的**：在 `dispatchToUI` 下发新 op，并在前端 `app/src/stores/agent.ts` 实现与回执。
 6. **对话里怎么显示**：`app/src/utils/agentStream.ts` 的 `TOOL_ACTIONS` 加中文动词，`app/src/utils/resultView.ts` 的 `RESULT_VIEWS` 选一种展示（歌曲、歌曲集卡片、回执、下载、歌词…）。不加也不会显示 JSON（退回键值摘要），但 `resultView.test.ts` 会对照 `tools_list_app.golden` 报错提醒。只给应用内用的设 `Sources`；结果里有界面要而模型不需要的（封面、整首歌），返回 `tools.Shown`。
-7. **测试**：执行函数的行为测试；`TestMCPProtocol` 与 `TestToolsListVisibility` 里的工具数量；`go test ./internal/api -run Contract -update` 只应改 `tools_list_app.golden`。
+7. **测试**：执行函数的行为测试；`TestMCPProtocol` 与 `TestToolsListVisibility` 里的工具数量；给新工具在 `sidecar/internal/api/mcp_output.go` 的 `outputSchemas` 里写 `outputSchema` 与一个 `Example` 调用（`TestOutputSchemasCoverEveryTool`、`TestOutputSchemasMatchResults` 会对 34 个工具逐个比对真实返回）；`TestMCPToolErrorShape` 里的错误码；`go test ./internal/api -run Contract -update` 只应改 `tools_list_app.golden`。
 8. **文档**：本表加一行；行为有变化的写进对应的 wiki 页面。
