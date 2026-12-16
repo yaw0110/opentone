@@ -1,9 +1,11 @@
 ---
 title: 工具层
-summary: 工具怎么定义（手写 schema、风险、来源）、关卡 Decide、错误码、给模型与给界面两份结果、song_ref、窗口执行与回执三态、show_songs 的建议操作、读历史会话的两个工具、工具清单对缓存的影响，以及加一个工具的清单。
+summary: 工具怎么定义（手写 schema、风险、来源）、关卡 Decide、幂等键（写工具重试不重复执行，D-48）、错误码、给模型与给界面两份结果、song_ref、窗口执行与回执三态、show_songs 的建议操作、读历史会话的两个工具、工具清单对缓存的影响，以及加一个工具的清单。
 code:
   - sidecar/internal/tools/tool.go
   - sidecar/internal/tools/registry.go
+  - sidecar/internal/tools/idem.go
+  - sidecar/internal/api/mcp_command_key.go
   - sidecar/internal/tools/policy.go
   - sidecar/internal/tools/errors.go
   - sidecar/internal/api/tools_http.go
@@ -25,7 +27,7 @@ code:
   - app/src/components/PresentCard.vue
   - app/src/components/agent/SongsCard.vue
 related: [agent/architecture.md, agent/turn-lifecycle.md, agent/context-cache.md, agent/records-traceability.md, agent/mcp-cli.md, agent/ui-integration.md, platform/api-conventions.md, platform/data-store.md, business/library.md]
-updated: 2026-12-16
+updated: 2026-12-17（B2 幂等键，D-48）
 ---
 
 # 工具层
@@ -65,7 +67,20 @@ updated: 2026-12-16
 | `app` | 不适用 | 不适用 | 不适用 |
 | `mcp` / `cli` | 关：清单隐藏，调用 `permission_off` | 关：写档隐藏 | 关：下载档隐藏 |
 
-被隐藏的工具若仍被调用，返回 `permission_off` 与原因，而不是沉默。没有激活与功能档的判断。`Registry.Invoke` 的顺序是：找工具 → 来源检查 → `Decide` → `Validate`（schema）→ `callSafe` 执行（panic 变 `internal`，D-32）。
+被隐藏的工具若仍被调用，返回 `permission_off` 与原因，而不是沉默。没有激活与功能档的判断。`Registry.Invoke` 的顺序是：找工具 → 来源检查 → `Decide` → `Validate`（schema）→ 读 `idempotency_key`（写类工具）→ 查 `/ 记本次（`Replays.Do`，见下）→ `callSafe` 执行（panic 变 `internal`，D-32）。
+
+### 幂等键（D-48）
+
+窗口回执超时之后，工具返回 `ui_timeout` 并提示「操作可能已经执行」；外部客户端（WorkBuddy、Claude Code 这类会自动重试）把同一调用重发一次，就会多建一张歌单、把同一批歌下载两遍（真机联调里卡片按钮连点四次，四次都到了服务端）。**幂等键**把「同一次操作」与「重试」对上号：
+
+- **哪些工具**：改动类工具设 `Tool.Idempotent: true`（`create_playlist`、`add_to_playlist`、`remove_from_playlist`、`reorder_playlist`、`rename_playlist`、`delete_playlist`、`play`、`playback_control`、`download_songs`、`retry_download`、`install_plugin`、`set_plugin_enabled`、`uninstall_plugin`）。注册表自动给这些工具的 schema 加可选的 `idempotency_key`（`addIdemKey`），**执行函数看不到它**。
+- **校验**（`idemKey`）：string，1–64 个可见 ASCII（0x21–0x7E），超长或含其它字符是 `invalid_args`；空串视同没给。校验在「查表」之前，所以非法的 key 不会命中别人的记录。
+- **记什么**：`(来源, 工具名, key)` → 第一次的结果，10 分钟（`tools.KeyWindow`）。期内重复调用**不执行**，返回第一次的结果并加 `replayed: true`；非对象结果包成 `{"replayed": true, "result": …}`；`tools.Shown` 两半都标。第一次的**失败**也是那个 key 的结果（错误原样返回，不执行）——它可能已经改了东西；参数校验、权限档这类没进到工具的失败不占 key（`Replays.Do` 只在执行过之后才记）。
+- **同时**：同一 key 的两个请求一起进来，只有一个执行，另一个等它的结果（`Replays.Do` 用 `replayCall.done` 做屏障）。
+- **窗口**：`dispatchToUI` 按 `(key, op, 参数哈希)` 去重（`mcp_command_key.go` 的 `command`）：同一条命令的第一个请求发 `command`，后到的等它回执、拿同一个结果，不会给窗口发第二条。已完成的命令在 `commandGrace`（= `KeyWindow`）内保留回答，所以「第一次 `ui_timeout`、用户之后才点、模型再试一次」也是同一次副作用。参数不同的两条命令（例如同一步里两次 `player.play`）各自下发，与以前一样。
+- **表格上限**：`tools.IdemMaxKeys` = 1024 个 key，过期条目在每次带 key 的调用时清（`purge`），满了按插入顺序丢最老的（`evict`）；窗口命令表同样上限 1024（`commandMax`）。只在内存里：重启后同一 key 视为没执行过。
+- **不带 key 与以前完全一样**：不记、不查、不重放（并发两条各下发一条命令）。
+- **应用内对话**：模型带的 key 原样下发；模型没带时运行时给改动的调用补一个 `conv-<会话 id>-<名字与参数摘要>`（`agent/runtime.go:runtimeKey`），所以窗口命令超时后模型再试一次不会给窗口发第二条。提示词（`agent/prompt_zh.md`）要求模型重试同一次操作带同一个 key、换操作换 key。
 
 ### 错误
 
@@ -120,7 +135,7 @@ sequenceDiagram
   - `ui_timeout`：命令已发出但没回执（超时，或等待中被取消），**可能已经执行**，提示「操作可能已经执行；请先查询结果（例如 get_my_playlist），不要直接重做」。
   - 窗口自己拒绝（用户没确认、默认歌单不能删…）：`rejected`，文案来自窗口。
 - 在对话里已批准的调用以 `Confirmed` 执行，窗口不再弹第二次确认（`delete_playlist` 命令带 `confirmed: true`，超过 10 首的 `download_songs` 不发 `download.confirm`，`uninstall_plugin` 不发 `plugin.uninstall`）；`mcp` / `cli` 即使带 `Confirmed` 也不跳过。**例外：`install_plugin` 永远发 `plugin.install`**，不读 `Confirmed`——装的是能联网的第三方代码，必须让用户在窗口里看到它会访问哪些网站（`sidecar/internal/api/tool_plugins.go:Server.toolInstallPlugin`）。
-- 没做窗口侧按指令 id 去重（H1a 说明）：指令 id 每次新生成，重复风险靠提示词与 `ui_timeout` 的提示约束；将来若支持多窗口，需要“认领”协议。
+- 指令 id 每次新生成，**不按 id 去重**（H1a 说明）；同一次操作的重试靠幂等键：带 `idempotency_key` 的命令按（key, op, 参数）认作同一条，见上「幂等键」。不带 key 的调用仍靠提示词与 `ui_timeout` 的提示约束；将来若支持多窗口，需要“认领”协议。
 
 ### `show_songs` 与建议操作（H1d）
 
@@ -161,6 +176,9 @@ sequenceDiagram
 |---|---|---|
 | 工具、风险、来源、`Shown` | `sidecar/internal/tools/tool.go` | `sidecar/internal/tools/tool.go:Tool`、`sidecar/internal/tools/tool.go:Shown`、`sidecar/internal/tools/tool.go:Tool.Perm` |
 | 注册表、校验、调用 | `sidecar/internal/tools/registry.go` | `sidecar/internal/tools/registry.go:Registry.Register`、`sidecar/internal/tools/registry.go:Registry.Visible`、`sidecar/internal/tools/registry.go:Validate` |
+| 幂等键：记结果与重放 | `sidecar/internal/tools/idem.go` | `sidecar/internal/tools/idem.go:Replays`、`sidecar/internal/tools/idem.go:Replays.Do`、`sidecar/internal/tools/idem.go:WithReplayKey` |
+| 幂等键：schema 与校验 | `sidecar/internal/tools/tool.go` | `sidecar/internal/tools/tool.go:Tool.Idempotent`、`sidecar/internal/tools/tool.go:IdemKeyDescription`、`sidecar/internal/tools/tool.go:IdempotencyKey` |
+| 窗口命令按 key 去重 | `sidecar/internal/api/mcp_command_key.go` | `sidecar/internal/api/mcp_command_key.go:commandKey`、`sidecar/internal/api/mcp_command_key.go:commandJoin` |
 | 关卡 | `sidecar/internal/tools/policy.go` | `sidecar/internal/tools/policy.go:Decide`、`sidecar/internal/tools/policy.go:State` |
 | 错误码 | `sidecar/internal/tools/errors.go` | `sidecar/internal/tools/errors.go:CodeUITimeout`、`sidecar/internal/tools/errors.go:CodeRefExpired` |
 | 注册与 HTTP 调用 | `sidecar/internal/api/tools_http.go` | `sidecar/internal/api/tools_http.go:registerTools`、`sidecar/internal/api/tools_http.go:toolSource` |
@@ -180,6 +198,7 @@ sequenceDiagram
 - `song_refs`（软删，见 `platform/data-store.md`）。
 - `agent.toml`：`approval`（审批档）；`config.toml` 的 `[mcp]`：`enabled`（默认关）、`allowWrite`（默认开）、`allowDownload`（默认关）。
 - 工具调用本身不写“调用日志表”：谁改的记在被改的行上（`created_by` / `updated_by` / `deleted_by`），应用内调用的会话记录保存了每次调用的参数与结果（[records-traceability.md](records-traceability.md)）。
+- 幂等记录只在内存：`Server.replays`（`tools.Replays`，按 `(来源, 工具名, key)`）与 `Server.commands`（窗口命令，按 `(key, op, 参数哈希)`）。重启后同一 key 视为没执行过——这正是重试要做的事，且不往数据库里添一张表。
 
 ## 设计取舍
 
@@ -191,7 +210,8 @@ sequenceDiagram
 - **外部 agent 呈现出独立的 `present_songs` 而不是放开 `show_songs`**：`show_songs` 的结果与卡片状态属于对话（落库、notes、`user` 记名）；外部来源没有对话也不该读写它。另开一个只给 mcp / cli 的呈现工具，窗口复用同款卡片，`session` 永远不随它下发，边界落在类型与来源限制上（R-51）。
 - **读历史会话代替记忆表**：不建变更表、记忆表；跨会话追溯靠让 AI 读会话（借鉴 pi 的会话文件做法）。
 - **ui_timeout 沿用旧码、补提示**：已发布的码不改名（D-39）。
-- 出处：D-31、D-32、D-39、D-43、R-37、R-38、R-39、R-41、R-45。
+- **幂等键是可选入参，不是新错误码、不是窗口侧去重**：客户端已经有重试（会自动重发）而 sidecar 不知道哪两次是同一次操作，唯一能对上的就是调用方给的 key。放在工具层（注册表统一加 schema、统一记结果），窗口命令另按（key, op, 参数）去重，是因为最需要保护的正是「指令已发出、还没回执」的那一段。不带 key 时一个字节都不变，应用内对话由运行时补 key，现有调用方不用改（D-48）。
+- 出处：D-31、D-32、D-39、D-43、D-48、R-37、R-38、R-39、R-41、R-45。
 
 ## 改动时注意
 
@@ -210,5 +230,6 @@ sequenceDiagram
 ### 其它
 
 - 工具数是写死在几个测试里的断言（目前 app 33 个：读 14、写 9〔含 `get_now_playing`〕、下载 2、`show_songs`、`list_sessions`、`read_session`，以及音源插件 5 个：读 2、写 2、删 1；mcp / cli 在此基础上减 3 个只给 app 的、加 1 个只给它们的 `present_songs`，最多 31 个），增删工具要一并改（Go 的计数断言、契约快照、前端 `resultView.test.ts` 与 `agentStream.test.ts`）。`present_songs` 只给外部来源，所以不改变 `tools_list_app.golden` 与前端 33 个工具的视图表。
+- 幂等键只记在内存里（`Server.replays`、`Server.commands`），重启即忘；两个表都按时间过期并各有 1024 的上限，不要改成无上限的 map。
 - 外部凭证访问不到 `/api/agent/*`，所以任何要“替用户确认”的东西不能放在那条通道上（D-31）。
 - 歌单写入的 HTTP 接口是按操作的 `/api/library/playlists…`（`PUT /api/library` 已是 405），窗口执行器经前端 `library` store 调它们，见 `platform/data-store.md` 与 `business/library.md`。

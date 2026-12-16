@@ -80,6 +80,33 @@ func (s *Server) dispatchToUI(ctx context.Context, op string, args any, timeout 
 	if timeout <= 0 {
 		timeout = agentOpTimeout(op)
 	}
+	// A caller's idempotency_key names one command by key, op and arguments (D-48).
+	// Two of those — a second request racing the first, or the same request again
+	// after the argument check spent the replay key's window — are one side effect:
+	// the second takes the first one's answer. A request with different arguments
+	// is a separate command, as before (the in-app conversation sends no key of its
+	// own).
+	key, _ := tools.ReplayKeyFrom(ctx)
+	cmdID := ""
+	if key != "" {
+		cmdID = commandKey(key, op, args)
+	}
+	// Two calls under one key are one side effect: join a command this key already
+	// has — still waiting on the window, or answered a moment ago — and take its
+	// answer. Same arguments only: the name includes them.
+	if cmdID != "" {
+		if cm := s.commandJoin(cmdID); cm != nil {
+			select {
+			case <-cm.done:
+			case <-ctx.Done():
+			}
+			s.mu.Lock()
+			ack, seen := cm.ack, cm.seen
+			s.commandLeaveLocked(cm)
+			s.mu.Unlock()
+			return commandResult(ack, seen)
+		}
+	}
 	id := newAgentID()
 	ch := make(chan agentAck, 1)
 	s.mu.Lock()
@@ -87,15 +114,15 @@ func (s *Server) dispatchToUI(ctx context.Context, op string, args any, timeout 
 		s.agentWait = map[string]chan agentAck{}
 	}
 	s.agentWait[id] = ch
+	var cm *command
+	if cmdID != "" {
+		cm = s.commandStart(cmdID)
+	}
 	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		if s.agentWait[id] == ch {
-			delete(s.agentWait, id)
-		}
-		s.mu.Unlock()
-	}()
 	cmd := map[string]any{"id": id, "op": op, "args": args}
+	if key != "" && cmdID != "" {
+		cmd["idempotency_key"] = key
+	}
 	if c, ok := tools.CallerFrom(ctx); ok && c.Source.Valid() {
 		cmd["source"] = string(c.Source)
 		// Only the in-app agent has a conversation; MCP / CLI calls carry none.
@@ -126,6 +153,25 @@ func (s *Server) dispatchToUI(ctx context.Context, op string, args any, timeout 
 		default:
 		}
 	}
+	// Bookkeeping first: a repeat reading the key afterwards sees a finished entry,
+	// not a race with the one that is turning back.
+	s.mu.Lock()
+	if s.agentWait[id] == ch {
+		delete(s.agentWait, id)
+	}
+	if cm != nil {
+		s.commandEnd(cm, ack, ok)
+		s.commandLeaveLocked(cm) // s.mu is held
+	}
+	s.mu.Unlock()
+	if !ok {
+		return nil, errUITimeout()
+	}
+	return commandResult(ack, true)
+}
+
+// commandResult is the outcome of an ack, as dispatchToUI reports it.
+func commandResult(ack agentAck, ok bool) (json.RawMessage, error) {
 	if !ok {
 		return nil, errUITimeout()
 	}
@@ -199,46 +245,46 @@ func (s *Server) writeTools() []tools.Tool {
 	songRefs := refsProp("search_songs 等工具返回的 song_ref。必须先搜索，不要编造。")
 	pl := strProp("歌单 id，来自 list_my_playlists")
 	return []tools.Tool{
-		{Risk: tools.RiskWrite, Name: "create_playlist",
+		{Risk: tools.RiskWrite, Idempotent: true, Name: "create_playlist",
 			Description: "新建一张我的歌单。重名会自动加编号。歌单 id 之后从 list_my_playlists 读取。song_refs 可省略；要加的歌必须先搜索拿到 song_ref。",
 			Schema: objSchema([]string{"name"}, map[string]any{
 				"name":      strProp("歌单名"),
 				"song_refs": songRefs,
 			}),
 			Call: s.toolCreatePlaylist},
-		{Risk: tools.RiskWrite, Name: "add_to_playlist",
+		{Risk: tools.RiskWrite, Idempotent: true, Name: "add_to_playlist",
 			Description: "往歌单里加歌，已有的会跳过。playlist_id 来自 list_my_playlists，歌曲必须先搜索拿到 song_ref。",
 			Schema: objSchema([]string{"playlist_id", "song_refs"}, map[string]any{
 				"playlist_id": pl,
 				"song_refs":   songRefs,
 			}),
 			Call: s.toolAddPlaylist},
-		{Risk: tools.RiskDestructive, Name: "remove_from_playlist",
+		{Risk: tools.RiskDestructive, Idempotent: true, Name: "remove_from_playlist",
 			Description: "从歌单里移除歌曲。playlist_id 来自 list_my_playlists，歌曲必须先搜索拿到 song_ref。",
 			Schema: objSchema([]string{"playlist_id", "song_refs"}, map[string]any{
 				"playlist_id": pl,
 				"song_refs":   songRefs,
 			}),
 			Call: s.toolRemovePlaylist},
-		{Risk: tools.RiskWrite, Name: "reorder_playlist",
+		{Risk: tools.RiskWrite, Idempotent: true, Name: "reorder_playlist",
 			Description: "重排歌单：给出的 song_ref 按顺序排到前面，没给出的保持原相对顺序接在后面（改的是存储顺序）。若用户界面用了非默认排序，结果里会提示切回默认顺序才能看到这次改动。playlist_id 来自 list_my_playlists。",
 			Schema: objSchema([]string{"playlist_id", "song_refs"}, map[string]any{
 				"playlist_id": pl,
 				"song_refs":   songRefs,
 			}),
 			Call: s.toolReorderPlaylist},
-		{Risk: tools.RiskWrite, Name: "rename_playlist",
+		{Risk: tools.RiskWrite, Idempotent: true, Name: "rename_playlist",
 			Description: "重命名歌单。重名会自动加编号。playlist_id 来自 list_my_playlists。",
 			Schema: objSchema([]string{"playlist_id", "name"}, map[string]any{
 				"playlist_id": pl,
 				"name":        strProp("新名字"),
 			}),
 			Call: s.toolRenamePlaylist},
-		{Risk: tools.RiskDestructive, Name: "delete_playlist",
+		{Risk: tools.RiskDestructive, Idempotent: true, Name: "delete_playlist",
 			Description: "删除歌单。会在 OpenTone 窗口里请用户确认，60 秒不操作视为拒绝。默认歌单不能删。playlist_id 来自 list_my_playlists。",
 			Schema:      objSchema([]string{"playlist_id"}, map[string]any{"playlist_id": pl}),
 			Call:        s.toolDeletePlaylist},
-		{Risk: tools.RiskWrite, Name: "play",
+		{Risk: tools.RiskWrite, Idempotent: true, Name: "play",
 			Description: "播放歌曲。mode：now 替换队列并从第一首开始；next 插到当前之后；append 接到队尾。歌曲必须先搜索拿到 song_ref。当前平台不能播时仍走 OpenTone 的换源和试用提示。",
 			Schema: objSchema([]string{"song_refs", "mode"}, map[string]any{
 				"song_refs": songRefs,
@@ -248,7 +294,7 @@ func (s *Server) writeTools() []tools.Tool {
 				},
 			}),
 			Call: s.toolPlay},
-		{Risk: tools.RiskWrite, Name: "playback_control",
+		{Risk: tools.RiskWrite, Idempotent: true, Name: "playback_control",
 			Description: "控制当前播放：pause、resume、next、previous。",
 			Schema: objSchema([]string{"action"}, map[string]any{
 				"action": map[string]any{

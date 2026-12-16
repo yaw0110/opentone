@@ -78,6 +78,7 @@ updated: 2026-12-16
 - **建议操作（`actions`）**：`show_songs` / `present_songs` 卡片上模型建议的按钮（存为歌单、加入歌单、播放、加入队列、下载，最多 4 个）；用户点击前什么都不执行，所以不走审批。`present_songs` 的按钮按调用来源的 `[mcp]` 开关过滤（`allowWrite` / `allowDownload`），被禁的不下发。
 - **审批模式**：应用内助手的写操作策略：`readonly`（只给读工具）、`ask`（默认，改动都在对话里确认）、`auto`（写直接执行，删除类和大批下载仍确认）。5 分钟不答视为拒绝。
 - **窗口执行与回执**：歌单与播放的写工具把指令经 `/api/agent/events` 下发给窗口，窗口执行后 `POST /api/agent/ack`。回执三态：成功、确定没执行（`ui_offline`）、可能已执行（`ui_timeout`，不要直接重做，D-39）。
+- **幂等键**：写类工具可选入参 `idempotency_key`（1–64 个可见 ASCII）。同一个（来源, 工具名, key）10 分钟内只执行一次，重复调用返回第一次结果并带 `replayed: true`；窗口也不会收到第二条同样的命令。重试同一次操作带同一个 key，换操作换 key。不带 key 时与以前一样（D-48）。
 - **呈现（`present_songs`）**：外部来源（`mcp` / `cli`）把一批歌作为清单卡投到 OpenTone 窗口的工具；窗口用与 `show_songs` 同款的卡片显示，不携带、不读写任何会话，按钮仍由用户点击（R-51）；`[mcp]` 开关关掉的建议按钮不下发，回执的 `dropped_actions` 说明。见 [agent/tools.md](agent/tools.md)。
 - **受限凭证**：外部 agent（MCP 桥、命令行）用的凭证，每次启动随机、不是主口令；只能访问 `/mcp` 与 `/api/tools*`，来源固定为 `mcp` / `cli`，不能自称 `app`（D-31）。存在 `mcp-runtime.json`（0600）。见 [agent/mcp-cli.md](agent/mcp-cli.md)。
 - **MCP 桥**：`opentone-sidecar mcp` 子命令，把外部 agent 的 stdio JSON-RPC 转给正在运行的 sidecar 的 `/mcp`。

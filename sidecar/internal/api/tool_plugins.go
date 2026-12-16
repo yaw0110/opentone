@@ -28,7 +28,7 @@ func (s *Server) pluginTools() []tools.Tool {
 			Description: "检查一个音源插件但不安装：解析注释头、在沙箱里试加载，返回它的 id、版本、能力、会访问的网站、设置项，以及与已装版本相比是安装 / 升级 / 重装 / 降级；不合格时返回可读的原因。写插件时先用它自查。插件接口见 OpenTone 的 PLUGIN-API 文档。",
 			Schema:      objSchema(nil, codeOrURL),
 			Call:        s.toolInspectPlugin},
-		{Risk: tools.RiskWrite, Name: "install_plugin", OpenWorld: true,
+		{Risk: tools.RiskWrite, Idempotent: true, Name: "install_plugin", OpenWorld: true,
 			Description: "安装或升级音源插件。检查通过后，一定会在 OpenTone 窗口里弹出安装确认框（列出插件会访问的网站），用户点「安装」才会装，70 秒不操作视为拒绝；窗口没开时失败。装好后默认启用。需要登录凭证的插件，请提醒用户自己在「设置 → 音源」里填写，不要索要或传递凭证。",
 			Schema:      objSchema(nil, codeOrURL),
 			Summary: func(a map[string]any) string {
@@ -38,7 +38,7 @@ func (s *Server) pluginTools() []tools.Tool {
 				return "安装 AI 提交的音源插件代码（还会在窗口里确认）"
 			},
 			Call: s.toolInstallPlugin},
-		{Risk: tools.RiskWrite, Name: "set_plugin_enabled",
+		{Risk: tools.RiskWrite, Idempotent: true, Name: "set_plugin_enabled",
 			Description: "启用或停用一个已安装的音源插件。停用后它不再运行，搜索里不再出现，歌单里它的歌保留但暂时不能播。",
 			Schema: objSchema([]string{"plugin_id", "enabled"}, map[string]any{
 				"plugin_id": id,
@@ -51,7 +51,7 @@ func (s *Server) pluginTools() []tools.Tool {
 				return "停用音源插件 " + argString(a, "plugin_id")
 			},
 			Call: s.toolSetPluginEnabled},
-		{Risk: tools.RiskDestructive, Name: "uninstall_plugin",
+		{Risk: tools.RiskDestructive, Idempotent: true, Name: "uninstall_plugin",
 			Description: "卸载音源插件：删掉插件文件、它的 ot.store 存储与用户填的设置项。外部 agent 调用时会在 OpenTone 窗口里请用户确认，60 秒不操作视为拒绝。歌单里它的歌保留。",
 			Schema:      objSchema([]string{"plugin_id"}, map[string]any{"plugin_id": id}),
 			Summary:     func(a map[string]any) string { return "卸载音源插件 " + argString(a, "plugin_id") },

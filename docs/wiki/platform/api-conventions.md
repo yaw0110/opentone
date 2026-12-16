@@ -74,7 +74,7 @@ sidecar 在 `127.0.0.1:<随机端口>` 上提供一个本地 HTTP 接口，前�
 ### 流式
 
 12. **SSE `/api/events`**：下载与导出的唯一实时通道。先发 `snapshot {downloads, exports}`，再发 `task`（完整任务，`kind` 区分下载 / 导出）与 `removed {id}`，每 15 秒一条 `: keepalive`。订阅者落后 64 条被丢事件时，追上后补发一次新的 `snapshot`，保证最终一致（`sidecar/internal/sse/hub.go:ServeSSE`）。前端 `app/src/utils/events.ts:connectEvents` 指数退避重连，每次重连以 `snapshot` 起头，所以不需要另外拉列表。
-13. **SSE `/api/agent/events`**：sidecar 向窗口下发“指令”（`command` 事件：`{id, op, args, source, session?, by?}`），窗口执行后 `POST /api/agent/ack {id, ok, result|error}` 回执。没有订阅者时指令直接失败 `ui_offline`；超时 10 秒（`playlist.delete`、`download.confirm`、`plugin.install`、`plugin.uninstall` 等要用户确认的 70 秒），超时返回 `ui_timeout` 并提示“可能已执行，先查询”（D-39；`sidecar/internal/api/mcp_agent.go:dispatchToUI`、`agentOpTimeout`）。
+13. **SSE `/api/agent/events`**：sidecar 向窗口下发“指令”（`command` 事件：`{id, op, args, source, session?, by?, idempotency_key?}`），窗口执行后 `POST /api/agent/ack {id, ok, result|error}` 回执。没有订阅者时指令直接失败 `ui_offline`；超时 10 秒（`playlist.delete`、`download.confirm`、`plugin.install`、`plugin.uninstall` 等要用户确认的 70 秒），超时返回 `ui_timeout` 并提示“可能已执行，先查询”（D-39；`sidecar/internal/api/mcp_agent.go:dispatchToUI`、`agentOpTimeout`）。命令带 `idempotency_key` 时按（key, op, 参数哈希）去重，同一个 key 的重试不会再下发一条（D-48；`sidecar/internal/api/mcp_command_key.go:commandJoin`）。
 14. **ndjson 回合流**：`POST /api/agent/sessions/{id}/messages` 的响应是 `application/x-ndjson`，一行一个事件，回合结束即结束；断线不取消回合，`GET …/events` 从头重放并继续跟随（`sidecar/internal/api/agent_http.go:streamTurn`）。回合进行中再发消息返回 **202** `{ok, queued:true, text}`（排队，H1c），不是 409。
 15. **ndjson 流式搜索** `GET /api/search?stream=1`：每个平台一行 `searchResult`（带累计 `rank`），最后一行 `{"done":true}`（`sidecar/internal/api/search.go:handleSearch`）。
 16. 流式响应一律 `Cache-Control: no-store`，写完一行就 `Flush`。

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -929,6 +930,14 @@ func (r *Runtime) run(ctx context.Context, t *Turn, sessionID, text string, cfg 
 	}
 }
 
+// runtimeKey is the key the runtime gives an idempotent call the model did not key:
+// a truncation of session + call fingerprint. Signals only: it is not a secret.
+func runtimeKey(sessionID, name string, args map[string]any) string {
+	raw, _ := json.Marshal(tools.WithoutIdempotencyKey(args))
+	sum := sha256.Sum256(append([]byte(name+"\x00"), raw...))
+	return fmt.Sprintf("conv-%s-%x", sessionID, sum[:12])
+}
+
 func cancelledRecord(call provider.ToolCall) record {
 	rec := toolRecord(call, nil, tools.New(CodeCancelled, "用户取消了这次对话，操作没有执行", ""), "none")
 	rec.UI.Cancelled = true
@@ -999,6 +1008,18 @@ func (r *Runtime) execCall(ctx context.Context, t *Turn, mode string, call provi
 	if !known {
 		_, terr := r.reg.Invoke(ctx, caller, name, args) // unknown_tool, worded by the registry
 		return toolRecord(call, nil, terr, "none")
+	}
+	// Idempotency in the conversation (D-48). The model is told to carry the same
+	// idempotency_key when it repeats a call, so the window can skip a command it
+	// already ran. What it sends reaches the window untouched. When it sends none,
+	// the runtime supplies one: the session and a fingerprint of the call, so a
+	// window command that timed out is not published twice when the model tries it
+	// again. A call the model wants to make twice on purpose (play the same songs
+	// twice) carries its own key — the prompt says so — and then gets its own.
+	if key, terr := tools.IdempotencyKey(args); terr != nil {
+		return toolRecord(call, nil, terr, "none")
+	} else if key == "" && tool.Idempotent {
+		args["idempotency_key"] = runtimeKey(t.SessionID, name, args)
 	}
 	if !offered(mode, tool) {
 		return toolRecord(call, nil, tools.New(tools.CodePermissionOff, TextReadonlyDeny, "如需修改，请让用户在聊天设置里把审批模式改为「每次询问」或「自动」"), "none")

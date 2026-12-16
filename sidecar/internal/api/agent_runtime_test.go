@@ -134,6 +134,9 @@ type windowCmd struct {
 	Args map[string]any `json:"args"`
 	// Session is the in-app agent session that issued the command (Q1).
 	Session string `json:"session"`
+	// Keys is the whole command as published, for what the window is told besides
+	// the op (idempotency_key, D-48).
+	Keys map[string]any `json:"-"`
 }
 
 type window struct {
@@ -176,10 +179,12 @@ func (e *agentEnv) openWindow(t *testing.T) *window {
 					Op      string         `json:"op"`
 					Args    map[string]any `json:"args"`
 					Session string         `json:"session"`
+					Key     string         `json:"idempotency_key"`
 				}
 				_ = json.Unmarshal([]byte(data), &cmd)
 				win.mu.Lock()
-				win.cmds = append(win.cmds, windowCmd{Op: cmd.Op, Args: cmd.Args, Session: cmd.Session})
+				win.cmds = append(win.cmds, windowCmd{Op: cmd.Op, Args: cmd.Args, Session: cmd.Session,
+					Keys: map[string]any{"idempotency_key": cmd.Key}})
 				win.mu.Unlock()
 				result := map[string]any{}
 				switch cmd.Op {
