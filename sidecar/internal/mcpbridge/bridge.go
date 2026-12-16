@@ -52,9 +52,9 @@ func runMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	cfg := fs.String("config", "", "config.toml path")
-	install := fs.String("install", "", "write the MCP entry into this client's config (workbuddy)")
-	uninstall := fs.String("uninstall", "", "remove the MCP entry from this client's config (workbuddy)")
-	printSnippet := fs.String("print", "", "print this client's MCP snippet (workbuddy)")
+	install := fs.String("install", "", "write the MCP entry into this client's config (claude-desktop, cursor, workbuddy)")
+	uninstall := fs.String("uninstall", "", "remove the MCP entry from this client's config (claude-desktop, cursor, workbuddy)")
+	printSnippet := fs.String("print", "", "print this client's MCP snippet (claude-desktop, cursor, workbuddy)")
 	configPath := fs.String("config-path", "", "override the target client config path")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -84,8 +84,9 @@ func runSetup(install, uninstall, printSnippet, targetPath, configPath string, s
 	if printSnippet != "" {
 		client = printSnippet
 	}
-	if client != clientsetup.WorkBuddy {
-		fmt.Fprintf(stderr, "不支持的客户端 %s，目前只支持 %s\n", client, clientsetup.WorkBuddy)
+	target, ok := clientsetup.Lookup(client)
+	if !ok {
+		fmt.Fprintf(stderr, "不支持的客户端 %s，目前只支持 claude-desktop、cursor、workbuddy\n", client)
 		return 2
 	}
 	args := []string{"mcp"}
@@ -94,12 +95,12 @@ func runSetup(install, uninstall, printSnippet, targetPath, configPath string, s
 	}
 	command := clientsetup.SidecarCommand()
 	if printSnippet != "" {
-		fmt.Fprintln(stdout, clientsetup.WorkBuddySnippet(command, args))
+		fmt.Fprintln(stdout, target.Snippet(command, args))
 		return 0
 	}
 	path := targetPath
 	if path == "" {
-		p, err := clientsetup.WorkBuddyPath()
+		p, err := target.Path()
 		if err != nil {
 			fmt.Fprintln(stderr, err.Error())
 			return 1
@@ -107,24 +108,28 @@ func runSetup(install, uninstall, printSnippet, targetPath, configPath string, s
 		path = p
 	}
 	if install != "" {
-		res, err := clientsetup.InstallWorkBuddy(command, args, path)
+		res, err := target.Install(command, args, path)
 		if err != nil {
 			fmt.Fprintln(stderr, err.Error())
 			return 1
 		}
-		fmt.Fprintln(stdout, describeResult(res))
+		fmt.Fprintln(stdout, describeResultFor(target, res))
 		return 0
 	}
-	res, err := clientsetup.UninstallWorkBuddy(path)
+	res, err := target.Uninstall(path)
 	if err != nil {
 		fmt.Fprintln(stderr, err.Error())
 		return 1
 	}
-	fmt.Fprintln(stdout, describeResult(res))
+	fmt.Fprintln(stdout, describeResultFor(target, res))
 	return 0
 }
 
-func describeResult(res clientsetup.Result) string {
+// describeResultFor prints one install/uninstall result. The hints after it are the
+// target client's own: how to pick the entry up (a client that reads its config only
+// at startup needs a restart), and what to do when its config keeps the entry switched
+// off. Clients other than WorkBuddy never get WorkBuddy's wording.
+func describeResultFor(target clientsetup.Client, res clientsetup.Result) string {
 	var text string
 	switch res.Status {
 	case clientsetup.StatusCreated:
@@ -143,8 +148,15 @@ func describeResult(res clientsetup.Result) string {
 	if res.Backup != "" {
 		text += "（原文件已备份为 " + res.Backup + "）"
 	}
+	if target.ID == "" {
+		return text
+	}
+	text += "\n在 " + target.Name + " 里重新连接这个 MCP 服务（改完配置要重连，否则拿不到最新的工具目录）。"
+	if target.Restart {
+		text += clientsetup.RestartNote
+	}
 	if res.Disabled {
-		text += "\n" + clientsetup.WorkBuddyDisabledNote
+		text += "\n" + target.OffNoteText()
 	}
 	return text
 }

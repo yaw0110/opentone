@@ -977,15 +977,47 @@ export function mcpStatus() {
 }
 
 export interface MCPInstallResult {
+  client: "claude-desktop" | "cursor" | "workbuddy";
   path: string;
   status: "created" | "added" | "updated" | "unchanged";
   backup?: string;
   disabled?: boolean;
+  /** Only with openMaster: [mcp].enabled after the call. */
+  mcpEnabled?: boolean;
+}
+
+/** GET /api/mcp/clients: the clients this build can write, and whether each is installed / written. */
+export interface MCPClientsResult {
+  clients: {
+    id: "claude-desktop" | "cursor" | "workbuddy";
+    name: string;
+    path: string;
+    installed: boolean;
+    written: boolean;
+    writable: boolean;
+    /** The client only reads its config at startup: it has to be restarted (Claude Desktop). */
+    restart?: boolean;
+    /** Extra line for the settings page: restart hint. */
+    note?: string;
+  }[];
+  enabled: boolean;
+}
+
+export function mcpClients() {
+  return get<MCPClientsResult>("/api/mcp/clients");
+}
+
+/**
+ * Merge the opentone entry into the client's own config file (keeps the user's other
+ * servers). openMaster also turns on [mcp].enabled — only after the confirm dialog said so.
+ */
+export function installMCP(client: MCPInstallResult["client"], opts: { openMaster?: boolean } = {}) {
+  return post<MCPInstallResult>("/api/mcp/install", { client, openMaster: opts.openMaster === true });
 }
 
 /** Merge the opentone entry into ~/.workbuddy/mcp.json (keeps the user's other servers). */
 export function installMCPWorkBuddy() {
-  return post<MCPInstallResult>("/api/mcp/install", { client: "workbuddy" });
+  return installMCP("workbuddy");
 }
 
 export function getConfig() {

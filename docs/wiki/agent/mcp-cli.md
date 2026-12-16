@@ -21,6 +21,8 @@ code:
   - sidecar/internal/tools/registry.go
   - sidecar/internal/api/actor.go
   - sidecar/internal/mcpbridge/bridge.go
+  - sidecar/internal/clientsetup/clientsetup.go
+  - sidecar/internal/clientsetup/merge.go
   - sidecar/internal/clientsetup/workbuddy.go
   - sidecar/internal/cli/cli.go
   - sidecar/internal/tools/policy.go
@@ -30,12 +32,14 @@ code:
   - sidecar/cmd/opentone-sidecar/main.go
   - scripts/mcp-replay.sh
   - app/src/views/SettingsView.vue
+  - app/src/ui/mcpSetup.ts
   - app/src/utils/mcpSetup.ts
   - app/src/stores/present.ts
   - app/src/utils/present.ts
   - app/src/components/PresentCard.vue
 related: [agent/architecture.md, agent/tools.md, agent/records-traceability.md, platform/api-conventions.md, platform/logging-security.md, business/settings-data.md]
 updated: 2026-12-18（W2c：卡片每行点一下播这一首、按钮合成一排、UI 回执不再打包票，补「MCP Apps 排错」）
+updated: 2026-12-19（O1e：一键接入扩到 Claude Desktop 与 Cursor、`GET /api/mcp/clients`、同一确认里可开总开关；审查修正：按客户端给提示、确认框按真实下载权限、符号链接与原权限、总开关失败上报、只留 3 份备份、官方出处）
 updated: 2026-12-17（B3 结构化错误码、B4 outputSchema 与 2026-07-28）
 updated: 2026-12-17（B2 幂等键 D-50；B3 结构化错误码；B4 outputSchema 与 2026-07-28）
 ---
@@ -46,12 +50,12 @@ updated: 2026-12-17（B2 幂等键 D-50；B3 结构化错误码；B4 outputSchem
 
 用户已经在用 Claude、Cursor、Codex 这类 agent 客户端。打开设置里的「外部 agent（MCP）」，把给出的配置复制进客户端，客户端就能用同一批工具操作本机的 OpenTone：搜索、读榜单与歌单、读写“我的歌单”、控制播放、发起下载。命令行（`opentone-sidecar tools` / `tool`）是同一批工具的另一个入口，方便脚本调用。
 
-设置页还显示最近连接的客户端名与时间，三档权限开关，以及按客户端分页签的接入命令（`app/src/views/SettingsView.vue`、`GET /api/mcp/status`）；其中 WorkBuddy 页签可以直接把条目写进 `~/.workbuddy/mcp.json`。**默认关闭**。
+设置页还显示最近连接的客户端名与时间，三档权限开关，以及按客户端分页签的接入命令（`app/src/views/SettingsView.vue`、`GET /api/mcp/status`）；其中 Claude Desktop、Cursor、WorkBuddy 三个页签有「一键接入」：点一下先弹一个确认框，确认后把条目写进该客户端的配置文件（文件里别的条目原样保留）。**默认关闭**；一键接入是这个总开关唯一会自己打开的地方——而且只在用户在确认框里点了确认之后。
 
 ## 规则
 
 1. **只在本机**：MCP 走 stdio 桥，不开额外端口；sidecar 仍只监听 `127.0.0.1`。手机（进程内运行，`embedded`）没有 MCP，也不写运行时文件。
-2. **总开关 + 两档权限**（`config.toml` 的 `[mcp]`）：`enabled`（默认**关**）、`allowWrite`（歌单与播放，默认**开**）、`allowDownload`（下载，默认**关**）。总开关关时，外部来源看不到任何工具、`/mcp` 返回 403 `mcp_disabled`；`allowWrite` 关时写档与 `get_now_playing` 不出现在清单里；`allowDownload` 关时下载档不出现。判定在 `tools.Decide`，见 [tools.md](tools.md)。`present_songs` 是只读工具不受 `tools.Decide` 拦，但它的建议按钮同样受这两档约束（关掉的那档按钮从卡片上隐去，回执的 `dropped_actions` 说明；清单照常投到窗口）。
+2. **总开关 + 两档权限**（`config.toml` 的 `[mcp]`）：`enabled`（默认**关**）、`allowWrite`（歌单与播放，默认**开**）、`allowDownload`（下载，默认**关**）。总开关关时，外部来源看不到任何工具、`/mcp` 返回 403 `mcp_disabled`；`allowWrite` 关时写档与 `get_now_playing` 不出现在清单里；`allowDownload` 关时下载档不出现。判定在 `tools.Decide`，见 [tools.md](tools.md)。总开关只由用户在设置页打开，或在一键接入的确认框里确认后打开（见下「一键接入」）；`allowDownload` 一键接入不会改。`present_songs` 是只读工具不受 `tools.Decide` 拦，但它的建议按钮同样受这两档约束（关掉的那档按钮从卡片上隐去，回执的 `dropped_actions` 说明；清单照常投到窗口）。
 3. **不分档**：没有激活与功能检查；外部 agent 能调什么只由上面的开关决定。
 4. **会话只属于窗口里的对话**：`list_sessions`、`read_session`、`show_songs` 只给 `app` 来源——外部 agent 没有对话，也不得读或写用户的对话；它们的清单里没有，调用等同 `unknown_tool`（MCP 里是 JSON-RPC `-32602`）。外部 agent 要**呈现**歌曲另有一个只给 `mcp` / `cli` 的工具 `present_songs`：经 `songs.present` 下发给窗口，用与 `show_songs` 同款的清单卡显示；它不携带、不读、不写任何会话记录，卡片上的按钮仍由用户点击才执行（点击写入的歌单行记 `mcp:<客户端名>` / `cli`，下载超过 10 首照旧确认）；卡片上**点某一行播这一首**（只传这一首的 `song_ref`）也受 `allowWrite` 管，与「播放全部」一致；`allowWrite` / `allowDownload` 关掉的建议按钮在投卡前被隐去，回执的 `dropped_actions` 列出被隐去的按钮。**声明了 MCP Apps UI 扩展的会话**（WorkBuddy 5.12.3 等）不吃窗口卡，改由 `present_songs` 在客户端自己的对话里画卡，见下节「MCP Apps」。
 5. **外部 agent 持受限凭证，不是主 token**（D-31）：见下。
@@ -156,22 +160,39 @@ sequenceDiagram
 - 找到 sidecar 的方式与桥相同（`ReadRuntime` + `PidAlive`），也用受限凭证；不发 `Origin`。命令行子命令**不写日志文件**（不经 `boot.Start`），留痕靠行上的 `created_by = cli`。
 - 可执行文件链接成 `opentone` 后同样可用（分流只看子命令）。
 
-### WorkBuddy
+### 一键接入：Claude Desktop、Cursor、WorkBuddy
 
-- **配置文件**：`~/.workbuddy/mcp.json` 的 `mcpServers.opentone`，条目是 `"opentone": { "command": "<sidecar 绝对路径>", "args": ["mcp"] }`（配置文件不在默认位置时 `args` 还带 `--config`）。写入只覆盖这个条目的 `command` 与 `args`，条目里用户自己加的其它字段（`disabled`、`env`、`timeout` 以及以后的新键）原样保留；不替用户改 `disabled`。WorkBuddy 侧栏「插件 → MCP 服务器」里看到状态灯变绿即接通。
-- **一键命令**（`opentone-sidecar mcp` 的另一个分支，不需要 OpenTone 正在运行）：
+三个客户端的配置都是「一个 JSON 文件 + 顶层 `mcpServers` 对象」，所以写入是同一份实现（`sidecar/internal/clientsetup/clientsetup.go` 的 `Client.Install`，合并逻辑在 `merge.go`），只差路径：
+
+| 客户端 | id | 配置文件 | 顶层键 | 生效方式 | 出处 |
+|---|---|---|---|---|---|
+| Claude Desktop | `claude-desktop` | macOS `~/Library/Application Support/Claude/claude_desktop_config.json`；Windows `%APPDATA%\Claude\claude_desktop_config.json`；Linux `~/.config/Claude/claude_desktop_config.json` | `mcpServers` | **重启 Claude Desktop**（完全退出再打开） | [Connect to local MCP servers](https://modelcontextprotocol.io/docs/develop/connect-local-servers)（2026-12-17 核对：路径写在「Edit Config」一段；「Restart Claude Desktop」：「completely quit Claude Desktop and restart it. The application needs to restart to load the new configuration and start the MCP server」；排错一节也写「Server not showing up in Claude → Restart Claude Desktop completely」） |
+| Cursor | `cursor` | `~/.cursor/mcp.json`（全局）；项目里的 `.cursor/mcp.json` 不动 | `mcpServers` | 重新连接（Cursor 会重读 MCP 配置，文档没有要求重启） | [Cursor「Model context protocol (MCP)」](https://cursor.com/docs/context/mcp)（2026-12-17 核对：「Global Configuration: Create ~/.cursor/mcp.json in your home directory for tools in every project」；「Project Configuration: .cursor/mcp.json」） |
+| WorkBuddy | `workbuddy` | `~/.workbuddy/mcp.json` | `mcpServers` | 在侧栏 插件 → MCP 服务器 里看到状态灯变绿 | WorkBuddy 5.12.3 实测（无公开文档） |
+
+- **路径与键的核对方式**（2026-12-17）：三处都按官方页面的原文核对过——Claude Desktop 的三个平台路径与 `mcpServers` 键、Cursor 的 `~/.cursor/mcp.json` 与 `mcpServers` 键和本仓库写的一致；**Claude Desktop 需要重启**这一点原先漏了，现在设置页与命令行都按客户端给提示（见下「停用状态与生效方式」）。Cursor 的页面在我们核对时已经迁到 [docs.grok.com/build/agents-window/mcp](https://docs.grok.com/build/agents-window/mcp)（`cursor.com/docs/context/mcp` 308 跳过去），同一页里写的全局路径是 `~/.cursor/mcp.json`，项目级是 `.cursor/mcp.json`，与 `cursor.com` 时代一致。
+
+- **条目**：`"opentone": { "command": "<sidecar 绝对路径>", "args": ["mcp"] }`（配置文件不在默认位置时 `args` 还带 `--config`）。写入只改这个条目的 `command` 与 `args`，条目里用户自己加的其它字段（`disabled`、`env`、`timeout` 以及以后的新键）保留不动；不替用户改 `disabled`。
+- **合并与安全**：读原文件 → 只增改该客户端 `mcpServers.opentone` → **保留其它条目与设置**（其余服务器、所有顶层字段）；文件会被按 JSON 重新缩进写出，所以键的顺序与缩进不保证和原来逐字节相同，内容不变。幂等只看 `command` 与 `args`，两者都已一致才算 `unchanged`（此时不写文件也不产生新备份）。写入前把原文件复制成 `<文件名>.bak-<时间戳>`，**每个配置文件只留最近 3 份**（写新备份后删掉更早的）；目标文件是符号链接时写进链接指向的真实文件（链接本身保留），备份也放在真实文件旁边。权限：**已有文件保留它原来的权限，新文件才用 0600**（备份都是 0600）；目录不存在则新建（0700）。
+- **哪种文件会被拒绝**：不是合法的 JSON 对象（「不是合法的 JSON 对象：读写失败」）与 `mcpServers` 不是对象（「mcpServers 不是对象，拒绝改写」）是**两条不同的错误**；0 字节或只有空白的配置文件当作 `{}`（客户端还没写过东西），直接补上条目；`mcpServers` 为 `null` 同样当作没有。
+- **不写入的客户端**：Claude Code（`~/.claude.json` 里混着大量其它状态）与 Codex（TOML）只给复制文本。
+- **停用状态与生效方式**（按客户端给提示，`clientsetup.Client` 的 `OffNote` / `Restart`）：合并后条目的 `disabled` 为 `true` 时，`Result` 带 `disabled: true`，设置页据此多显示一句提示，命令行 `mcp --install <客户端>` 也在结果行后打印同一句。这句**只对 WorkBuddy 说「去侧栏 插件 → MCP 服务器 里启用」**（`merge.go` 之外只有 `workbuddy.go:workBuddyOffNote` 存这句）；Claude Desktop / Cursor 没有这个开关，给的是通用说法「这条带着 disabled 字段，OpenTone 不替你改它；如果它不出现，删掉这个字段」。命令行结果行之后总是打印「在 X 里重新连接这个 MCP 服务」，Claude Desktop 另外加一句「它只在启动时读这份配置：完全退出再重新打开才会生效（重启 Claude Desktop）」。
+- **命令行**（`opentone-sidecar mcp` 的另一个分支，不需要 OpenTone 正在运行）：
 
   | 命令 | 作用 |
   |---|---|
-  | `opentone-sidecar mcp --install workbuddy` | 合并写入 `mcpServers.opentone`（只覆盖 `command` 与 `args`，条目内其它字段保留）；文件或目录不存在则新建 |
-  | `opentone-sidecar mcp --uninstall workbuddy` | 只移除 `mcpServers.opentone`，其它条目与字段保留 |
-  | `opentone-sidecar mcp --print workbuddy` | 只打印要粘贴的片段，不改文件 |
-  | `--config-path <路径>` | 覆盖目标文件（测试用）；默认按 `~/.workbuddy/mcp.json` |
+  | `opentone-sidecar mcp --install <客户端>` | 合并写入 `mcpServers.opentone`（只覆盖 `command` 与 `args`，条目内其它字段保留）；文件或目录不存在则新建 |
+  | `opentone-sidecar mcp --uninstall <客户端>` | 只移除 `mcpServers.opentone`，其它条目与字段保留 |
+  | `opentone-sidecar mcp --print <客户端>` | 只打印要粘贴的片段，不改文件 |
+  | `--config-path <路径>` | 覆盖目标文件（测试用）；默认按上表 |
 
-- **合并与安全**：读原文件 → 只增改 `mcpServers.opentone` 里的 `command` 与 `args` → 其余条目（如用户已有的 `rhino`）和所有字段原样保留，**这个条目自己**的其它键（`disabled`、`env`、`timeout`、未知键）也原样保留；幂等只看 `command` 与 `args`，两者都已一致才算 `unchanged`（不参与比较的字段也不被改动），此时不写文件也不产生新备份；写入前把原文件复制成 `mcp.json.bak-<时间戳>`；目标文件与备份都是 0600；不是合法 JSON 对象或 `mcpServers` 不是对象时拒绝写入并给中文原因。退出码：0 成功、1 读写失败、2 用法或不支持的客户端。
-- **停用状态**：不替用户改 `disabled`；合并后条目的 `disabled` 为 `true` 时，`Result` 带 `disabled: true`（JSON 里同名字段），设置页据此多显示一句提示，命令行 `mcp --install workbuddy` 也在结果行后打印同一句（`sidecar/internal/clientsetup/workbuddy.go:WorkBuddyDisabledNote`），让用户去 WorkBuddy 里启用。
-- **设置页按钮**：WorkBuddy 页签的「写入 ~/.workbuddy/mcp.json」调 `POST /api/mcp/install`（body `{client: "workbuddy"}`，走 `auth` 主令牌，外部 agent 凭证被拒），与命令行调同一份实现 `sidecar/internal/clientsetup/workbuddy.go:InstallWorkBuddy`，返回 `{path, status, backup?, disabled?}`，`status` 是 `created` / `added` / `updated` / `unchanged`。
-- **为什么走自定义 MCP 服务**：WorkBuddy 的三种扩展形态里，官方连接器目录（`~/.workbuddy/connectors/default/mcp.json`，多为 `streamableHttp` + 远程 `url`）要公网服务与上架审核，Skill（`~/.workbuddy/connectors/skills/`）本期不做；自定义 MCP 服务就是本机 stdio 桥，直接复用现成工具，不需要改架构。
+  `<客户端>` 是 `claude-desktop`、`cursor`、`workbuddy`，其它值退出码 2。命令行的 `--install` **不碰** `[mcp]` 总开关。
+
+- **设置页（一键接入）**：三个可写客户端的页签都有「一键接入」。点下去先弹一个确认框（`app/src/ui/mcpSetup.ts` 的 `askMCPSetup` + `app/src/ui/MCPSetupDialog.vue`，全应用单例，与插件安装确认框同一个模式）：写明「接入后，X 可以搜索、播放和改歌单；不能下载」——**「不能下载」只在 `[mcp].allowDownload` 真的是关的时候才说**，下载已开时改为「也能发起下载」并说明「下载权限现在开着，保持不动」，对话框里那一行也按真实状态写；总开关关着时**同一条里**说明会一并打开；取消则什么都不改。**设置页的配置还没读到时「一键接入」是禁用的**（`mcpLoaded`），不会拿默认的 `false` 去决定要不要「一并打开」：读到了才允许点，点了也先重读一次。确认后 `POST /api/mcp/install`（body `{client, openMaster}`，走 `auth` 主令牌，外部 agent 凭证被拒），返回 `{client, path, status, backup?, disabled?, mcpEnabled?}`，`status` 是 `created` / `added` / `updated` / `unchanged`。成功后提示「在 X 里重新连接这个 MCP 服务」（Claude Desktop 是「重启 Claude Desktop（完全退出再打开）」）：升级后客户端不重连就拿不到新的工具目录（见下「MCP Apps 排错」）；这句话也写进对话框的说明里。
+- **同一次请求里开总开关**：body 的 `openMaster: true` 让 `POST /api/mcp/install` 写完文件后把 `[mcp].enabled` 置为 `true`（与 `PUT /api/config` 同一把锁、同样写 `mcp-runtime.json`），`allowWrite` / `allowDownload` 不动（下载仍默认关）。不带 `openMaster` 时请求完全不碰 `config.toml`。**`config.toml` 写失败时不再假装成功**：接口返回 500 `{"error": "master_switch_failed", "message": "已写入 <路径>，但外部 agent 总开关没能打开（config.toml 写入失败）…", client, path, status, backup?}`，设置页把 message 原样显示——条目确实写进了客户端文件，但总开关还是关的，连接不通。
+- **`GET /api/mcp/clients`**：列出三个可写客户端 `{clients: [{id, name, path, installed, written, writable, restart?, note?}], enabled}`，`restart: true` 的只有 Claude Desktop，`note` 是它的重启说明。「已安装」只看该客户端的配置目录在不在（`~/Library/Application Support/Claude`、`~/.cursor`、`~/.workbuddy`），「已写入」看配置里该顶层键下有没有 `opentone`。设置页用它把没装的客户端排到后面、已写入的标「已接入」。只读，外部 agent 凭证被拒。
+- **为什么走自定义 MCP 服务**：WorkBuddy 的三种扩展形态里，官方连接器目录（`~/.workbuddy/connectors/default/mcp.json`，多为 `streamableHttp` + 远程 `url`）要公网服务与上架审核，Skill（`~/.workbuddy/connectors/skills/`）本期不做；自定义 MCP 服务就是本机 stdio 桥，直接复用现成工具，不需要改架构。Claude Desktop 与 Cursor 的 `mcpServers` 本来就是这个形状，顺手接上。
+- **测试不碰真实文件**：所有路径都由 `os.UserHomeDir()` 拼出来，Go 测试与 e2e 都把 `HOME` 指到临时目录（e2e：`<工作目录>/run/<套件>-<内核>/home`，见 `scripts/e2e/README.md`），断言写的是隔离 HOME 里的文件。会写客户端配置的测试（`bridge_test`、`contract_test`、`clients_test`、`workbuddy_test`、`mcp_clients_test` 及用外部凭证的那组）同时隔离 `HOME`、`USERPROFILE`、`APPDATA`、`XDG_CONFIG_HOME` 四个变量：Claude Desktop 的路径在 Windows 看 `APPDATA`、在 Linux 看 `XDG_CONFIG_HOME`。
 - **真机实测（WorkBuddy 5.12.3 + OpenTone 1.0.0）**：三个开关全开时 `tools/list` 给出 **30 个**工具（33 减去 3 个只有 `app` 能看见的）；WorkBuddy 按一句「从某个歌单里挑一首放来听」自行调用 `list_my_playlists` → `get_my_playlist` → `play`，OpenTone 窗口真的开始播放并排好队列，`get_now_playing` / `get_recent_plays` 能读回同一状态。链路：客户端 → `mcp.json` → stdio 桥 → `/mcp`（受限凭证）→ 工具注册表 → `dispatchToUI` → 窗口。
 - **已知现象**：外部 agent 直接 `play` 一批歌时，不能播的版本（会员曲、`playable:false`）也会进队列，要等播到才暴露——模型只看工具返回的字段，看不出能不能出声。先把候选摆给用户看再执行，比直接灌进队列更合适。
 
@@ -291,7 +312,8 @@ openHostApp.unknownApp ... prefixedToolName=mcp__opentone__present_songs
 | 职责 | 文件 | 关键符号 |
 |---|---|---|
 | `/mcp` 入口与 JSON-RPC 分发 | `sidecar/internal/api/mcp.go` | `sidecar/internal/api/mcp.go:handleMCP`、`sidecar/internal/api/mcp.go:dispatchMCP`、`sidecar/internal/api/mcp.go:mcpCall`、`sidecar/internal/api/mcp.go:rememberClient`、`sidecar/internal/api/mcp.go:handleMCPStatus` |
-| WorkBuddy 配置合并写入 | `sidecar/internal/clientsetup/workbuddy.go`、`sidecar/internal/api/mcp_install.go` | `sidecar/internal/clientsetup/workbuddy.go:InstallWorkBuddy`、`sidecar/internal/clientsetup/workbuddy.go:UninstallWorkBuddy`、`sidecar/internal/api/mcp_install.go:handleMCPInstall` |
+| 客户端配置合并写入（参数化：路径 + 顶层键） | `sidecar/internal/clientsetup/clientsetup.go`、`sidecar/internal/clientsetup/merge.go`、`sidecar/internal/clientsetup/workbuddy.go`、`sidecar/internal/api/mcp_install.go` | `sidecar/internal/clientsetup/clientsetup.go:Client.Install`、`sidecar/internal/clientsetup/clientsetup.go:Client.Uninstall`、`sidecar/internal/clientsetup/clientsetup.go:States`、`sidecar/internal/clientsetup/clientsetup.go:Client.OffNoteText`、`sidecar/internal/clientsetup/merge.go:mergeEntry`、`sidecar/internal/clientsetup/merge.go:writeFileAtomic`、`sidecar/internal/clientsetup/merge.go:pruneBackups`、`sidecar/internal/clientsetup/merge.go:parseConfig`、`sidecar/internal/api/mcp_install.go:handleMCPInstall`、`sidecar/internal/api/mcp_install.go:handleMCPClients`、`sidecar/internal/api/mcp_install.go:enableMCPMaster` |
+| 一键接入确认框 | `app/src/ui/mcpSetup.ts`、`app/src/ui/MCPSetupDialog.vue`、`app/src/utils/mcpSetup.ts` | `app/src/ui/mcpSetup.ts:askMCPSetup`、`app/src/utils/mcpSetup.ts:mcpSetupConfirmText`、`app/src/utils/mcpSetup.ts:mcpReconnectText`、`app/src/utils/mcpSetup.ts:mcpInstallText`、`app/src/utils/mcpSetup.ts:mcpDisabledNote`、`app/src/utils/mcpSetup.ts:mcpSetupDownloadText` |
 | `tools/list` 与注解 | `sidecar/internal/api/mcp_tools.go` | `sidecar/internal/api/mcp_tools.go:mcpToolList` |
 | `outputSchema`（手写） | `sidecar/internal/api/mcp_output.go` | `sidecar/internal/api/mcp_output.go:outputSchemas`、`sidecar/internal/api/mcp_output.go:mcpOutputSchema` |
 | 失败结果的结构化码 | `sidecar/internal/api/mcp_errors.go`、`sidecar/internal/tools/errors.go` | `sidecar/internal/api/mcp_errors.go:mcpToolError`、`sidecar/internal/tools/errors.go:Fix`、`sidecar/internal/tools/errors.go:WithFix` |

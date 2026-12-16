@@ -112,7 +112,7 @@ claude mcp add opentone -- "/Applications/OpenTone.app/Contents/MacOS/opentone-s
 
 也可以直接用命令行：`opentone-sidecar tools`、`opentone-sidecar tool <名称> key=value`。外部 agent 用的是**受限凭证**：只能访问 MCP 与工具接口，拿不到主令牌，不能冒充应用内 agent；写、下载各有独立开关，默认写入开、下载关。
 
-WorkBuddy 也用同一个本机 MCP 服务（写在 `~/.workbuddy/mcp.json`）：设置页的 WorkBuddy 页签可一键写入，只增改 `opentone` 并先备份原文件；终端命令是 `opentone-sidecar mcp --install workbuddy`。片段形如：
+Claude Desktop、Cursor、WorkBuddy 也用同一个本机 MCP 服务，可以**一键接入**：设置 → 外部 agent（MCP）里选对应页签点「一键接入」，确认框里写明接到哪个客户端、能做什么（搜索、播放、改歌单；下载权限按真实开关写）；外部 agent 总开关关着时同一个确认里说明并一并打开；下载权限按你现在的真实设置写明（默认是关的，接入不会替你打开）。OpenTone 只改该客户端配置里的 `opentone` 条目，保留其它条目与设置，改之前备份原文件（每个文件只留最近 3 份）。写的是各客户端自己的配置文件：Claude Desktop `~/Library/Application Support/Claude/claude_desktop_config.json`、Cursor `~/.cursor/mcp.json`、WorkBuddy `~/.workbuddy/mcp.json`；写好后要在那个客户端里**重新连接**这个 MCP 服务；Claude Desktop 只在启动时读配置，要**完全退出再重新打开**。Claude Code 与 Codex 只给复制文本（前者把状态混在 `~/.claude.json`，后者是 TOML）。终端命令是 `opentone-sidecar mcp --install <claude-desktop|cursor|workbuddy>`。片段形如：
 
 ```json
 "opentone": { "command": "<sidecar 可执行文件绝对路径>", "args": ["mcp"] }

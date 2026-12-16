@@ -54,7 +54,7 @@ type Server struct {
 	matchSem       chan struct{}
 	songRefs       *refStore
 	toolReg        *tools.Registry
-	replays        *tools.Replays // first results by idempotency_key (D-50)
+	replays        *tools.Replays        // first results by idempotency_key (D-50)
 	outputs        map[string]toolSchema // tools/list outputSchema per tool (mcp_output.go)
 	agent          *agent.Runtime
 	plugins        *plugin.Manager
@@ -195,6 +195,7 @@ func New(opts Options) (*Server, error) {
 	mux.HandleFunc("/api/blacklist/keywords", s.auth(s.handleBlacklistKeywords))
 	mux.HandleFunc("/api/blacklist/songs", s.auth(s.handleBlacklistSongs))
 	mux.HandleFunc("/api/mcp/status", s.auth(s.handleMCPStatus))
+	mux.HandleFunc("/api/mcp/clients", s.auth(s.handleMCPClients))
 	mux.HandleFunc("/api/mcp/install", s.auth(s.handleMCPInstall))
 	mux.HandleFunc("/api/tools", s.toolAuth(s.handleTools))
 	mux.HandleFunc("/api/tools/call", s.toolAuth(s.handleToolCall))

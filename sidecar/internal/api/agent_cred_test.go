@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -46,6 +47,8 @@ func TestAgentCredentialMatrix(t *testing.T) {
 	t.Setenv("HOME", home)
 	setupUserDirs(t, home) // the default config's download dir must land under HOME too, not ~/Music
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	srv := toolServer(t, t.TempDir())
 	agentTok := srv.AgentToken()
 	if agentTok == "" || agentTok == "t" {
@@ -119,6 +122,8 @@ func TestAgentCredentialMatrix(t *testing.T) {
 		{"GET", "/api/state/x", ""},
 		{"GET", "/api/mcp/status", ""},
 		{"POST", "/api/mcp/install", `{"client":"workbuddy"}`},
+		{"POST", "/api/mcp/install", `{"client":"claude-desktop","openMaster":true}`},
+		{"GET", "/api/mcp/clients", ""},
 		{"GET", "/api/events", ""},
 		{"POST", "/api/tools/songs", `{"song_refs":[]}`},
 		{"GET", "/api/agent/sessions", ""},

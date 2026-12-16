@@ -47,10 +47,13 @@ type contractCase struct {
 }
 
 func TestContractSnapshots(t *testing.T) {
-	// The WorkBuddy install case writes under HOME; keep it inside the temp dir.
+	// The one-click install cases write into client configs; keep every lookup
+	// (HOME, USERPROFILE, APPDATA, XDG_CONFIG_HOME) inside the temp dir.
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	audioURL := "http://127.0.0.1:9/nope.mp3" // url handler returns this string only
 	qq := &provider.Fake{
 		IDVal: "qq", NameVal: "QQ",
@@ -254,7 +257,18 @@ func TestContractSnapshots(t *testing.T) {
 		// WorkBuddy one-click setup (A1/A2): writes under HOME (temp dir here).
 		{name: "mcp_install_workbuddy", method: "POST", path: "/api/mcp/install", body: map[string]any{"client": "workbuddy"}},
 		{name: "mcp_install_workbuddy_again", method: "POST", path: "/api/mcp/install", body: map[string]any{"client": "workbuddy"}},
-		{name: "mcp_install_bad_client", method: "POST", path: "/api/mcp/install", body: map[string]any{"client": "cursor"}},
+		// O1e: the other two one-click clients, and the list they come from (all under the temp HOME).
+		// These come right after the WorkBuddy cases, which do not touch [mcp]; the external-credential
+		// cases below need the master switch off, so nothing here may turn it on.
+		{name: "mcp_clients_none", method: "GET", path: "/api/mcp/clients"},
+		{name: "mcp_install_claude_desktop", method: "POST", path: "/api/mcp/install", body: map[string]any{"client": "claude-desktop"}},
+		{name: "mcp_install_cursor_open_master", method: "POST", path: "/api/mcp/install",
+			body: map[string]any{"client": "cursor", "openMaster": true}},
+		{name: "mcp_clients_after", method: "GET", path: "/api/mcp/clients"},
+		{name: "mcp_config_master_on", method: "GET", path: "/api/config"},
+		// Switch back off so the cases below see a fresh server's [mcp].
+		{name: "mcp_master_off", method: "PUT", path: "/api/config", body: map[string]any{"mcp": map[string]any{"enabled": false, "allowWrite": true, "allowDownload": false}}},
+		{name: "mcp_install_bad_client", method: "POST", path: "/api/mcp/install", body: map[string]any{"client": "vscode"}},
 		// R1 S1: the external agent credential (mcp-runtime.json) is only good for
 		// /mcp and /api/tools*, and only while [mcp] is on (off on this server).
 		{name: "agent_cred_business_route", method: "GET", path: "/api/platforms", token: "agent"},

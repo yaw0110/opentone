@@ -163,7 +163,10 @@ start_env() { # 套件 标签
   [ -f "$W/cfg/agent.toml" ] && chmod 600 "$W/cfg/agent.toml"
   # sidecar：stdin 一关就退出，用 FIFO 撑着（本脚本退出时 fd 3 关闭，sidecar 随之退出，不留 tail 进程）
   mkfifo "$W/stdin.fifo"; exec 3<>"$W/stdin.fifo"; FIFO_OPEN=1
-  HOME="$W/home" "$SIDECAR_BIN" --port "$API_PORT" --token "$TOKEN" --config "$W/cfg/config.toml" --data "$W/data" $([ "$S_LOOP" = 1 ] && echo --plugin-allow-loopback) < "$W/stdin.fifo" > "$W/sidecar.log" 2>&1 3>&- &
+  # Every place a client config is looked up (clientsetup) points into $W/home: Claude
+  # Desktop's path reads APPDATA on Windows / XDG_CONFIG_HOME on Linux.
+  HOME="$W/home" USERPROFILE="$W/home" APPDATA="$W/home/AppData/Roaming" XDG_CONFIG_HOME="$W/home/.config" \
+    "$SIDECAR_BIN" --port "$API_PORT" --token "$TOKEN" --config "$W/cfg/config.toml" --data "$W/data" $([ "$S_LOOP" = 1 ] && echo --plugin-allow-loopback) < "$W/stdin.fifo" > "$W/sidecar.log" 2>&1 3>&- &
   PIDS="$PIDS $!"
   # 假服务器（fake/model.mjs）同时给假模型和测试音源的音频：用假模型或装了测试音源时都要起
   if [ "$S_MODEL" = fake ] || [ "$S_SOURCES" = 1 ]; then

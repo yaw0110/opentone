@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import { ApiError, createRule, deleteRule, getAgentConfig, getConfig, healthz, installMCPWorkBuddy, listRules, mcpStatus, putAgentConfig, putConfig, rankWeights, updateRule, type FilterRule, type MCPStatus, type RankWeights } from "../api";
+import { ApiError, createRule, deleteRule, getAgentConfig, getConfig, healthz, installMCP, listRules, mcpClients as fetchMCPClients, mcpStatus, putAgentConfig, putConfig, rankWeights, updateRule, type FilterRule, type MCPClientsResult, type MCPStatus, type RankWeights } from "../api";
 import { platformInfos, platformLabel } from "../platforms";
 import { APPROVAL_OPTIONS, type AgentForm } from "../utils/agentConfigForm";
 import { readAgentFailure } from "../utils/agentStream";
@@ -12,7 +12,9 @@ import SetupGuide from "../components/agent/SetupGuide.vue";
 import PluginSection from "../components/settings/PluginSection.vue";
 import LocalSection from "../components/settings/LocalSection.vue";
 import { desktopDownloadTools } from "../platform";
-import { cliPathNote, formatLastClient, mcpAllowDownload, mcpClients, mcpDownloadNote, mcpSnippet, workbuddyDisabledNote, workbuddyEntryDisabled, workbuddyInstallText, workbuddyNote, type MCPClientId } from "../utils/mcpSetup";
+import { cliPathNote, formatLastClient, isMCPSetupId, mcpAllowDownload, mcpClients, mcpDisabledNote, mcpDownloadNote, mcpInstallText, mcpReconnectText, mcpSnippet, workbuddyEntryDisabled, workbuddyNote, type MCPClientId } from "../utils/mcpSetup";
+import { askMCPSetup } from "../ui/mcpSetup";
+import type { MCPSetupId } from "../utils/mcpSetup";
 import {
   FIELD_LABEL,
   FIELDS,
@@ -129,23 +131,69 @@ const mcpInstallBusy = ref(false);
 const mcpInstallMsg = ref("");
 const mcpInstallErr = ref(false);
 const mcpInstallDisabled = ref(false);
+/** Which client's entry is left disabled (only that client's own line is shown). */
+const mcpDisabledClient = ref<MCPSetupId | null>(null);
+/**
+ * The config read (master switch, download permission) reached the sidecar. Until it
+ * did, mcpEnabled/mcpDownload hold their defaults, and a default is not the truth:
+ * 一键接入 stays disabled so the confirm cannot take "off" for "-- and open it" or
+ * "off" for downloads when they are on.
+ */
+const mcpLoaded = ref(false);
+/** GET /api/mcp/clients: installed / written per client, and the home to shorten paths with. */
+const mcpList = ref<MCPClientsResult | null>(null);
+
+/** The client state row for the open tab, when this build can write that client. */
+const mcpTarget = computed(() => {
+  if (!isMCPSetupId(mcpTab.value)) return null;
+  return mcpList.value?.clients.find((c) => c.id === mcpTab.value) ?? null;
+});
+const mcpWritten = computed(() => mcpTarget.value?.written === true);
 
 function selectMCP(id: MCPClientId) {
   mcpTab.value = id;
   mcpInstallMsg.value = "";
   mcpInstallErr.value = false;
   mcpInstallDisabled.value = false;
+  mcpDisabledClient.value = null;
 }
 
-async function writeWorkBuddy() {
-  mcpInstallBusy.value = true;
+async function loadMCPClients() {
+  try {
+    mcpList.value = await fetchMCPClients();
+  } catch {
+    /* sidecar unreachable */
+  }
+}
+
+/**
+ * 一键接入: confirm first (the dialog also states that [mcp].enabled is opened when it
+ * is off; allowDownload is never touched), then write. Nothing happens on cancel.
+ */
+async function oneClickSetup() {
+  const target = mcpTarget.value;
+  if (!target) return;
+  if (!mcpLoaded.value) {
+    // Read the real switches first (both the dialog's wording and openMaster depend on them).
+    await loadMCP();
+    if (!mcpLoaded.value || !mcpTarget.value) return;
+  }
   mcpInstallMsg.value = "";
   mcpInstallErr.value = false;
   mcpInstallDisabled.value = false;
+  mcpDisabledClient.value = null;
+  const masterOn = mcpEnabled.value;
+  const allowDownload = mcpDownload.value;
+  const openMaster = !masterOn;
+  if (!(await askMCPSetup({ id: target.id, name: target.name, path: target.path, masterOn, allowDownload }))) return;
+  mcpInstallBusy.value = true;
   try {
-    const res = await installMCPWorkBuddy();
-    mcpInstallMsg.value = workbuddyInstallText(res);
+    const res = await installMCP(target.id, { openMaster });
+    mcpInstallMsg.value = mcpInstallText(res) + " " + mcpReconnectText(target.name, target.id);
     mcpInstallDisabled.value = workbuddyEntryDisabled(res);
+    mcpDisabledClient.value = workbuddyEntryDisabled(res) ? target.id : null;
+    if (res.mcpEnabled) mcpEnabled.value = true;
+    await Promise.all([loadMCP(), loadMCPClients()]);
   } catch (err) {
     mcpInstallErr.value = true;
     mcpInstallMsg.value = err instanceof ApiError ? err.body.trim() : "写入失败";
@@ -161,8 +209,10 @@ async function loadMCP() {
     mcpWrite.value = cfg.mcp?.allowWrite !== false;
     mcpDownload.value = mcpAllowDownload(cfg.mcp);
     mcpOn.value = st;
+    mcpLoaded.value = true;
+    void loadMCPClients();
   } catch {
-    /* sidecar unreachable */
+    /* sidecar unreachable: mcpLoaded stays false, 一键接入 stays disabled */
   }
 }
 
@@ -496,18 +546,33 @@ async function pickDownloadDir() {
               {{ mcpCopied ? "已复制" : "复制" }}
             </button>
             <button
-              v-if="mcpTab === 'workbuddy'"
+              v-if="mcpTarget"
               type="button"
               class="btn sm"
-              :disabled="mcpInstallBusy"
-              @click="writeWorkBuddy"
+              :disabled="mcpInstallBusy || !mcpLoaded"
+              :title="mcpLoaded ? '' : '正在读取外部 agent 设置'"
+              @click="oneClickSetup"
             >
               <Icon name="download" :size="14" />
-              {{ mcpInstallBusy ? "写入中" : "写入 ~/.workbuddy/mcp.json" }}
+              {{ mcpInstallBusy ? "写入中" : mcpWritten ? "重新接入" : "一键接入" }}
             </button>
           </div>
-          <p v-if="mcpTab === 'workbuddy' && mcpInstallMsg" class="muted blurb mcp-msg" :class="{ 'mcp-err': mcpInstallErr }">{{ mcpInstallMsg }}</p>
-          <p v-if="mcpTab === 'workbuddy' && mcpInstallDisabled" class="muted blurb mcp-msg mcp-warn">{{ workbuddyDisabledNote }}</p>
+          <p v-if="mcpTarget && !mcpLoaded" class="muted blurb mcp-state">正在读取外部 agent 设置，读完才能接入。</p>
+          <p v-if="mcpTarget" class="muted blurb mcp-state">
+            <template v-if="!mcpTarget.installed">这台机器上没找到 {{ mcpTarget.name }}（没有 <code class="mono">{{ mcpTarget.path }}</code> 的目录），接入会在下面这个位置新建配置。</template>
+            <template v-else-if="mcpWritten">已接入：<code class="mono">{{ mcpTarget.path }}</code> 里有 OpenTone 条目。</template>
+            <template v-else>已找到 {{ mcpTarget.name }}，还没接入。</template>
+          </p>
+          <p v-if="mcpTarget && mcpLoaded && !mcpEnabled" class="muted blurb mcp-state">
+            外部 agent 总开关是关的；点「一键接入」后，确认框里会说明并一并打开。
+          </p>
+          <p v-if="mcpTarget && mcpTarget.restart" class="muted blurb mcp-state">
+            {{ mcpTarget.note || `${mcpTarget.name} 只在启动时读这份配置：写好后要重启 ${mcpTarget.name}。` }}
+          </p>
+          <p v-if="mcpTarget && mcpInstallMsg" class="muted blurb mcp-msg" :class="{ 'mcp-err': mcpInstallErr }">{{ mcpInstallMsg }}</p>
+          <p v-if="mcpTarget && mcpInstallDisabled && mcpDisabledClient === mcpTarget.id" class="muted blurb mcp-msg mcp-warn">
+            {{ mcpDisabledNote(mcpTarget.id, mcpTarget.name) }}
+          </p>
         </template>
         <p class="muted blurb mcp-last">{{ mcpLast }}</p>
       </template>

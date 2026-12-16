@@ -353,7 +353,7 @@ func TestMCPSetupWorkBuddy(t *testing.T) {
 		t.Fatalf("opentone still in %s", raw)
 	}
 
-	code, _, errw = run("--install", "cursor", "--config-path", path)
+	code, _, errw = run("--install", "codex", "--config-path", path)
 	if code != 2 || !strings.Contains(errw, "不支持") {
 		t.Fatalf("unknown client: %d %s", code, errw)
 	}
@@ -401,5 +401,102 @@ func TestMCPSetupWorkBuddyDisabledHint(t *testing.T) {
 	}
 	if !strings.Contains(out, "内容已是最新") || !strings.Contains(out, "停用状态") {
 		t.Fatalf("disabled hint missing on unchanged: %q", out)
+	}
+}
+
+// isolateConfigEnv points HOME, USERPROFILE, APPDATA and XDG_CONFIG_HOME at one temp
+// dir, so no client config lookup can reach the developer's real files.
+func isolateConfigEnv(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	return home
+}
+
+// Claude Desktop and Cursor take the same entry into their own files; the
+// isolated HOME keeps both writes inside the temp dir.
+func TestMCPSetupOtherClients(t *testing.T) {
+	home := isolateConfigEnv(t)
+	run := func(args ...string) (int, string, string) {
+		t.Helper()
+		var out, errw bytes.Buffer
+		code := runMain(args, strings.NewReader(""), &out, &errw)
+		return code, out.String(), errw.String()
+	}
+	claudePath := filepath.Join(home, "Library", "Application Support", "Claude", "claude_desktop_config.json")
+	cursorPath := filepath.Join(home, ".cursor", "mcp.json")
+
+	code, out, errw := run("--install", "claude-desktop", "--config-path", claudePath)
+	if code != 0 || errw != "" || !strings.Contains(out, "已新建") {
+		t.Fatalf("install claude-desktop: %d %s %s", code, out, errw)
+	}
+	if !strings.Contains(out, "重启 Claude Desktop") {
+		t.Fatalf("claude-desktop install must say it needs a restart: %q", out)
+	}
+	code, out, errw = run("--install", "cursor", "--config-path", cursorPath)
+	if code != 0 || errw != "" || !strings.Contains(out, "已新建") {
+		t.Fatalf("install cursor: %d %s %s", code, out, errw)
+	}
+	if !strings.Contains(out, "在 Cursor 里重新连接") || strings.Contains(out, "Claude Desktop") || strings.Contains(out, "WorkBuddy") {
+		t.Fatalf("cursor install talks about another client: %q", out)
+	}
+	raw, err := os.ReadFile(cursorPath)
+	if err != nil || !strings.Contains(string(raw), `"mcpServers"`) || !strings.Contains(string(raw), `"opentone"`) {
+		t.Fatalf("cursor config %s %v", raw, err)
+	}
+	code, out, errw = run("--print", "cursor")
+	if code != 0 || errw != "" || !strings.Contains(out, `"opentone": { "command": "`) {
+		t.Fatalf("print cursor: %d %s %s", code, out, errw)
+	}
+	code, out, errw = run("--uninstall", "claude-desktop", "--config-path", claudePath)
+	if code != 0 || errw != "" || !strings.Contains(out, "已移除") {
+		t.Fatalf("uninstall claude-desktop: %d %s %s", code, out, errw)
+	}
+}
+
+// An entry left with "disabled": true in a client that has no enable switch gets that
+// client's own wording: WorkBuddy's 插件 → MCP 服务器 hint is only for WorkBuddy.
+func TestMCPSetupDisabledHintIsPerClient(t *testing.T) {
+	home := isolateConfigEnv(t)
+	run := func(args ...string) (int, string, string) {
+		t.Helper()
+		var out, errw bytes.Buffer
+		code := runMain(args, strings.NewReader(""), &out, &errw)
+		return code, out.String(), errw.String()
+	}
+	claudePath := filepath.Join(home, "Library", "Application Support", "Claude", "claude_desktop_config.json")
+	if err := os.MkdirAll(filepath.Dir(claudePath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(claudePath, []byte(`{"mcpServers":{"opentone":{"command":"old","args":["mcp"],"disabled":true}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errw := run("--install", "claude-desktop", "--config-path", claudePath)
+	if code != 0 || errw != "" {
+		t.Fatalf("install: %d %s %s", code, out, errw)
+	}
+	if !strings.Contains(out, "Claude Desktop 的配置里带着 disabled") || strings.Contains(out, "WorkBuddy") || strings.Contains(out, "插件 → MCP 服务器") {
+		t.Fatalf("claude-desktop disabled hint: %q", out)
+	}
+	if !strings.Contains(out, "重启 Claude Desktop") {
+		t.Fatalf("restart hint missing: %q", out)
+	}
+
+	wbPath := filepath.Join(home, ".workbuddy", "mcp.json")
+	if err := os.MkdirAll(filepath.Dir(wbPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(wbPath, []byte(`{"mcpServers":{"opentone":{"command":"old","args":["mcp"],"disabled":true}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errw = run("--install", "workbuddy", "--config-path", wbPath)
+	if code != 0 || errw != "" {
+		t.Fatalf("install workbuddy: %d %s %s", code, out, errw)
+	}
+	if !strings.Contains(out, "插件 → MCP 服务器") || strings.Contains(out, "重启") {
+		t.Fatalf("workbuddy disabled hint: %q", out)
 	}
 }
