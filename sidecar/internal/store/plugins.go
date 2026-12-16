@@ -10,15 +10,20 @@ import (
 // PluginRow is one installed 音源插件 (table plugins). The JS file itself lives in
 // <data dir>/plugins/<plugin_id>.js; sha256 pins it to what the user confirmed.
 type PluginRow struct {
-	Seq         int64
-	PluginID    string
-	Name        string
-	Version     string
-	API         int
-	Hosts       []string
-	SHA256      string
-	Origin      string // file | url | text
-	SourceURL   string
+	Seq       int64
+	PluginID  string
+	Name      string
+	Version   string
+	API       int
+	Hosts     []string
+	SHA256    string
+	Origin    string // file | url | text
+	SourceURL string
+	// UpdateURL / DownloadURL are the @updateURL / @downloadURL of the plugin's header. Nothing fetches
+	// them yet (PLUGIN-SPEC §2, @updateURL); a plugin installed from a link without them keeps that link in
+	// SourceURL instead.
+	UpdateURL   string
+	DownloadURL string
 	Enabled     bool
 	InstalledAt int64
 	CreatedBy   string
@@ -26,15 +31,15 @@ type PluginRow struct {
 	UpdatedBy   string
 }
 
-const pluginCols = `seq, plugin_id, name, version, api, hosts, sha256, origin, source_url, enabled,
-	installed_at, created_by, updated_at, updated_by`
+const pluginCols = `seq, plugin_id, name, version, api, hosts, sha256, origin, source_url, update_url,
+	download_url, enabled, installed_at, created_by, updated_at, updated_by`
 
 func scanPlugin(sc interface{ Scan(...any) error }) (PluginRow, error) {
 	var r PluginRow
 	var hosts string
 	var enabled int
 	err := sc.Scan(&r.Seq, &r.PluginID, &r.Name, &r.Version, &r.API, &hosts, &r.SHA256, &r.Origin, &r.SourceURL,
-		&enabled, &r.InstalledAt, &r.CreatedBy, &r.UpdatedAt, &r.UpdatedBy)
+		&r.UpdateURL, &r.DownloadURL, &enabled, &r.InstalledAt, &r.CreatedBy, &r.UpdatedAt, &r.UpdatedBy)
 	if err != nil {
 		return r, err
 	}
@@ -85,15 +90,18 @@ func (s *DB) SavePlugin(r PluginRow, by string) (PluginRow, error) {
 		hosts = []byte("[]")
 	}
 	res, err := s.db.Exec(`UPDATE plugins SET name = ?, version = ?, api = ?, hosts = ?, sha256 = ?, origin = ?,
-		source_url = ?, updated_at = ?, updated_by = ? WHERE plugin_id = ? AND deleted_at IS NULL`,
-		r.Name, r.Version, r.API, string(hosts), r.SHA256, r.Origin, r.SourceURL, now, by, r.PluginID)
+		source_url = ?, update_url = ?, download_url = ?, updated_at = ?, updated_by = ?
+		WHERE plugin_id = ? AND deleted_at IS NULL`,
+		r.Name, r.Version, r.API, string(hosts), r.SHA256, r.Origin, r.SourceURL, r.UpdateURL, r.DownloadURL, now, by, r.PluginID)
 	if err != nil {
 		return PluginRow{}, err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		if _, err := s.db.Exec(`INSERT INTO plugins (plugin_id, name, version, api, hosts, sha256, origin, source_url,
-			enabled, installed_at, created_by, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
-			r.PluginID, r.Name, r.Version, r.API, string(hosts), r.SHA256, r.Origin, r.SourceURL, now, by, now, by); err != nil {
+			update_url, download_url, enabled, installed_at, created_by, updated_at, updated_by)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+			r.PluginID, r.Name, r.Version, r.API, string(hosts), r.SHA256, r.Origin, r.SourceURL, r.UpdateURL,
+			r.DownloadURL, now, by, now, by); err != nil {
 			return PluginRow{}, err
 		}
 	}

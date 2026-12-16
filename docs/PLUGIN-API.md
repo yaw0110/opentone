@@ -49,6 +49,7 @@ module.exports = {
 | `@api` | 是 | 写 `1` |
 | `@hosts` | 否 | 插件会访问的全部域名，逗号分隔：`ot.http`、`url()` 返回的音频地址、封面、播放时的跳转都只能落在这里。`api.example.com` 精确匹配；`*.example.com` 匹配所有子域（不含 `example.com` 本身）。不能写 `*`、IP、`localhost`、`.local`。**不写 = 不能联网**。安装确认框会把它们列给用户看 |
 | `@author` `@homepage` `@description` | 否 | 展示用；`@homepage` 必须是 https，`@description` ≤ 200 字 |
+| `@updateURL` `@downloadURL` | 否 | 新版本发布在哪里（同 Tampermonkey 用户脚本的同名键），必须是 https。现在只解析并记下，**不会自动更新**；从链接安装而没写时，记下的就是安装来源地址 |
 
 文件 ≤ 1 MB，UTF-8。代码风格是 CommonJS：`module.exports = { … }`；没有 `require`，所有代码写在一个文件里。
 

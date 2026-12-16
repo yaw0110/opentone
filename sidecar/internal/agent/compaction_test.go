@@ -64,6 +64,25 @@ func TestContextWindowResolve(t *testing.T) {
 	}
 }
 
+// The built-in catalog sits between the user's setting and the table by model name: a service and a
+// model the catalog knows uses its limit.context; one it does not gets the same answer as before.
+func TestContextWindowFromCatalog(t *testing.T) {
+	if w := ContextWindow(Config{BaseURL: "https://api.deepseek.com", Model: "deepseek-v4-pro"}); w != 1048576 {
+		t.Fatalf("deepseek-v4-pro from the catalog: %d", w)
+	}
+	// the catalog has no deepseek-chat: the table by model name still answers
+	if w := ContextWindow(Config{BaseURL: "https://api.deepseek.com", Model: "deepseek-chat"}); w != 131072 {
+		t.Fatalf("table by model name: %d", w)
+	}
+	if w := ContextWindow(Config{BaseURL: "https://my-gateway.example.com/v1", Model: "unknown-xyz"}); w != defaultContextWindow {
+		t.Fatalf("fallback: %d", w)
+	}
+	// the user's own setting always wins
+	if w := ContextWindow(Config{BaseURL: "https://api.deepseek.com", Model: "deepseek-v4-pro", ContextWindow: 32768}); w != 32768 {
+		t.Fatalf("user setting: %d", w)
+	}
+}
+
 func TestCompactLevel1SummarizesOlderTools(t *testing.T) {
 	big := searchResult(refA)
 	h := []provider.Message{

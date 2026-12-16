@@ -1,7 +1,7 @@
 ---
 title: 总目录
 summary: 每一页的一句话摘要，以及“我要改 X，该读哪几页”。人和 agent 的入口。
-updated: 2026-12-19
+updated: 2026-12-16
 ---
 
 # 总目录
@@ -45,6 +45,7 @@ updated: 2026-12-19
 | [build-release.md](platform/build-release.md) | 构建与发版：Tauri 打包、Android、校验与发布 |
 | [phone-shell.md](platform/phone-shell.md) | 手机界面（Fastctx 式）：左侧抽屉、粘顶页头、浮起播放卡片、返回键与状态栏、Android 的 暖白 / 墨黑 主题 |
 | [testing.md](platform/testing.md) | 测试体系：单测、契约快照、守卫、浏览器 E2E 与假模型、真模型基准 |
+| [setup-import.md](platform/setup-import.md) | 设置导入：认出文件/文本里的音源插件与模型服务（沿用的公开格式）、两个只认主令牌的接口、暂存与 Key |
 
 ## agent 工程 `agent/`
 
@@ -66,6 +67,7 @@ updated: 2026-12-19
 |---|---|
 | 搜索结果的排序 / 合并 | business/search.md、platform/providers.md |
 | 音源插件（运行时、宿主接口、安装） | platform/plugins.md、`docs/PLUGIN-SPEC.md` |
+| 导入配置文件 / 一段文本（插件清单、zip、.env、LiteLLM） | platform/setup-import.md、platform/plugins.md、`docs/PLUGIN-SPEC.md` |
 | 换源、映射、试用的规则 | business/playback-substitute.md、business/source-maps.md |
 | 歌单的增删改、撤销 | business/library.md、platform/data-store.md、agent/ui-integration.md |
 | 播放队列 | business/queue.md |

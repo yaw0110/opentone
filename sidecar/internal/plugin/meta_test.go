@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -62,5 +63,56 @@ func TestCompareVersions(t *testing.T) {
 		if got := CompareVersions(c.a, c.b); got != c.want {
 			t.Errorf("%s vs %s = %d want %d", c.a, c.b, got, c.want)
 		}
+	}
+}
+
+// @updateURL / @downloadURL: the user-script keys of the same name, kept for later updates. Both are
+// optional and must be https when present.
+func TestParseHeaderUpdateAndDownloadURL(t *testing.T) {
+	h, err := ParseHeader(src(map[string]string{"updateURL": "https://example.com/demo.meta.json",
+		"downloadURL": "https://example.com/demo.js"}, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.UpdateURL != "https://example.com/demo.meta.json" || h.DownloadURL != "https://example.com/demo.js" {
+		t.Fatalf("%+v", h)
+	}
+	h, err = ParseHeader(src(nil, ""))
+	if err != nil || h.UpdateURL != "" || h.DownloadURL != "" {
+		t.Fatalf("both are optional: %+v %v", h, err)
+	}
+	for _, c := range []struct{ key, val string }{
+		{"updateURL", "http://example.com/demo.meta.json"},
+		{"updateURL", "ftp://example.com/demo.meta.json"},
+		{"downloadURL", "http://example.com/demo.js"},
+		{"downloadURL", "not a url"},
+	} {
+		_, err := ParseHeader(src(map[string]string{c.key: c.val}, ""))
+		var pe *ParseError
+		if !errors.As(err, &pe) || !strings.Contains(pe.Msg, "@"+c.key) {
+			t.Errorf("%s=%q: %v", c.key, c.val, err)
+		}
+	}
+}
+
+// A URL with a user name in it (https://user:secret@…) is refused: it would be stored and shown.
+func TestParseHeaderRefusesCredentialsInURLs(t *testing.T) {
+	_, err := ParseHeader(src(map[string]string{"updateURL": "https://user:secret@example.com/a.js"}, ""))
+	var pe *ParseError
+	if !errors.As(err, &pe) || !strings.Contains(pe.Msg, "@updateURL") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// Two plugins one after the other in one file (a merged file the user imports): ParseHeader reads the
+// first one, whose header ends at its own closing line, not at the first closing line of the file.
+func TestParseHeaderOfMergedFile(t *testing.T) {
+	second := src(map[string]string{"id": "bbb", "name": "后一个"}, "")
+	h, err := ParseHeader(src(map[string]string{"id": "aaa", "name": "前一个"}, "") + second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.ID != "aaa" {
+		t.Fatalf("%+v", h)
 	}
 }

@@ -137,7 +137,16 @@ var migrations = []string{
 	migrationSoftDelete,
 	migrationPlugins,
 	migrationLocalTracks,
+	migrationPluginUpdateURL,
 }
+
+// migrationPluginUpdateURL (O1a): where the plugin says new versions are (@updateURL / @downloadURL
+// in its header). Only kept for now; nothing fetches them (docs/PLUGIN-SPEC.md §2). A plugin
+// installed from a link without them stores that link as its update address.
+const migrationPluginUpdateURL = `
+ALTER TABLE plugins ADD COLUMN update_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE plugins ADD COLUMN download_url TEXT NOT NULL DEFAULT '';
+`
 
 // migrationLocalTracks (P4): the local music library. One live row per track_id (a hash of the
 // file's absolute path); a file that disappears is soft-deleted, and coming back is a new row.

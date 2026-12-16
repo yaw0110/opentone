@@ -11,6 +11,7 @@ import (
 
 	"github.com/yaw0110/opentone/sidecar/internal/provider"
 	"github.com/yaw0110/opentone/sidecar/internal/rules"
+	"github.com/yaw0110/opentone/sidecar/internal/setup"
 	"github.com/yaw0110/opentone/sidecar/internal/store"
 	"github.com/yaw0110/opentone/sidecar/internal/util"
 
@@ -419,7 +420,7 @@ func (s *Server) startBackground() {
 	s.bgCtx, s.bgCancel = context.WithCancel(context.Background())
 	s.bgSem = make(chan struct{}, 1)
 	s.fillWake = make(chan struct{}, 1)
-	s.bgWG.Add(2)
+	s.bgWG.Add(3)
 	go func() {
 		defer s.bgWG.Done()
 		s.promoteLoop()
@@ -428,6 +429,27 @@ func (s *Server) startBackground() {
 		defer s.bgWG.Done()
 		s.fillLoop()
 	}()
+	go func() {
+		defer s.bgWG.Done()
+		s.stageSweepLoop()
+	}()
+}
+
+// stageSweepLoop drops what expired in the two stage tables: a plugin check nobody installed and an
+// import nobody confirmed (with its model keys) must not sit in memory just because nothing else came
+// in. Both tables also prune on every use; this is the timer for the quiet case.
+func (s *Server) stageSweepLoop() {
+	t := time.NewTicker(setup.SweepEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-s.bgCtx.Done():
+			return
+		case <-t.C:
+			s.setupStages.Sweep()
+			s.plugins.Sweep()
+		}
+	}
 }
 
 func (s *Server) pokeFill() {

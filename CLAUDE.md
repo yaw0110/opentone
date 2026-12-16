@@ -25,7 +25,10 @@ sidecar/        Go 本地 HTTP API（仅 127.0.0.1，X-Token 鉴权）
   internal/sse       下载事件与 agent 指令共用的 SSE
   internal/download  下载与导出共用的队列、校验（事件走 internal/sse）
   internal/store     SQLite：迁移只追加（PRAGMA user_version）、软删与 *_by、守卫测试
-  internal/tools     agent 工具注册表（风险、来源关卡、两份结果）；internal/agent 回合循环与会话记录；internal/agent/provider 模型客户端
+  internal/tools     agent 工具注册表（风险、来源关卡、两份结果）；internal/agent 回合循环与会话记录；internal/agent/provider 模型客户端；
+                     internal/agent/catalog 内置的服务商目录（models.dev 快照，scripts/gen-model-catalog.py 生成）
+  internal/setup     设置导入的识别器（插件、插件清单、zip、.env / LiteLLM / agent.toml → 插件与模型服务）与暂存；
+                     internal/api/setup.go 是 POST /api/setup/inspect 与 /api/setup/apply（只认主令牌）
   internal/mcpbridge MCP 桥；internal/logsink 日志落盘与脱敏；internal/rules 过滤规则
 docs/           wiki/（现状的活文档，见上）；PLUGIN-API.md 写插件的指南、PLUGIN-SPEC.md 插件规格、TOOLS.md agent 工具清单；
                 DEFECTS.md 缺陷台账、REBUILD.md 重构记录（只追加）；MULTI-PLATFORM.md 多端构建
