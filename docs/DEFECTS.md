@@ -771,3 +771,18 @@ D-07 到 D-10 的复现方式相同：把下面列出的新测试原样放到旧
 **采用** 方案 1。规格 §3、§5.1 与开发指南已同步；示例插件改为声明 `*.jamendo.com` 和 `www.soundhelix.com`。
 
 **留痕** 上述测试；`docs/PLUGIN-SPEC.md` §3；wiki `platform/plugins.md` 规则 14 的附注。
+
+## D-47 present_songs 的建议按钮绕过了 [mcp] 的两档权限开关
+
+**现象** `tools.Decide` 对外部来源按 `[mcp]` 两档把关：`allowWrite` 关掉写类工具、`allowDownload` 关掉下载类工具。`present_songs` 是 `RiskRead`，`parseShowActions` 也不看这两个开关，于是用户关掉「允许修改歌单与控制播放」后外部 agent 仍能投一张带「存为歌单」「播放这些」「加入队列」按钮的卡片，关掉「允许下载」后仍能投带「下载这些歌」按钮的卡片；用户点一下按钮就执行了，等于把关掉的能力从后门递回来。
+
+**复现** `sidecar/internal/api/tool_present_test.go` 的 `TestPresentSongsActionsFollowMCPPermissions`：`allowWrite` 关 / `allowDownload` 关 / 两个都关 / 都开四种组合下，断言窗口载荷里的 `actions`、`suggested_actions`、`dropped_actions` 与 `message`；修复前 `allowWrite` 关时 `save_playlist`/`add_to_playlist`/`play`/`queue` 仍会下发，`allowDownload` 关时 `download` 仍会下发。e2e `scripts/e2e/suites/app.mjs` 的 A15：`allowDownload` 关后 mcp 来源 `present_songs` 带 `download` 动作，窗口卡片上没有「下载这些歌」按钮且回执说明已隐去。
+
+**方案**
+1. 在 sidecar 组装 `present_songs` 卡片前按调用来源的开关过滤 `actions`：`allowWrite` 关去掉 `save_playlist`、`add_to_playlist`、`play`、`queue`；`allowDownload` 关去掉 `download`。清单照常投到窗口，回执多带 `dropped_actions` 并在 `message` 写明被隐去的按钮。
+2. 直接让 `present_songs` 在对应开关关闭时整次调用失败：清单本身是只读的，用户只是想看图，不该因为模型带了按钮就看不到卡；回执也说不清哪些按钮被去掉。
+3. 前端按开关隐藏按钮：前端不知道 `[mcp]` 开关（那是 sidecar 与外部 agent 之间的配置），把权限边界放到界面层既拿不到状态也容易被绕过。
+
+**采用** 方案 1（`sidecar/internal/api/tool_present.go:filterPresentActions`，在校验之前过滤，所以被禁的 `add_to_playlist` 指向已删歌单也不会让整次调用失败；`presentModelReply` 增加 `dropped_actions` 与 `message` 说明）。`show_songs`（app 来源）不看这两个开关，行为不变。e2e A14 的关闭断言改成 `waitFor({ state: "hidden" })`，落库等待改为轮询条件。
+
+**留痕** 上述测试与 e2e A14/A15；`docs/wiki/agent/tools.md`、`docs/wiki/agent/mcp-cli.md`、`docs/wiki/agent/records-traceability.md`（卡片点击记名差异的理由）、`docs/wiki/glossary.md`、`docs/TOOLS.md`。

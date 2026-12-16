@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from "pinia";
 import type { Song } from "../api";
 import { confirmRequest } from "../ui/confirmBar";
 import { useChatStore } from "./chat";
+import { usePresentStore } from "./present";
 import { DEFAULT_ID, useLibraryStore } from "./library";
 import { toasts } from "./toast";
 import { runAgentOp } from "./agent";
@@ -297,6 +298,35 @@ describe("agent executor", () => {
     // an MCP command never takes a session, even if one were sent
     await runAgentOp("player.play", { songs: [song("1")], mode: "append" }, "mcp", "s1");
     expect(playerState.queueSongs).toHaveBeenLastCalledWith(expect.anything(), "append", { key: "agent:mcp", kind: "session", title: "外部 agent" });
+  });
+
+  it("songs.present puts a card on the window without touching any conversation", async () => {
+    await fresh();
+    const chat = useChatStore();
+    chat.sessions = [{ id: "sess1", title: "有对话", createdAt: 1, updatedAt: 1 }];
+    chat.currentId = "sess1";
+    const res = await runAgentOp(
+      "songs.present",
+      { songs: [song("1")], title: "通勤推荐", note: "外部挑的", actions: [{ kind: "download" }] },
+      "mcp",
+      "sess1",
+      "mcp:WorkBuddy",
+    );
+    expect(res).toEqual({ ok: true, result: { presented: true, shown: 1 } });
+    const present = usePresentStore();
+    expect(present.card).toMatchObject({
+      card: { title: "通勤推荐", note: "外部挑的", songs: [expect.objectContaining({ id: "1" })], actions: [{ kind: "download" }] },
+      source: "mcp",
+      by: "mcp:WorkBuddy",
+    });
+    // no note, no session, no chat items: presenting is not a conversation write
+    expect(noteApi.post).not.toHaveBeenCalled();
+    expect(chat.items).toEqual([]);
+    expect(chat.notes).toEqual([]);
+    // empty songs and a different source: the card is replaced, never a session
+    await runAgentOp("songs.present", { songs: [song("2")] }, "cli", undefined, "cli");
+    expect(present.card).toMatchObject({ card: { songs: [expect.objectContaining({ id: "2" })] }, source: "cli", by: "cli" });
+    await expect(runAgentOp("songs.present", { songs: [] }, "mcp", undefined, "mcp")).resolves.toEqual({ ok: false, error: "请提供歌曲" });
   });
 
   it("controls playback", async () => {

@@ -10,6 +10,7 @@ import { DEFAULT_ID, useLibraryStore } from "./library";
 import { useLocalStore } from "./local";
 import { usePlayerStore } from "./player";
 import { usePluginsStore } from "./plugins";
+import { usePresentStore } from "./present";
 import { toast } from "./toast";
 import { useUiStore } from "./ui";
 import { useWorkspaceStore, type EchoInput } from "./workspace";
@@ -126,6 +127,18 @@ async function exec(op: string, args: Record<string, unknown>, source?: string, 
       return control(args, source);
     case "player.state":
       return nowPlaying();
+    case "songs.present": {
+      // present_songs: only the window's present store — never a conversation.
+      const songs = songList(args);
+      if (!songs.length) throw new Error("请提供歌曲");
+      const title = typeof args.title === "string" ? args.title : "";
+      const note = typeof args.note === "string" ? args.note : "";
+      return usePresentStore().show(
+        { songs, ...(title ? { title } : {}), ...(note ? { note } : {}), ...(args.actions !== undefined ? { actions: args.actions } : {}) },
+        source,
+        by,
+      );
+    }
     case "download.confirm":
       return confirmDownload(args, source);
     case "plugin.install":

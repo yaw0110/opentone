@@ -16,6 +16,8 @@
 
 **只对应用内可见的工具**：`tools.Tool.Sources` 限定来源。`show_songs`、`list_sessions`、`read_session` 只给 `app`：`mcp`/`cli` 的清单里没有它，调用就是 `unknown_tool`（MCP 里是 JSON-RPC -32602），与不存在的工具一样。
 
+**只对外部来源可见的工具**：`present_songs` 只给 `mcp` / `cli`（`app` 的应用内对话用 `show_songs`）。`app` 的清单是 **33** 个；`mcp` / `cli` 最多 **31** 个（33 个里减去 3 个只给 `app` 的，再加 `present_songs`；受 `[mcp]` 开关与两档权限再少几个）。
+
 **给模型的与给界面的分开**：执行函数可以返回 `tools.Shown{Model, UI}`。模型、MCP、命令行、`POST /api/tools/call` 都只拿 `Model`；应用内对话的 `tool_result` 事件与存档拿 `UI`。`show_songs` 给模型一句回执、给界面整首歌；`search_playlists`、`search_albums`、`list_toplists` 给界面的每行多一个 `cover`，给模型的与以前逐字相同。
 
 **给模型的歌曲一律精简**（D1：每首只有 `song_ref/name/artist/album/duration/platform`，空的专辑、0 时长省略；`playable` 只在不可播放时出现（`false`）；不给 `vip`。`search_songs`、`find_songs`、榜单 / 歌单 / 专辑 / 我的歌单 / 最近播放都如此，列表最多 50 首并给 `total`，截断时给 `note`。界面那份是完整的（与 D1 之前相同）。MCP 与命令行拿到的也是精简的那份，这是有意的输出变更。
@@ -51,6 +53,7 @@
 | `get_now_playing` | read（write 档） | — | `song`、是否在播、进度、`queue` 前 10 首（都带 `song_ref`） | `ui_offline` `ui_timeout` |
 | `download_songs` | download | `song_refs`（最多 100） | `results[]`：`song_ref/name/status/id/message`，`status` 为 `queued`/`exists`/`mapping_required`/`error`；超过 10 首先在窗口确认 | `too_many` `rate_limited` `ref_expired` `ui_offline` `rejected` |
 | `retry_download` | download | `task_id`（来自 `list_downloads`） | `id` | `not_found` `invalid_state`（只能重试失败或中断的） |
+| `present_songs`（只有 mcp / cli） | read | `song_refs`（1–50，重复的只算一次），`title`?，`note`?，`actions`?（最多 4 个建议操作，同 `show_songs`；按调用来源的 `[mcp]` 开关过滤，`allowWrite` 关去掉 `save_playlist`/`add_to_playlist`/`play`/`queue`，`allowDownload` 关去掉 `download`） | 经窗口下发 `songs.present`，窗口用与 `show_songs` 同款的清单卡呈现（不读写任何会话；被开关禁掉的按钮不下发，清单照常下发）；窗口回执后返回模型：`shown/message`（「已在 OpenTone 窗口向用户展示「…」N 首」；带建议操作时句尾加「，并展示了 N 个建议操作，用户点击前不会执行」，另有 `suggested_actions`；有按钮被隐去时多 `dropped_actions`（如 `["download"]`），句尾加「，下载按钮已按用户的设置隐去」）。卡片按钮仍由用户点击才执行，点击写入的歌单行记 `mcp:<客户端名>` / `cli`，下载仍受「>10 首先确认」约束 | `invalid_args` `too_many` `ref_expired` `not_found` `ui_offline` `ui_timeout` `rejected` |
 | `show_songs`（只有 app） | read | `song_refs`（1–50，重复的只算一次），`title`?，`note`?，`actions`?（最多 4 个建议操作，见下） | 模型：`shown/message`（「已向用户展示「…」8 首」；带建议操作时句尾加「，并展示了 N 个建议操作，用户点击前不会执行」，另有 `suggested_actions`）；界面：`title/note/song_refs/songs[]`（整首歌，重开会话仍能显示）与校验过的 `actions[]` | `invalid_args` `too_many` `ref_expired` `not_found`（`add_to_playlist` 的歌单不存在） |
 | `list_sessions`（只有 app） | read | `query`?（空格分隔的词，都要出现在标题或用户/助手说的话里，不分大小写；工具参数与结果不算），`since`?（`2026-12-01` 这样的日期，或最近多少天如 `7`、`7d`），`limit`?（默认 20，最多 50） | `sessions[]`：`id/title/created/updated`（`2006-01-02 15:04` 本地时间）、`preview`（用户的第一句，最长 50 字；与标题相同时省略）、带 `query` 时 `match`（命中处前后各取一小段，如「用户：…跑步用的歌单…」，只在标题命中时为「标题匹配」）；最近更新的在前；没有结果时 `note`。**不含当前会话与已软删的会话** | `invalid_args`（`since` 格式不对）`internal` |
 | `read_session`（只有 app） | read | `session_id`，`from`?（起始消息序号 seq，默认 0 = 从头），`limit`?（默认 40，最多 100） | `session_id/title/created/updated/total/from/messages[]`，还有时 `next_from`（下一次的 `from`）。每条 `{seq, role, …}`：`user` 的 `text`（≤600 字）与 `at`；`assistant` 的 `text`（≤800 字）与 `tool_calls[]{name,args}`（参数摘要，`song_refs` 只写个数）、`model`、`failed`、`reason`；`tool` 的 `name`、`ok`、一行 `result`（`summarize()` 的摘要，去掉会过期的 song_ref、保留歌名；摘要不出内容的短结果给原文开头；`show_songs` 给展示的前 10 首歌名；≤360 字）、`approval`（只在被拒绝/超时时）、`cancelled`。**隐藏记录照常返回**并标明：界面动作 `hidden: true, kind: "card_action"` 或 `"undo"`，运行时自己写的收尾提示 `kind: "hint"`，压缩摘要 `role: "compaction", kind: "compaction"`（原消息仍都在）；插话有 `queued: true`。一次返回的文字总量有上限（约 12000 字），超出时提前结束并给 `next_from`。读当前会话允许，带 `note` 说明没必要 | `invalid_args` `not_found`（不存在或已软删）`internal` |
@@ -64,7 +67,7 @@
 
 两个会话工具（H1f）只读、不改任何数据：它们让助手顺着歌单或歌曲上的 `created_by` / `added_by`（会话 id）读到当时的对话，不另建记忆或变更表。结果算进上下文，受现有压缩规则管理（旧回合里的 `read_session` 结果会被压成「read_session「会话 id」→ N 条消息」一行）。界面上它们的步骤显示为一行回执：「查了往期会话：3 个」「读了《夜跑歌单》第 3–42 条」。
 
-**`show_songs` 的 `actions`（H1d）**：`[{kind, name?, playlistId?}]`，`kind` 只能是 `save_playlist`（要 `name`）、`add_to_playlist`（要 `playlistId`，必须是现有歌单，先 `list_my_playlists`；界面拿到的多带 `playlistName`）、`play`、`queue`、`download`；未知 `kind`、缺字段、非数组一律 `invalid_args`，超过 4 个 `too_many`，同一个按钮重复的只留一个。它们只是卡片上的按钮：**用户点击前什么都不执行，所以不走审批**；点击后由界面用现有逻辑执行（`*_by` 记 `user`），下载仍受「>10 首先确认」约束，并通过 `POST /api/agent/sessions/{id}/notes` 告诉对话（见 FLOWS 第 12 节「界面动作」）。
+**`show_songs` / `present_songs` 的 `actions`（H1d）**：`[{kind, name?, playlistId?}]`，`kind` 只能是 `save_playlist`（要 `name`）、`add_to_playlist`（要 `playlistId`，必须是现有歌单，先 `list_my_playlists`；界面拿到的多带 `playlistName`）、`play`、`queue`、`download`；未知 `kind`、缺字段、非数组一律 `invalid_args`，超过 4 个 `too_many`，同一个按钮重复的只留一个。它们只是卡片上的按钮：**用户点击前什么都不执行，所以不走审批**；点击后由界面用现有逻辑执行，下载仍受「>10 首先确认」约束。`show_songs`（`app`）的点击（`*_by` 记 `user`）通过 `POST /api/agent/sessions/{id}/notes` 告诉对话（见 FLOWS 第 12 节「界面动作」）；`present_songs` 的记名不同：卡片按钮写入的行记 `by`（`mcp:<客户端名>` / `cli`），不写也不读任何会话，因此没有 note（理由见 wiki records-traceability.md）。权限上：`show_songs` 不看 `[mcp]` 开关；`present_songs` 的建议按钮按调用来源的开关过滤（`allowWrite` 管 `save_playlist`/`add_to_playlist`/`play`/`queue`，`allowDownload` 管 `download`），清单照常下发，回执的 `dropped_actions` 与 `message` 说明被隐去的按钮。点击后的下载确认两边一致。
 
 ## 错误码
 

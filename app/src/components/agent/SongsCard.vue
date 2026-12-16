@@ -12,15 +12,18 @@ import SongList from "../../ui/SongList.vue";
 import type { ToolItem } from "../../utils/agentStream";
 import { actionKey, actionLabel, runCardAction, type CardActionDeps } from "../../utils/cardActions";
 import { anchorBeforeFold } from "../../utils/fold";
-import { sessionOrigin } from "../../utils/queueOrigin";
+import type { PresentedCard } from "../../utils/present";
+import { externalOrigin, sessionOrigin } from "../../utils/queueOrigin";
 import { showcaseOf, type SuggestedAction } from "../../utils/showcase";
 
 /**
- * show_songs: the songs the assistant recommends, as a playable list in the reply itself. The assistant may
- * suggest what to do with them (buttons); nothing runs until the user clicks, and every click is told to the
- * conversation (a hidden note), which is also where the card reads 「已存为歌单」 and the like from.
+ * show_songs (step) and present_songs (present): the songs as a playable list card. The same markup and
+ * styles draw both. A conversation card tells the conversation what the user clicked (a hidden note) and
+ * reads 「已存为歌单」 from those notes; a presented card has no conversation at all: it never touches the
+ * chat store, keeps its state locally, and writes library rows for the outside caller (`by`).
  */
-const props = defineProps<{ step: ToolItem }>();
+const props = defineProps<{ step?: ToolItem; present?: PresentedCard }>();
+const presented = computed(() => !!props.present);
 const player = usePlayerStore();
 const lib = useLibraryStore();
 const chat = useChatStore();
@@ -30,18 +33,27 @@ onMounted(() => {
   if (!lib.loaded) void lib.init();
 });
 const root = ref<HTMLElement | null>(null);
-const card = computed(() => showcaseOf(props.step));
+const card = computed(() => (props.present ? props.present.card : showcaseOf(props.step!)));
 const SHOWN = 10;
 const more = ref(false);
+/** Presented cards keep their click state here; nothing is written to any conversation. */
+const presentDone = ref<Record<string, Record<string, unknown>>>({});
+const savedHere = ref<{ id: string; name: string } | null>(null);
 /** Cleared once the saved playlist is gone, so the card offers 「存为歌单」 again. */
 const saved = computed(() => {
-  const s = chat.savedPlaylistOf(props.step.key);
+  if (presented.value) {
+    const s = savedHere.value;
+    return s && lib.find(s.id) ? s : null;
+  }
+  const s = props.step ? chat.savedPlaylistOf(props.step.key) : null;
   return s && lib.find(s.id) ? s : null;
 });
 const shown = computed(() => (more.value ? card.value.songs : card.value.songs.slice(0, SHOWN)));
 
-/** The conversation the card lives in: what it plays or queues is one group of the play queue. */
-const origin = computed(() => sessionOrigin(chat.currentId, chat.sessions.find((s) => s.id === chat.currentId)?.title));
+/** The conversation the card lives in (or, for a presented card, the outside caller), as a play-queue group. */
+const origin = computed(() =>
+  props.present ? externalOrigin(props.present.source || "mcp") : sessionOrigin(chat.currentId, chat.sessions.find((s) => s.id === chat.currentId)?.title),
+);
 
 const deps: CardActionDeps = {
   lib,
@@ -49,18 +61,28 @@ const deps: CardActionDeps = {
   downloads,
   confirm: (message) => askConfirm(message, { confirm: "下载", cancel: "取消" }, 60_000),
   say: (message, kind = "info") => toast(message, kind === "success" ? { kind, ms: 2600 } : { kind }),
+  ...(props.present?.by ? { by: { actor: props.present.by } } : {}),
 };
 const busy = ref(new Set<string>());
 
 /** Run one action on the card's songs and tell the conversation what happened. */
 async function run(a: SuggestedAction) {
   const k = actionKey(a);
-  const sid = chat.currentId;
-  if (busy.value.has(k) || !sid) return;
+  const sid = presented.value ? "" : chat.currentId;
+  if (busy.value.has(k) || (!presented.value && !sid)) return;
   busy.value = new Set(busy.value).add(k);
   try {
     const res = await runCardAction(a, card.value.songs, origin.value, deps);
-    if (res) void chat.recordNote(sid, { kind: "card_action", text: res.text, ref: props.step.key, data: res.data });
+    if (res) {
+      if (presented.value) {
+        presentDone.value = { ...presentDone.value, [k]: res.data };
+        if (res.data.action === "save_playlist" && typeof res.data.playlistId === "string" && res.data.playlistId) {
+          savedHere.value = { id: res.data.playlistId, name: typeof res.data.name === "string" ? res.data.name : "歌单" };
+        }
+      } else if (sid) {
+        void chat.recordNote(sid, { kind: "card_action", text: res.text, ref: props.step?.key ?? "", data: res.data });
+      }
+    }
   } finally {
     const next = new Set(busy.value);
     next.delete(k);
@@ -71,7 +93,8 @@ const onPlay = () => run({ kind: "play" });
 const onQueue = () => run({ kind: "queue" });
 async function onSave() {
   if (saved.value) {
-    ws.openMine(saved.value.id);
+    if (presented.value) toast(`已存为歌单「${saved.value.name}」`, { kind: "info" });
+    else ws.openMine(saved.value.id);
     return;
   }
   await run({ kind: "save_playlist", name: card.value.title });
@@ -79,7 +102,16 @@ async function onSave() {
 
 /** A suggested button after it was used: what it says now, and where a click goes (the playlist it made). */
 function doneOf(a: SuggestedAction): { label: string; open?: string } | null {
-  const key = props.step.key;
+  if (presented.value) {
+    if (a.kind === "save_playlist") return saved.value ? { label: `已存为歌单《${saved.value.name}》` } : null;
+    if (a.kind === "add_to_playlist") {
+      const d = presentDone.value[actionKey(a)];
+      return d && a.playlistId && lib.find(a.playlistId) ? { label: `已加入《${a.playlistName}》` } : null;
+    }
+    if (a.kind === "download") return Object.values(presentDone.value).some((d) => d.action === "download") ? { label: "已加入下载" } : null;
+    return null;
+  }
+  const key = props.step?.key ?? "";
   if (a.kind === "save_playlist") return saved.value ? { label: `已存为歌单《${saved.value.name}》`, open: saved.value.id } : null;
   if (a.kind === "add_to_playlist") {
     const n = chat.cardNote(key, "add_to_playlist", (d) => d.playlistId === a.playlistId);
@@ -92,7 +124,7 @@ const iconOf = (a: SuggestedAction) =>
   ({ save_playlist: "heart", add_to_playlist: "plus", play: "play", queue: "queue", download: "download" })[a.kind] as "heart";
 function onSuggested(a: SuggestedAction) {
   const done = doneOf(a);
-  if (done?.open) ws.openMine(done.open);
+  if (done?.open && !presented.value) ws.openMine(done.open);
   else if (!done) void run(a);
 }
 function fold() {
@@ -123,7 +155,7 @@ function fold() {
         </button>
       </div>
     </header>
-    <div v-if="card.state === 'ok' && card.songs.length && card.actions.length" class="sugg" role="group" aria-label="助手的建议操作">
+    <div v-if="card.state === 'ok' && card.songs.length && card.actions.length" class="sugg" role="group" :aria-label="presented ? '建议操作' : '助手的建议操作'">
       <span class="sl"><Icon name="sparkle" :size="12" />建议</span>
       <button
         v-for="a in card.actions"

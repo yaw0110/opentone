@@ -19,7 +19,7 @@ code:
   - app/src/stores/agent.ts
   - app/src/utils/agentChannel.ts
 related: [agent/turn-lifecycle.md, agent/tools.md, agent/context-cache.md, agent/records-traceability.md, agent/ui-integration.md, agent/mcp-cli.md, agent/model-services.md, agent/design-decisions.md, platform/architecture.md, glossary.md]
-updated: 2026-12-13
+updated: 2026-12-16
 ---
 
 # agent 架构：三层与三个入口
@@ -92,7 +92,7 @@ flowchart TB
 | MCP | 客户端拉起 `opentone-sidecar mcp`（stdio 桥）→ `POST /mcp` | `mcp` | `[mcp]` 总开关、`allowWrite`、`allowDownload`；删歌单、>10 首下载在窗口里确认 |
 | 命令行 | `opentone-sidecar tools` / `tool <名> k=v` → `GET /api/tools?source=cli`、`POST /api/tools/call` | `cli` | 同 MCP |
 
-三者共用 `Registry.Invoke`，所以“同一个工具从三处调用结果一致”（A1 的验收）。应用内 agent 额外有只给 `app` 的工具：`show_songs`、`list_sessions`、`read_session`（`Tool.Sources` 限定，其它来源看不到、调用等同不存在）。
+三者共用 `Registry.Invoke`，所以“同一个工具从三处调用结果一致”（A1 的验收）。应用内 agent 额外有只给 `app` 的工具：`show_songs`、`list_sessions`、`read_session`；外部来源额外有只给 `mcp` / `cli` 的 `present_songs`（把清单卡投到窗口，不碰会话）。`Tool.Sources` 限定，其它来源看不到、调用等同不存在。
 
 ## 流程：一次回合的组件协作
 

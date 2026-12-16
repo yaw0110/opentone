@@ -14,7 +14,7 @@ code:
   - sidecar/internal/api/tool_sessions.go
   - app/src/utils/agentStream.ts
 related: [agent/architecture.md, agent/turn-lifecycle.md, agent/tools.md, agent/context-cache.md, agent/ui-integration.md, platform/data-store.md, platform/logging-security.md, business/library.md, glossary.md]
-updated: 2026-12-13
+updated: 2026-12-16
 ---
 
 # 会话记录与可追溯
@@ -110,6 +110,20 @@ flowchart LR
 - `read_session` 把一页记录压成一行摘要：用户 ≤600 字、助手 ≤800 字、调用只给名字与参数摘要（`song_refs` 只写个数）、工具结果一行 ≤360 字（出错写「出错 code：message」；`show_songs` 给前 10 首歌名；`read_session` / `list_sessions` 的结果写“读了往期会话”不套娃）；隐藏记录标 `hidden` + `kind`；一次文字总量 ≤12000，超出给 `next_from`。song_ref 一律去掉。
 - 搜索：`list_sessions` 用 `LIKE`（`%`、`_` 当字面量）预筛最多 200 个候选，再在 Go 里对解码后的文字复核，所以工具参数、工具结果、JSON 语法里的词不算命中；不含当前会话与已软删会话；收尾提示不算“谁说的话”，不进搜索与预览，而卡片点击 / 撤销记录可被搜到。
 
+#### 卡片按钮点击的记名：`show_songs` 记 `user`，`present_songs` 记投卡来源（有意，不是 bug）
+
+两种卡片的按钮都是用户点的，写进库的行却记法不同：
+
+| 卡片 | 谁点的 | 行上的 `*_by` |
+|---|---|---|
+| `show_songs`（窗口里的对话） | 用户 | `user` |
+| `present_songs`（外部 agent 投到窗口，没有对话） | 用户 | `mcp:<客户端名>` / `cli`（经 `X-OpenTone-Actor`） |
+| 用户自己在音乐区手动增删改 | 用户 | `user` |
+
+- `show_songs` 的点击是**对话里的用户动作**：它同时在会话里写一条隐藏的 `card_action` 记录（记 `user`，因为它就是用户说的话 —— 规则 6），行上的 `created_by` 与之一致，也回答「用户当时点了什么」。
+- `present_songs` 没有会话，也不读写对话，所以没有隐藏记录可落；它是**某个外部 agent 递来的卡、由用户点击确认**。行上记 `mcp:<客户端名>` / `cli` 回答的是「哪个外部 agent 促成、谁在卡片上点的确认」，比只记 `user` 更有溯源价值：翻到这张歌单时能看出它是 WorkBuddy 或命令行递进来的，而不是用户在音乐区自己建的。
+- **不要在以后把它当成不一致去“修”**：不要给 `present_songs` 的点击改记 `user`（会丢掉外部来源），也不要给 `show_songs` 的点击改记会话 id（它是用户的操作，且与隐藏记录一致）。两种记法各回答一个问题；用户自己的操作仍是 `user`。
+
 ## 代码地图
 
 | 职责 | 文件 | 关键符号 |
@@ -138,6 +152,7 @@ flowchart LR
 - **指纹而不是全文**：每条请求都存系统提示与清单全文会成倍膨胀；哈希足以回答“和别的请求相同吗”，要全文对照对应版本即可（H1e）。
 - **`request` 只在回合第一条记录上全量写**，后续只记 `toolChoice`：节省空间，同一回合内系统提示与清单不变。
 - **界面动作写成会话里的隐藏用户记录**（dsh action-cards：用户的每次选择都被记录）：模型据此知道现状；没选“撤销时直接改旧结果”，那会改写已提交记录、破坏缓存前缀（D-43）。
+- **同是用户点卡片，`show_songs` 的行记 `user`、`present_songs` 的行记投卡来源（`mcp:<客户端名>` / `cli`）**：前者属于对话，点击是用户在该对话里的动作，与隐藏的 `card_action` 记录（规则 6 记 `user`）一致；后者没有对话，记投卡来源才能追溯是哪个外部 agent 递来的（见「从数据行追溯到对话」下的小节）。这是有意的区别，不要统一成一个值。
 - **失败尝试只记成功那次之前的**：重试用完仍失败没有助手记录，尝试不落库（错误本身已显示）——已知遗留。
 - 出处：D-33、D-41、D-43、D-44、R-43、R-45。
 

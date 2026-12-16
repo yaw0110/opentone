@@ -150,7 +150,7 @@ func TestMCPProtocol(t *testing.T) {
 		"play": true, "playback_control": true, "get_now_playing": true,
 		"install_plugin": true, "set_plugin_enabled": true, "uninstall_plugin": true,
 	}
-	if len(tools) != 16+len(write) {
+	if len(tools) != 17+len(write) {
 		t.Fatalf("tools %d", len(tools))
 	}
 	seen := map[string]bool{}
