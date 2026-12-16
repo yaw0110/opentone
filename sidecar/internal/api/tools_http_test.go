@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -19,11 +21,32 @@ import (
 	"github.com/yaw0110/opentone/sidecar/internal/model"
 )
 
+// newTestConfig writes config.toml inside dir with downloadDir = dir/downloads. A config
+// without downloadDir falls back to ~/Music/OpenTone (config.DefaultDownloadDir), which puts
+// fake test files in the user's real music library (D-49). An existing config.toml is kept
+// (restart tests reuse the dir) — downloadDir is only prepended if it lacks one.
+func newTestConfig(t *testing.T, dir string) string {
+	t.Helper()
+	path := filepath.Join(dir, "config.toml")
+	line := "downloadDir = " + strconv.Quote(filepath.Join(dir, "downloads")) + "\n"
+	raw, err := os.ReadFile(path)
+	if err == nil && strings.Contains(string(raw), "downloadDir") {
+		return path
+	}
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append([]byte(line), raw...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 // toolServer opens a server on dir (same dir = same config and db).
 func toolServer(t *testing.T, dir string) *Server {
 	t.Helper()
 	srv, err := New(Options{
-		Token: "t", Config: filepath.Join(dir, "config.toml"), DataDir: filepath.Join(dir, "data"),
+		Token: "t", Config: newTestConfig(t, dir), DataDir: filepath.Join(dir, "data"),
 		Registry: provider.NewRegistry(&provider.Fake{
 			IDVal: "qq", NameVal: "QQ",
 			SearchFn: func(string, int, int) ([]model.Song, bool, error) {

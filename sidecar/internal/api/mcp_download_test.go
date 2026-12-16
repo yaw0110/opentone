@@ -352,7 +352,7 @@ func TestMCPRetryDownload(t *testing.T) {
 	dir := t.TempDir()
 	srv, err := New(Options{
 		Token:   "t",
-		Config:  filepath.Join(dir, "config.toml"),
+		Config:  newTestConfig(t, dir),
 		DataDir: filepath.Join(dir, "data"),
 		Registry: provider.NewRegistry(&provider.Fake{
 			IDVal: "qq", NameVal: "QQ",
@@ -421,7 +421,7 @@ func TestMCPDownloadExists(t *testing.T) {
 	t.Setenv("HOME", dir)
 	setupUserDirs(t, dir)
 	srv, err := New(Options{
-		Token: "t", Config: filepath.Join(dir, "config.toml"), DataDir: filepath.Join(dir, "data"),
+		Token: "t", Config: newTestConfig(t, dir), DataDir: filepath.Join(dir, "data"),
 		Registry: provider.NewRegistry(&provider.Fake{
 			IDVal: "qq", NameVal: "QQ",
 			URLFn: func(*model.Song) (*provider.URLResult, error) {

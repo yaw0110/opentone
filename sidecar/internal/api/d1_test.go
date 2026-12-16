@@ -26,7 +26,7 @@ import (
 func d1Server(t *testing.T, fakes ...plat.Provider) *Server {
 	t.Helper()
 	dir := t.TempDir()
-	srv, err := New(Options{Token: "t", Config: filepath.Join(dir, "config.toml"), DataDir: filepath.Join(dir, "data"),
+	srv, err := New(Options{Token: "t", Config: newTestConfig(t, dir), DataDir: filepath.Join(dir, "data"),
 		Registry: plat.NewRegistry(fakes...)})
 	if err != nil {
 		t.Fatal(err)

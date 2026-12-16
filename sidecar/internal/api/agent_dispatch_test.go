@@ -29,7 +29,7 @@ func testAgentServer(t *testing.T) *Server {
 	dir := t.TempDir()
 	s, err := New(Options{
 		Token:    "t",
-		Config:   filepath.Join(dir, "config.toml"),
+		Config:   newTestConfig(t, dir),
 		DataDir:  filepath.Join(dir, "data"),
 		Registry: provider.NewRegistry(&provider.Fake{IDVal: "netease", NameVal: "网易云"}),
 	})
