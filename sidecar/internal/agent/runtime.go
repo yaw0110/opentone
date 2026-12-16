@@ -445,13 +445,7 @@ func songCount(args map[string]any) int {
 func (r *Runtime) toolDefs() []provider.ToolDef {
 	var out []provider.ToolDef
 	for _, t := range r.reg.Visible(tools.Caller{Source: tools.SourceApp}) {
-		params := map[string]any{}
-		for k, v := range t.Schema {
-			params[k] = v
-		}
-		if _, ok := params["properties"]; !ok {
-			params["properties"] = map[string]any{} // some vendors insist on it
-		}
+		params := tools.SchemaForModel(t)
 		out = append(out, provider.ToolDef{Name: t.Name, Description: t.Description, Parameters: params})
 	}
 	return out
@@ -930,7 +924,7 @@ func (r *Runtime) run(ctx context.Context, t *Turn, sessionID, text string, cfg 
 	}
 }
 
-// runtimeKey is the key the runtime gives an idempotent call the model did not key:
+// runtimeKey is the key the runtime gives an idempotent call of the conversation:
 // a truncation of session + call fingerprint. Signals only: it is not a secret.
 func runtimeKey(sessionID, name string, args map[string]any) string {
 	raw, _ := json.Marshal(tools.WithoutIdempotencyKey(args))
@@ -1009,16 +1003,15 @@ func (r *Runtime) execCall(ctx context.Context, t *Turn, mode string, call provi
 		_, terr := r.reg.Invoke(ctx, caller, name, args) // unknown_tool, worded by the registry
 		return toolRecord(call, nil, terr, "none")
 	}
-	// Idempotency in the conversation (D-48). The model is told to carry the same
-	// idempotency_key when it repeats a call, so the window can skip a command it
-	// already ran. What it sends reaches the window untouched. When it sends none,
-	// the runtime supplies one: the session and a fingerprint of the call, so a
-	// window command that timed out is not published twice when the model tries it
-	// again. A call the model wants to make twice on purpose (play the same songs
-	// twice) carries its own key — the prompt says so — and then gets its own.
-	if key, terr := tools.IdempotencyKey(args); terr != nil {
-		return toolRecord(call, nil, terr, "none")
-	} else if key == "" && tool.Idempotent {
+	// Idempotency in the conversation (D-48). The runtime supplies the key rather
+	// than trusting one the model made up: a model that reuses a key across two
+	// different intents in one turn (two play calls) would silently get the first
+	// one's result for the second. The key is the session and a fingerprint of the
+	// call, so a window command that timed out is not published twice when the model
+	// tries it again, while a call made twice on purpose (play the same songs twice
+	// in two turns) is two operations: the first call's key was stored with its
+	// result and the window has since expired it.
+	if tool.Idempotent {
 		args["idempotency_key"] = runtimeKey(t.SessionID, name, args)
 	}
 	if !offered(mode, tool) {

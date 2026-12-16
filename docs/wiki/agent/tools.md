@@ -80,7 +80,7 @@ updated: 2026-12-17（B2 幂等键，D-48）
 - **窗口**：`dispatchToUI` 按 `(key, op, 参数哈希)` 去重（`mcp_command_key.go` 的 `command`）：同一条命令的第一个请求发 `command`，后到的等它回执、拿同一个结果，不会给窗口发第二条。已完成的命令在 `commandGrace`（= `KeyWindow`）内保留回答，所以「第一次 `ui_timeout`、用户之后才点、模型再试一次」也是同一次副作用。参数不同的两条命令（例如同一步里两次 `player.play`）各自下发，与以前一样。
 - **表格上限**：`tools.IdemMaxKeys` = 1024 个 key，过期条目在每次带 key 的调用时清（`purge`），满了按插入顺序丢最老的（`evict`）；窗口命令表同样上限 1024（`commandMax`）。只在内存里：重启后同一 key 视为没执行过。
 - **不带 key 与以前完全一样**：不记、不查、不重放（并发两条各下发一条命令）。
-- **应用内对话**：模型带的 key 原样下发；模型没带时运行时给改动的调用补一个 `conv-<会话 id>-<名字与参数摘要>`（`agent/runtime.go:runtimeKey`），所以窗口命令超时后模型再试一次不会给窗口发第二条。提示词（`agent/prompt_zh.md`）要求模型重试同一次操作带同一个 key、换操作换 key。
+- **应用内对话**：改动类调用的 key 一律由运行时给，`conv-<会话 id>-<名字与参数摘要>`（`agent/runtime.go:runtimeKey`）；给模型的工具清单里**没有** `idempotency_key`（`tools.SchemaForModel`），模型给的会被覆盖——同一个回合里两次同参数的调用因此是同一操作，不会被模型起的 key 串在一起。所以窗口命令超时后模型再试一次不会给窗口发第二条。「再播一遍」放在下一轮就是另一次操作（那一轮的 key 与结果已不在窗口里）。外部来源照常自己带 key。
 
 ### 错误
 
@@ -177,7 +177,7 @@ sequenceDiagram
 | 工具、风险、来源、`Shown` | `sidecar/internal/tools/tool.go` | `sidecar/internal/tools/tool.go:Tool`、`sidecar/internal/tools/tool.go:Shown`、`sidecar/internal/tools/tool.go:Tool.Perm` |
 | 注册表、校验、调用 | `sidecar/internal/tools/registry.go` | `sidecar/internal/tools/registry.go:Registry.Register`、`sidecar/internal/tools/registry.go:Registry.Visible`、`sidecar/internal/tools/registry.go:Validate` |
 | 幂等键：记结果与重放 | `sidecar/internal/tools/idem.go` | `sidecar/internal/tools/idem.go:Replays`、`sidecar/internal/tools/idem.go:Replays.Do`、`sidecar/internal/tools/idem.go:WithReplayKey` |
-| 幂等键：schema 与校验 | `sidecar/internal/tools/tool.go` | `sidecar/internal/tools/tool.go:Tool.Idempotent`、`sidecar/internal/tools/tool.go:IdemKeyDescription`、`sidecar/internal/tools/tool.go:IdempotencyKey` |
+| 幂等键：schema 与校验 | `sidecar/internal/tools/tool.go` | `sidecar/internal/tools/tool.go:Tool.Idempotent`、`sidecar/internal/tools/tool.go:IdemKeyDescription`、`sidecar/internal/tools/tool.go:IdempotencyKey`、`sidecar/internal/tools/tool.go:SchemaForModel` |
 | 窗口命令按 key 去重 | `sidecar/internal/api/mcp_command_key.go` | `sidecar/internal/api/mcp_command_key.go:commandKey`、`sidecar/internal/api/mcp_command_key.go:commandJoin` |
 | 关卡 | `sidecar/internal/tools/policy.go` | `sidecar/internal/tools/policy.go:Decide`、`sidecar/internal/tools/policy.go:State` |
 | 错误码 | `sidecar/internal/tools/errors.go` | `sidecar/internal/tools/errors.go:CodeUITimeout`、`sidecar/internal/tools/errors.go:CodeRefExpired` |
@@ -210,7 +210,7 @@ sequenceDiagram
 - **外部 agent 呈现出独立的 `present_songs` 而不是放开 `show_songs`**：`show_songs` 的结果与卡片状态属于对话（落库、notes、`user` 记名）；外部来源没有对话也不该读写它。另开一个只给 mcp / cli 的呈现工具，窗口复用同款卡片，`session` 永远不随它下发，边界落在类型与来源限制上（R-51）。
 - **读历史会话代替记忆表**：不建变更表、记忆表；跨会话追溯靠让 AI 读会话（借鉴 pi 的会话文件做法）。
 - **ui_timeout 沿用旧码、补提示**：已发布的码不改名（D-39）。
-- **幂等键是可选入参，不是新错误码、不是窗口侧去重**：客户端已经有重试（会自动重发）而 sidecar 不知道哪两次是同一次操作，唯一能对上的就是调用方给的 key。放在工具层（注册表统一加 schema、统一记结果），窗口命令另按（key, op, 参数）去重，是因为最需要保护的正是「指令已发出、还没回执」的那一段。不带 key 时一个字节都不变，应用内对话由运行时补 key，现有调用方不用改（D-48）。
+- **幂等键是可选入参，不是新错误码**：客户端已经有重试（会自动重发）而 sidecar 不知道哪两次是同一次操作，唯一能对上的就是调用方给的 key。放在工具层（注册表统一加 schema、统一记结果），窗口命令另按（key, op, 参数）去重，是因为最需要保护的正是「指令已发出、还没回执」的那一段。不带 key 时一个字节都不变，应用内对话由运行时补 key，现有调用方不用改（D-48）。
 - 出处：D-31、D-32、D-39、D-43、D-48、R-37、R-38、R-39、R-41、R-45。
 
 ## 改动时注意

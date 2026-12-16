@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yaw0110/opentone/sidecar/internal/agent/provider"
 	"github.com/yaw0110/opentone/sidecar/internal/tools"
 )
 
@@ -475,16 +476,25 @@ func TestIdempotencyDownloadSameKeyQueuesOnce(t *testing.T) {
 	}
 }
 
-// The in-app conversation (D-48). What the model sends reaches the window; what it
-// leaves out the runtime fills in, so a window command that timed out is not
-// published again when the model tries the same call again.
-func TestIdempotencyAppKeyReachesWindow(t *testing.T) {
+// The in-app conversation (D-48). The runtime keys every changing call itself: the
+// session plus a fingerprint of the call, whatever the model sent. A model-chosen
+// key must not be what decides, or two different intents under one key would share
+// one result.
+func TestIdempotencyAppKeyIsTheRuntime(t *testing.T) {
 	e := newAgentEnv(t, "auto")
 	win := e.openWindow(t)
 	sid := e.newSession(t)
 	e.model.steps = []step{
 		modelCalls("create_playlist", fixed(`{"name":"深夜","idempotency_key":"model-1"}`)),
 		say("建好了"),
+		// Two calls with the same arguments in one turn: one operation, one command.
+		func(context.Context, provider.Request, func(string)) (*provider.Response, error) {
+			return &provider.Response{FinishReason: "tool_calls", ToolCalls: []provider.ToolCall{
+				{ID: "c1", Type: "function", Function: provider.FunctionCall{Name: "create_playlist", Arguments: `{"name":"同名"}`}},
+				{ID: "c2", Type: "function", Function: provider.FunctionCall{Name: "create_playlist", Arguments: `{"name":"同名"}`}},
+			}}, nil
+		},
+		say("又建好了"),
 	}
 	e.send(t, sid, "建个歌单", nil)
 	cmds := win.ops()
@@ -492,8 +502,29 @@ func TestIdempotencyAppKeyReachesWindow(t *testing.T) {
 		t.Fatalf("cmds %v", cmds)
 	}
 	key, _ := cmds[0].Keys["idempotency_key"].(string)
-	if key != "model-1" {
-		t.Fatalf("the model's key did not reach the window: %q", key)
+	if !strings.HasPrefix(key, "conv-"+sid+"-") || strings.Contains(key, "model-1") {
+		t.Fatalf("the window got a key that is not the runtime's: %q", key)
+	}
+	e.send(t, sid, "再建一次同名的", nil)
+	if n := len(win.ops()); n != 2 {
+		t.Fatalf("a repeated call sent a second command: %d commands in all", n)
+	}
+}
+
+// The model sees no idempotency_key: the runtime decides it.
+func TestIdempotencyAppSchemaHasNoKey(t *testing.T) {
+	e := newAgentEnv(t, "auto")
+	e.model.steps = []step{say("好")}
+	e.send(t, e.newSession(t), "你好", nil)
+	reqs := e.model.requests()
+	if len(reqs) == 0 {
+		t.Fatal("no request")
+	}
+	for _, def := range reqs[0].Tools {
+		props, _ := def.Parameters["properties"].(map[string]any)
+		if _, has := props["idempotency_key"]; has {
+			t.Fatalf("%s offers idempotency_key to the model", def.Name)
+		}
 	}
 }
 

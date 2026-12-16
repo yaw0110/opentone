@@ -177,6 +177,6 @@ sequenceDiagram
 - 窗口命令的 `op` 超时必须小于 `mcpbridge.HTTPTimeout`（100 秒）；新增需要用户确认的 op 时一并检查。
 - 给应用独有的工具设 `Sources`，外部来源的清单与数量就不会变；契约快照里只有 `sidecar/internal/api/testdata/contract/tools_list_app.golden`（应用内清单）随之变化，别的 `tools_*` 快照出现 diff 说明改到了外部来源能看到的东西。
 - 新增工具后外部 agent 的数量断言：`TestMCPProtocol`、`TestToolsListVisibility`。
-- 幂等键有测试：`sidecar/internal/tools/idem_test.go`（同 key 只跑一次、不同 key、过期、非法 key、并发、失败也算第一次结果）、`sidecar/internal/api/idempotency_test.go`（走 `/mcp` 到窗口回执的整条路、超时后重试用同一 key 不再下发命令、应用内对话带 / 补 key）；e2e `scripts/e2e/suites/idem.mjs`（真 stdio 桥：同 key 两次，库里只有一个歌单）。
+- 幂等键有测试：`sidecar/internal/tools/idem_test.go`（同 key 只跑一次、不同 key、过期、非法 key、并发、失败也算第一次结果、运行中的首次调用跨过窗口）、`sidecar/internal/api/idempotency_test.go`（走 `/mcp` 到窗口回执的整条路、超时后重试用同一 key 不再下发命令、用户越过窗口才点、应用内对话自己给 key 且清单里没有这个参数）；e2e `scripts/e2e/suites/idem.mjs`（真 stdio 桥：同 key 两次，库里只有一个歌单）。
 - 改了 `initialize` 返回的版本，要同时改发版四处版本号（`CLAUDE.md`「发 Release」）。
 - `mcp --install` 会写用户主目录下的客户端配置；测试一律用 `--config-path` 或临时 `HOME`，不要碰真实的 `~/.workbuddy/mcp.json`。

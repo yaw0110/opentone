@@ -188,22 +188,55 @@ func idemKeyProp() map[string]any {
 }
 
 // addIdemKey puts the optional idempotency_key in an idempotent tool's schema.
+// The properties map is copied first: tools may share one (inspect_plugin and
+// install_plugin do), and only the idempotent owner may grow its schema.
 func (t *Tool) addIdemKey() {
 	if !t.Idempotent || t.Schema == nil {
 		return
 	}
-	props, ok := t.Schema["properties"].(map[string]any)
-	if !ok {
-		if t.Schema["properties"] != nil {
-			return // a malformed schema is Register's business
-		}
-		props = map[string]any{}
-		t.Schema["properties"] = props
+	props, _ := t.Schema["properties"].(map[string]any)
+	if t.Schema["properties"] != nil && props == nil {
+		return // a malformed schema is Register's business
 	}
-	if _, has := props[idemKeyArg]; !has {
-		props[idemKeyArg] = idemKeyProp()
+	if _, has := props[idemKeyArg]; has {
+		return
 	}
+	grown := make(map[string]any, len(props)+1)
+	for k, v := range props {
+		grown[k] = v
+	}
+	grown[idemKeyArg] = idemKeyProp()
+	t.Schema["properties"] = grown
 }
+
+// SchemaForModel is the schema a model is offered: a copy, because the request
+// encoder may touch it, and for an idempotent tool one without idempotency_key —
+// the in-app conversation keys its own calls. External callers get the registry's
+// itself and keep the key.
+func SchemaForModel(t Tool) map[string]any {
+	params := make(map[string]any, len(t.Schema)+1)
+	for k, v := range t.Schema {
+		params[k] = v
+	}
+	props, _ := params["properties"].(map[string]any)
+	if t.Idempotent && props != nil {
+		without := make(map[string]any, len(props))
+		for k, v := range props {
+			if k != idemKeyArg {
+				without[k] = v
+			}
+		}
+		props = without
+	}
+	if props == nil {
+		props = map[string]any{} // some vendors insist on it
+	}
+	params["properties"] = props
+	return params
+}
+
+// IdempotencyKeyArg is the argument name of an idempotent tool's key.
+const IdempotencyKeyArg = idemKeyArg
 
 // IdempotencyKey is the key an idempotent tool recognizes, checked, for a caller
 // that runs a tool itself (the in-app agent runtime runs approval between the

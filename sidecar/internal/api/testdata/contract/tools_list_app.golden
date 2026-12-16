@@ -677,11 +677,6 @@ content-type: application/json; charset=utf-8
             "description": "插件的完整 JS 源码（含 // ==OpenTonePlugin== 注释头）。与 url 二选一",
             "type": "string"
           },
-          "idempotency_key": {
-            "description": "可选。重试同一次操作请带同一个 key（例如窗口确认超时 ui_timeout、连接中断后重发）：10 分钟内重复调用不会再次执行，直接返回第一次的结果并标明 replayed: true。不同操作必须用不同的 key，否则会拿到上一个操作的结果。1~64 个可见 ASCII 字符（0x21-0x7E，不含空格）。",
-            "maxLength": 64,
-            "type": "string"
-          },
           "url": {
             "description": "插件文件的 https 链接。与 code 二选一",
             "type": "string"
