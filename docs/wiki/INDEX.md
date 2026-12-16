@@ -80,3 +80,4 @@ updated: 2026-12-16
 | 手机 / Android 界面 | platform/phone-shell.md |
 | 发版 | platform/build-release.md、`CLAUDE.md`「发 Release」 |
 | 写或跑浏览器测试 | platform/testing.md |
+| 外部客户端一键接入（Claude Desktop / Cursor / WorkBuddy） | agent/mcp-cli.md（「一键接入」一节）、business/settings-data.md |

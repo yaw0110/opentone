@@ -200,21 +200,88 @@ await T("A09", "设置：MCP 开关与接入配置 / 命令行与 WorkBuddy 页�
     }
     return await p.locator(".mcp-msg").first().innerText().catch(() => "");
   };
-  const writeBtn = p.getByRole("button", { name: "写入 ~/.workbuddy/mcp.json" });
-  await writeBtn.click();
-  const okMsg = await waitMsg(/已新建|已写入|已更新/);
-  check(/已新建|已写入|已更新/.test(okMsg), "点写入后应出现成功提示：" + okMsg);
+  // O1e: 一键接入先弹确认框（同一条里说明总开关会一并打开；下载仍关），取消则什么都没写
+  const writeBtn = p.getByRole("button", { name: /一键接入|重新接入/ });
+  const dlg = p.getByRole("dialog", { name: /接入 WorkBuddy/ });
+  // 确认框退场有过渡动画；等它真的从 DOM 消失，否则下一次点击会落在退场中的遮罩上（被吞掉）
+  const waitGone = async (loc) => {
+    for (let i = 0; i < 40 && (await loc.count()) > 0; i++) await p.waitForTimeout(50);
+  };
+  await writeBtn.click(); await p.waitForTimeout(400);
+  check(await dlg.isVisible().catch(() => false), "点一键接入应先弹确认框");
+  const dlgText = await dlg.innerText().catch(() => "");
+  check(dlgText.includes("接入后，WorkBuddy 可以搜索、播放和改歌单；不能下载"), "确认框应写明能做什么、不能下载：" + dlgText.replace(/\n/g, " ").slice(0, 160));
+  check(dlgText.includes("保持关闭"), "下载权限关着时确认框应写明保持关闭：" + dlgText.replace(/\n/g, " ").slice(0, 200));
+  check(dlgText.includes("保留其它条目与设置"), "确认框应说明保留其它条目与设置：" + dlgText.replace(/\n/g, " ").slice(0, 200));
+  await shot("mcp-setup-confirm");
   check(HOME_DIR.length > 0, "run.sh 应给这套环境传隔离 HOME（OT_HOME）");
   const mcpFile = HOME_DIR ? path.join(HOME_DIR, ".workbuddy", "mcp.json") : "";
+  await dlg.getByRole("button", { name: "取消" }).click(); await waitGone(dlg);
+  check(!fs.existsSync(mcpFile), "取消确认框后不应写任何文件：" + mcpFile);
+  await writeBtn.click(); await p.waitForTimeout(400);
+  await dlg.getByRole("button", { name: /接入/ }).click();
+  const okMsg = await waitMsg(/已新建|已写入|已更新/);
+  check(/已新建|已写入|已更新/.test(okMsg), "点确认后应出现成功提示：" + okMsg);
+  check(okMsg.includes("在 WorkBuddy 里重新连接这个 MCP 服务"), "成功后应提示在该客户端重连：" + okMsg);
   let saved = null;
   try { saved = JSON.parse(fs.readFileSync(mcpFile, "utf8")); } catch { saved = null; }
   const entry = saved && saved.mcpServers && saved.mcpServers.opentone;
   check(!!entry && typeof entry.command === "string" && entry.command.length > 0, "隔离 HOME 下应写出 mcp.json 里的 opentone.command：" + mcpFile);
   check(!!entry && Array.isArray(entry.args) && entry.args[0] === "mcp", "写出的 args 应以 mcp 开头：" + JSON.stringify(entry && entry.args));
   await shot("mcp-workbuddy-written");
-  await writeBtn.click();
+  // 再点一次：确认框 → 内容已是最新；总开关已开，这次确认框不再说会打开开关
+  await waitGone(dlg);
+  await writeBtn.click(); await p.waitForTimeout(400);
+  const againText = await dlg.innerText().catch(() => "");
+  check(againText.includes("已开启，保持不动"), "总开关已开时确认框应写明保持不动：" + againText.replace(/\n/g, " ").slice(0, 160));
+  check(!againText.includes("外部 agent 总开关现在是关的"), "总开关已开时确认框不应再说会打开：" + againText.replace(/\n/g, " ").slice(0, 160));
+  await dlg.getByRole("button", { name: /接入/ }).click();
   const againMsg = await waitMsg(/内容已是最新/);
   check(againMsg.includes("内容已是最新"), "再点一次应提示幂等（内容已是最新）：" + againMsg);
+  await waitGone(dlg);
+  // Claude Desktop：隔离 HOME 里预置一份带别的条目的配置，一键接入后原条目保留、总开关与下载权限不变
+  const claudeDir = HOME_DIR ? path.join(HOME_DIR, "Library", "Application Support", "Claude") : "";
+  const claudeFile = claudeDir ? path.join(claudeDir, "claude_desktop_config.json") : "";
+  if (claudeDir) {
+    fs.mkdirSync(claudeDir, { recursive: true });
+    fs.writeFileSync(claudeFile, JSON.stringify({ mcpServers: { team: { command: "/usr/bin/keep-me", args: [] } }, globalShortcut: "Cmd+Shift+Space" }, null, 2) + "\n");
+  }
+  // 同一哈希路由的 goto 不一定重新挂载：先回别的页再进来，让设置页重新拉 /api/mcp/clients
+  await p.goto(URL0 + "#/search"); await p.waitForTimeout(500);
+  await p.goto(URL0 + "#/settings");
+  // 刷新后等设置页把总开关读回来：关着时整个页签区是 v-if 不渲染的
+  await tabs.first().waitFor({ timeout: 15000 }).catch(() => {});
+  await p.waitForTimeout(800);
+  const cd = tabs.filter({ hasText: "Claude Desktop" });
+  await cd.click(); await p.waitForTimeout(500);
+  // /api/mcp/clients 是异步的：等这一行出现再断言
+  const cdLine = main().locator(".mcp-state").first();
+  await cdLine.waitFor({ timeout: 8000 }).catch(() => {});
+  const cdText = await main().innerText();
+  check(cdText.includes("已找到 Claude Desktop"), "已装（目录存在）时应提示已找到：" + cdText.slice(0, 200));
+  await p.getByRole("button", { name: /一键接入/ }).click(); await p.waitForTimeout(400);
+  const cdDlg = p.getByRole("dialog", { name: /接入 Claude Desktop/ });
+  check(await cdDlg.isVisible().catch(() => false), "Claude Desktop 一键接入应弹确认框");
+  const cdDlgText = await cdDlg.innerText().catch(() => "");
+  await shot("mcp-setup-claude");
+  await cdDlg.getByRole("button", { name: /接入/ }).click();
+  await waitGone(cdDlg);
+  const cdMsg = await waitMsg(/已写入|已新建|已更新/);
+  check(/已写入|已新建|已更新/.test(cdMsg), "Claude Desktop 接入应成功：" + cdMsg);
+  check(cdMsg.includes("重启 Claude Desktop"), "Claude Desktop 只在启动时读配置，成功提示应要求重启它：" + cdMsg);
+  check(cdDlgText.includes("不能下载"), "下载权限关着时确认框应写不能下载：" + cdDlgText.replace(/\n/g, " ").slice(0, 160));
+  let cdSaved = null;
+  try { cdSaved = JSON.parse(fs.readFileSync(claudeFile, "utf8")); } catch { cdSaved = null; }
+  check(!!cdSaved && !!cdSaved.mcpServers && !!cdSaved.mcpServers.team, "接入 Claude Desktop 后别的条目应原样保留：" + JSON.stringify(cdSaved && cdSaved.mcpServers));
+  check(!!cdSaved && cdSaved.globalShortcut === "Cmd+Shift+Space", "接入后顶层其它字段应保留");
+  check(!!cdSaved && !!cdSaved.mcpServers && !!cdSaved.mcpServers.opentone, "应写出 mcpServers.opentone：" + claudeFile);
+  const mc = await api("/api/config");
+  check(!!mc && !!mc.mcp && mc.mcp.enabled === true, "一键接入后外部 agent 总开关应为开：" + JSON.stringify(mc && mc.mcp));
+  check(!!mc && !!mc.mcp && mc.mcp.allowDownload === false, "一键接入不应打开下载权限：" + JSON.stringify(mc && mc.mcp));
+  const clients = await api("/api/mcp/clients");
+  const cdState = clients && Array.isArray(clients.clients) && clients.clients.find((c) => c.id === "claude-desktop");
+  check(!!cdState && cdState.installed === true && cdState.written === true, "/api/mcp/clients 应报告 Claude Desktop 已装且已写入：" + JSON.stringify(cdState));
+  // 关掉总开关（上一段确认框都已退场）：总开关关掉后页签应隐藏
   await sw.uncheck({ force: true }); await p.waitForTimeout(1000);
   check(!(await tabs.first().isVisible().catch(() => false)), "关闭后页签应隐藏");
 });
@@ -347,7 +414,9 @@ await T("A14", "外部 agent（mcp）用 present_songs 把清单卡投到窗口�
   await p.getByRole("radio", { name: "App", exact: true }).waitFor({ timeout: 8000 });
   await setMode(p, "App");
   const title = PL + "-外部卡";
-  const before = +sql(`SELECT count(*) FROM playlists WHERE name='${title}' AND deleted_at IS NULL`);
+  // 外部卡片的「存为歌单」用固定名（CARD_PLAYLIST_NAME），不拿模型给的标题当歌单名
+  const PL_NAME = "推荐歌曲";
+  const before = +sql(`SELECT count(*) FROM playlists WHERE name='${PL_NAME}' AND deleted_at IS NULL`);
   const pr = await mcp("tools/call", {
     name: "present_songs",
     arguments: { song_refs: refs, title, note: "外部大脑挑的两首", actions: [{ kind: "download" }] },
@@ -359,7 +428,9 @@ await T("A14", "外部 agent（mcp）用 present_songs 把清单卡投到窗口�
   const text = await card.innerText().catch(() => "");
   check(text.includes("外部大脑挑的两首") && /2\s*首/.test(text), "卡片应显示标题、理由与首数：" + text.slice(0, 120).replace(/\n/g, " "));
   check(await p.getByText("来自 外部 agent · WorkBuddy").isVisible().catch(() => false), "卡片应写出来自哪个外部客户端");
-  check(await card.getByRole("button", { name: "播放全部" }).isVisible(), "卡片有播放全部按钮");
+  // 44dcc98 起卡片的内置按钮与模型的建议合成一排、同一动作只留一个：这张卡已有建议的播放（「播放这些歌」），
+  // 就不再补「播放全部」。断言改成「有一个播放按钮」，不再钉具体文案。
+  check(await card.getByRole("button", { name: /播放这些歌|播放全部/ }).isVisible(), "卡片有播放按钮");
   check(await card.getByRole("button", { name: "存为歌单" }).isVisible(), "卡片有存为歌单按钮");
   check(await card.getByRole("button", { name: "下载这些歌" }).isVisible(), "卡片有外部 agent 建议的下载按钮");
   await shot("present-card");
@@ -370,13 +441,13 @@ await T("A14", "外部 agent（mcp）用 present_songs 把清单卡投到窗口�
   // 音乐库按操作串行写库：轮询等歌单与 2 首歌真的落库，不睡固定时长
   let row = "", plId = "", by = "", n = 0;
   for (let i = 0; i < 50; i++) {
-    row = sql(`SELECT id, name, created_by FROM playlists WHERE name='${title}' AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1`);
+    row = sql(`SELECT id, name, created_by FROM playlists WHERE name='${PL_NAME}' AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1`);
     [plId, , by] = row ? row.split("|") : [];
     n = plId ? +(sql(`SELECT count(*) FROM playlist_songs WHERE playlist_id='${plId}' AND deleted_at IS NULL`) || 0) : 0;
     if (row && n === 2) break;
     await sleep(100);
   }
-  check(!!plId && before + 1 === +sql(`SELECT count(*) FROM playlists WHERE name='${title}' AND deleted_at IS NULL`), `应新建歌单（${row}）`);
+  check(!!plId && before + 1 === +sql(`SELECT count(*) FROM playlists WHERE name='${PL_NAME}' AND deleted_at IS NULL`), `应新建歌单（${row}）`);
   check(by === "mcp:WorkBuddy", `歌单 created_by 应为 mcp:WorkBuddy（${by}）`);
   check(n === 2, `歌单里应有 2 首歌，实际 ${n}`);
   check(await p.locator(".agent .thread").count() === 0, "呈现不碰会话：没有打开任何对话");

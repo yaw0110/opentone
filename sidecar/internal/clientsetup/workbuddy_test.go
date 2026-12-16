@@ -10,6 +10,11 @@ import (
 	"testing"
 )
 
+func wbClient() Client {
+	c, _ := Lookup(WorkBuddy)
+	return c
+}
+
 func readJSON(t *testing.T, path string) map[string]any {
 	t.Helper()
 	raw, err := os.ReadFile(path)
@@ -56,7 +61,7 @@ func TestInstallKeepsOtherEntries(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res, err := InstallWorkBuddy("/Applications/OpenTone.app/Contents/MacOS/opentone-sidecar", []string{"mcp"}, path)
+	res, err := wbClient().Install("/Applications/OpenTone.app/Contents/MacOS/opentone-sidecar", []string{"mcp"}, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +116,7 @@ func TestInstallMergesIntoExistingEntry(t *testing.T) {
 	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	res, err := InstallWorkBuddy("/Applications/OpenTone.app/Contents/MacOS/opentone-sidecar", []string{"mcp", "--config", "/tmp/c.toml"}, path)
+	res, err := wbClient().Install("/Applications/OpenTone.app/Contents/MacOS/opentone-sidecar", []string{"mcp", "--config", "/tmp/c.toml"}, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +151,7 @@ func TestInstallDoesNotReportDisabledWhenEnabled(t *testing.T) {
 	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	res, err := InstallWorkBuddy("/bin/opentone-sidecar", []string{"mcp"}, path)
+	res, err := wbClient().Install("/bin/opentone-sidecar", []string{"mcp"}, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +179,7 @@ func TestInstallUnchangedOnlyComparesCommandAndArgs(t *testing.T) {
 	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	res, err := InstallWorkBuddy("/bin/opentone-sidecar", []string{"mcp"}, path)
+	res, err := wbClient().Install("/bin/opentone-sidecar", []string{"mcp"}, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +208,7 @@ func TestInstallUnchangedOnlyComparesCommandAndArgs(t *testing.T) {
 	if err := os.WriteFile(path, []byte(diffArgs), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	res, err = InstallWorkBuddy("/bin/opentone-sidecar", []string{"mcp"}, path)
+	res, err = wbClient().Install("/bin/opentone-sidecar", []string{"mcp"}, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +235,7 @@ func TestInstallIsIdempotent(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"mcpServers":{"rhino":{"command":"rhino"},"opentone":{"command":"old","args":[]}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	first, err := InstallWorkBuddy("/bin/opentone-sidecar", []string{"mcp"}, path)
+	first, err := wbClient().Install("/bin/opentone-sidecar", []string{"mcp"}, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +249,7 @@ func TestInstallIsIdempotent(t *testing.T) {
 	if n := len(backups(t, path)); n != 1 {
 		t.Fatalf("backups after first run %d", n)
 	}
-	second, err := InstallWorkBuddy("/bin/opentone-sidecar", []string{"mcp"}, path)
+	second, err := wbClient().Install("/bin/opentone-sidecar", []string{"mcp"}, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +278,7 @@ func TestInstallCreatesBackup(t *testing.T) {
 	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	res, err := InstallWorkBuddy("/bin/opentone-sidecar", []string{"mcp"}, path)
+	res, err := wbClient().Install("/bin/opentone-sidecar", []string{"mcp"}, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +311,7 @@ func TestInstallCreatesBackup(t *testing.T) {
 func TestInstallCreatesMissingFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "nested", ".workbuddy", "mcp.json")
-	res, err := InstallWorkBuddy("/bin/opentone-sidecar", []string{"mcp", "--config", "/tmp/a b/config.toml"}, path)
+	res, err := wbClient().Install("/bin/opentone-sidecar", []string{"mcp", "--config", "/tmp/a b/config.toml"}, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,7 +360,7 @@ func TestUninstallKeepsOtherEntries(t *testing.T) {
 	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	res, err := UninstallWorkBuddy(path)
+	res, err := wbClient().Uninstall(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +385,7 @@ func TestUninstallKeepsOtherEntries(t *testing.T) {
 	if string(raw) != original {
 		t.Fatalf("backup content:\n%s", raw)
 	}
-	again, err := UninstallWorkBuddy(path)
+	again, err := wbClient().Uninstall(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -390,7 +395,7 @@ func TestUninstallKeepsOtherEntries(t *testing.T) {
 	if n := len(backups(t, path)); n != 1 {
 		t.Fatalf("backups %d", n)
 	}
-	missing, err := UninstallWorkBuddy(filepath.Join(dir, "nope.json"))
+	missing, err := wbClient().Uninstall(filepath.Join(dir, "nope.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -405,12 +410,13 @@ func TestInstallRejectsBrokenJSON(t *testing.T) {
 		{"bad-json", `{"mcpServers":`},
 		{"array-top", `[]`},
 		{"bad-servers", `{"mcpServers":[]}`},
+		{"truncated", `{"mcpServers":{}} x`},
 	} {
 		path := filepath.Join(dir, tc.name+".json")
 		if err := os.WriteFile(path, []byte(tc.body), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := InstallWorkBuddy("/bin/opentone-sidecar", []string{"mcp"}, path); err == nil {
+		if _, err := wbClient().Install("/bin/opentone-sidecar", []string{"mcp"}, path); err == nil {
 			t.Fatalf("%s: expected error", tc.name)
 		}
 		raw, err := os.ReadFile(path)
@@ -427,7 +433,7 @@ func TestInstallRejectsBrokenJSON(t *testing.T) {
 }
 
 func TestSnippetAndPath(t *testing.T) {
-	snippet := WorkBuddySnippet("/Users/a/My Apps/opentone-sidecar", []string{"mcp", "--config", "/tmp/a b/config.toml"})
+	snippet := wbClient().Snippet("/Users/a/My Apps/opentone-sidecar", []string{"mcp", "--config", "/tmp/a b/config.toml"})
 	var parsed map[string]struct {
 		Command string   `json:"command"`
 		Args    []string `json:"args"`
@@ -440,9 +446,7 @@ func TestSnippetAndPath(t *testing.T) {
 		t.Fatalf("snippet %+v", got)
 	}
 
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
+	home := isolateConfigEnv(t)
 	path, err := WorkBuddyPath()
 	if err != nil {
 		t.Fatal(err)

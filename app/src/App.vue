@@ -11,6 +11,7 @@ import BrandMark from "./components/BrandMark.vue";
 import ConfirmBar from "./ui/ConfirmBar.vue";
 import PresentCard from "./components/PresentCard.vue";
 import PluginInstallDialog from "./ui/PluginInstallDialog.vue";
+import MCPSetupDialog from "./ui/MCPSetupDialog.vue";
 import AgentMode from "./components/agent/AgentMode.vue";
 import ModeSwitch from "./components/ModeSwitch.vue";
 import ToastStack from "./components/ToastStack.vue";
@@ -161,6 +162,7 @@ const menuDot = computed(() => downloads.active > 0 || sourceMap.remaining > 0);
     <PresentCard />
     <ConfirmBar />
     <PluginInstallDialog />
+    <MCPSetupDialog />
     <ToastStack class="toasts" />
   </div>
 </template>
