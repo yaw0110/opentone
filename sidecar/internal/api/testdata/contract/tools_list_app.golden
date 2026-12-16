@@ -464,7 +464,7 @@ content-type: application/json; charset=utf-8
       }
     },
     {
-      "description": "把歌曲加入 OpenTone 的下载队列。歌曲必须先搜索拿到 song_ref。一次超过 10 首会在 OpenTone 窗口里请你确认。一次最多 100 首。当前平台不能下载、又没有正式映射的歌不会下载。",
+      "description": "把歌曲加入 OpenTone 的下载队列。歌曲必须先搜索拿到 song_ref。一次超过 10 首会在 OpenTone 窗口里请用户确认。一次最多 100 首。当前平台不能下载、又没有正式映射的歌不会下载。",
       "name": "download_songs",
       "risk": "download",
       "schema": {

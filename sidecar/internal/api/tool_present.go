@@ -9,24 +9,52 @@ import (
 	"github.com/yaw0110/opentone/sidecar/internal/tools"
 )
 
-// present_songs: an outside agent (MCP / command line) puts a song list on the user's
-// OpenTone window as the same card show_songs draws. It only presents: the command carries
-// no session and the card never reads or writes a conversation. Its buttons do nothing
-// until the user clicks them, and the clicks keep the usual rules (downloads over 10 ask
-// first). Rows written by a click are credited to the outside caller (cmd.by).
-// The [mcp] switches still bound the suggested buttons: allowWrite removes the playlist and
-// playback ones, allowDownload removes download (see filterPresentActions).
+// present_songs: an outside agent (MCP / command line) shows a song list as the same card
+// show_songs draws. It only presents: the command carries no session and the card never reads
+// or writes a conversation. Its buttons do nothing until the user clicks them, and the clicks
+// keep the usual rules (downloads over 10 ask first). Rows written by a click are credited to
+// the outside caller (cmd.by). The [mcp] switches still bound the suggested buttons: allowWrite
+// removes the playlist and playback ones, allowDownload removes download (see
+// filterPresentActions).
+//
+// Where the card is drawn is the same capability fork as the result: a UI-capable host paints it
+// in its own conversation, everyone else gets it pushed to the OpenTone window. The description
+// therefore forks too (presentSongsDescription): told the window version, a model connected to a
+// UI host reads "窗口没打开时失败" and decides not to present at all — which is exactly what a
+// real WorkBuddy run did (plain text, no card). Only the wording forks; both branches call
+// toolPresentSongs and the [mcp] switches are decided per call, never by the description.
 func (s *Server) presentTools() []tools.Tool {
 	return []tools.Tool{
 		{Risk: tools.RiskRead, Name: "present_songs",
 			Sources: []tools.Source{tools.SourceMCP, tools.SourceCLI},
-			Description: "把选好的歌作为一张可播放的歌曲清单卡投到 OpenTone 窗口里给用户看（只在窗口里呈现，不读写任何会话）。" +
-				"用户在卡片上可以直接播放、存为歌单、加入队列、下载；这些按钮由用户点击才执行，点击前什么都不会发生。窗口没打开时失败。" +
-				"用户在设置里关掉的权限对应的建议按钮会被隐去（回执的 dropped_actions 列出）。" +
-				"凡是向用户推荐、筛选、列举具体歌曲，都用它让用户看到并点，不要只在文字里报歌名。一次最多 50 首，返回一句回执。",
-			Schema: showCardSchema(),
-			Call:   s.toolPresentSongs},
+			// The stored text is the non-UI one (the command line and every client without the UI
+			// extension show the card in the OpenTone window); tools/list swaps in the UI text for a
+			// UI-capable session (tools_http.go:setMCPUIDescriptions).
+			Description: presentSongsDescription(false),
+			Schema:      showCardSchema(),
+			Call:        s.toolPresentSongs},
 	}
+}
+
+// The first shared half: what the card is and what its buttons do. Both descriptions say it, so
+// neither client has to read the other's branch to know the card only presents.
+const presentSongsCommon = "用户在卡片上可以直接播放、存为歌单、加入队列、下载；这些按钮由用户点击才执行，点击前什么都不会发生。" +
+	"用户在设置里关掉的权限对应的建议按钮会被隐去（回执的 dropped_actions 列出）。"
+
+// presentSongsDescription is present_songs' description for one kind of client (ui = the session
+// declared the MCP Apps UI extension, so the card is painted in its own conversation).
+func presentSongsDescription(ui bool) string {
+	if ui {
+		return "把选好的歌作为一张可播放的歌曲清单卡展示给用户，卡片直接画在你和用户的当前对话里：" +
+			"用户就在这条对话里看到歌曲并点按钮，不需要 OpenTone 窗口开着，本工具在任何情况下都不会因为窗口而失败。" +
+			presentSongsCommon +
+			"凡是向用户推荐、筛选、列举具体歌曲，都用它，不要只用文字报歌名；回答正文只写挑选理由，不要再把歌名逐行写出来。" +
+			"一次回答可以调用多次（例如按风格、场景分组各调一次）。一次最多 50 首，返回一句回执。"
+	}
+	return "把选好的歌作为一张可播放的歌曲清单卡投到 OpenTone 窗口里给用户看（只在窗口里呈现，不读写任何会话）。" +
+		presentSongsCommon + "窗口没打开时失败。" +
+		"凡是向用户推荐、筛选、列举具体歌曲，都用它让用户看到并点，不要只用文字报歌名；回答正文只写挑选理由，不要再把歌名逐行写出来。" +
+		"一次回答可以调用多次（例如按风格、场景分组各调一次）。一次最多 50 首，返回一句回执。"
 }
 
 // presentActionLabel names a dropped suggestion in the receipt's Chinese message.

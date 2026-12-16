@@ -195,6 +195,16 @@ func (s *Server) handleAgentAck(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// windowConfirmation describes how the interface confirms in the OpenTone window — which is the
+// truth for every client except a UI-capable one, whose card runs the same tools from its own
+// conversation. Said only to non-UI clients (tools_http.go:setMCPUIDescriptions): told "在 OpenTone
+// 窗口里确认" a model talking to a card host reads a reason for the call to fail.
+const (
+	windowConfirmation = "会在 OpenTone 窗口里请用户确认"
+	// windowConfirmUI is what a UI-capable client reads instead (tools_http.go:uiDescription).
+	windowConfirmUI = "会先请用户确认"
+)
+
 func (s *Server) writeTools() []tools.Tool {
 	songRefs := refsProp("search_songs 等工具返回的 song_ref。必须先搜索，不要编造。")
 	pl := strProp("歌单 id，来自 list_my_playlists")
@@ -235,7 +245,7 @@ func (s *Server) writeTools() []tools.Tool {
 			}),
 			Call: s.toolRenamePlaylist},
 		{Risk: tools.RiskDestructive, Name: "delete_playlist",
-			Description: "删除歌单。会在 OpenTone 窗口里请用户确认，60 秒不操作视为拒绝。默认歌单不能删。playlist_id 来自 list_my_playlists。",
+			Description: "删除歌单。" + windowConfirmation + "，60 秒不操作视为拒绝。默认歌单不能删。playlist_id 来自 list_my_playlists。",
 			Schema:      objSchema([]string{"playlist_id"}, map[string]any{"playlist_id": pl}),
 			Call:        s.toolDeletePlaylist},
 		{Risk: tools.RiskWrite, Name: "play",
