@@ -417,6 +417,9 @@ func TestMCPDownloadExists(t *testing.T) {
 	}))
 	t.Cleanup(up.Close)
 	dir := t.TempDir()
+	// The download directory comes from config.toml's default (~/Music/OpenTone): keep it in HOME.
+	t.Setenv("HOME", dir)
+	setupUserDirs(t, dir)
 	srv, err := New(Options{
 		Token: "t", Config: filepath.Join(dir, "config.toml"), DataDir: filepath.Join(dir, "data"),
 		Registry: provider.NewRegistry(&provider.Fake{

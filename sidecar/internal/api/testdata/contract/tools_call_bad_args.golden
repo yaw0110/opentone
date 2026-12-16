@@ -16,6 +16,10 @@ content-type: application/json; charset=utf-8
 {
   "error": {
     "code": "invalid_args",
+    "fix": {
+      "action": "wrong_value",
+      "param": "limit"
+    },
     "hint": "",
     "message": "limit 必须是整数"
   },

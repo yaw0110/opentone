@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -88,15 +89,27 @@ func TestInvokeValidation(t *testing.T) {
 			t.Fatalf("%v: %+v", tc.args, terr)
 		}
 	}
-	// Blank optional string counts as omitted; integral floats are integers; unknown keys ignored.
+	// Blank optional string counts as omitted; integral floats are integers.
 	res, terr := r.Invoke(ctx, app, "play", map[string]any{
-		"song_refs": []any{"s_a"}, "mode": "next", "limit": 10.0, "status": " ", "extra": 1,
+		"song_refs": []any{"s_a"}, "mode": "next", "limit": 10.0, "status": " ",
 	})
 	if terr != nil {
 		t.Fatal(terr)
 	}
 	if res.(map[string]any)["source"] != "app" {
 		t.Fatalf("caller not in ctx %v", res)
+	}
+	// B3: an unknown key is refused, not ignored, with the schema's names in the hint.
+	_, terr = r.Invoke(ctx, app, "play", map[string]any{
+		"song_refs": []any{"s_a"}, "mode": "next", "extra": 1,
+	})
+	if terr == nil || terr.Code != CodeInvalidArgs || terr.Message != "没有参数 extra" || !strings.Contains(terr.Hint, "song_refs") {
+		t.Fatalf("unknown key %+v", terr)
+	}
+	// The misspelling B3 was reported for: song_ids instead of song_refs.
+	_, terr = r.Invoke(ctx, app, "play", map[string]any{"song_ids": []any{"s_a"}, "mode": "next"})
+	if terr == nil || terr.Code != CodeInvalidArgs || terr.Fix == nil || terr.Fix.Param != "song_refs" {
+		t.Fatalf("misspelt %+v", terr)
 	}
 	if _, terr := r.Invoke(ctx, app, "missing", nil); terr == nil || terr.Code != CodeUnknownTool {
 		t.Fatalf("unknown %+v", terr)

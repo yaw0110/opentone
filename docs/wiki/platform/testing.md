@@ -17,12 +17,13 @@ code:
   - scripts/cache-bench.sh
   - scripts/d1-token-bench.sh
   - scripts/wiki-check.sh
+  - scripts/mcp-replay.sh
   - scripts/e2e/run.sh
   - scripts/e2e/README.md
   - scripts/e2e/fake/model.mjs
   - .github/workflows/ci.yml
 related: [00-overview.md, platform/api-conventions.md, platform/data-store.md, platform/build-release.md]
-updated: 2026-12-14
+updated: 2026-12-17
 ---
 
 # 测试体系
@@ -67,6 +68,10 @@ updated: 2026-12-14
 ### 契约快照
 
 `sidecar/internal/api/contract_test.go:TestContractSnapshots` + `sidecar/internal/api/testdata/contract/*.golden`（约 120 个）。机制、`-update` 与“diff 就是契约变更说明”见 [api-conventions.md](api-conventions.md)。加了接口、改了响应，必然要更新它。
+
+### 协议回放（`scripts/mcp-replay.sh`）
+
+MCP 这条路由浏览器 E2E 覆盖不到（它走 stdio 桥，不开端口）。`scripts/mcp-replay.sh` 起一个一次性 sidecar（临时 config / data / HOME，不联网），把 `opentone-sidecar mcp` 接进去，用一份写死的 JSON-RPC 顺序扮演客户端跑 `initialize → tools/list → tools/call（成功两次）→ tools/call（故意把 song_refs 写成 song_ids）→ tools/call（缺 query）→ 不存在的工具`，再直接向 `/mcp` 问五种协议版本的协商。它检查的是**外部客户端看到的东西**：每个工具都有 `outputSchema`、`structuredContent` 与文本是同一份 JSON、出错时 `isError` + 文本 + `_meta["opentone.io/error"]` 里的 `code` / `fix`、未知工具是 `-32602` 且带 `unknown_tool`。改了 MCP 的信封（`sidecar/internal/api/mcp.go`、`mcp_errors.go`、`version.go`）就跑一遍，约 30 秒（含 `go build`）。
 
 ### 守卫测试
 

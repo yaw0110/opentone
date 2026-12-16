@@ -89,11 +89,13 @@ func TestMCPProtocol(t *testing.T) {
 
 	enableMCP(t, h, token)
 
+	// B4: the five cases the handshake must get right (WorkBuddy sends 2025-11-25).
 	for _, tc := range []struct{ asked, want string }{
-		{"2025-06-18", "2025-06-18"},
 		{"2025-03-26", "2025-03-26"},
+		{"2025-06-18", "2025-06-18"},
 		{"2025-11-25", "2025-11-25"},
-		{"1999-01-01", "2025-11-25"},
+		{"2026-07-28", "2026-07-28"},
+		{"1999-01-01", "2026-07-28"},
 	} {
 		rr := postMCP(t, h, token, rpc("initialize", 1, map[string]any{
 			"protocolVersion": tc.asked,

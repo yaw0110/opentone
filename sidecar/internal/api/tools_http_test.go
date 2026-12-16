@@ -166,7 +166,9 @@ func TestToolsCall(t *testing.T) {
 		{"browser as cli", "http://localhost:1420", map[string]any{"name": "list_platforms", "source": "cli"}, 403, "source_denied", "浏览器里只能以 app 身份调用工具", ""},
 		{"no name", "", map[string]any{"source": "app"}, 400, "invalid_args", "缺少工具名 name", "先用 GET /api/tools 列出可用工具"},
 		{"unknown", "", map[string]any{"name": "nope", "source": "app"}, 200, "unknown_tool", "没有这个工具：nope", "先列出可用工具"},
+		// B3: the hint now names the schema's own parameter.
 		{"missing arg", "", map[string]any{"name": "search_songs", "source": "app", "arguments": map[string]any{}}, 200, "invalid_args", "缺少参数 query", "按工具说明补上再调用"},
+		{"misspelt arg", "", map[string]any{"name": "add_to_playlist", "source": "app", "arguments": map[string]any{"playlist_id": "p1", "song_ids": []any{"s_1"}}}, 200, "invalid_args", "缺少参数 song_refs", "按工具说明补上再调用"},
 		{"enum", "", map[string]any{"name": "playback_control", "source": "app", "arguments": map[string]any{"action": "stop"}}, 200, "invalid_args", "action 只能是 pause、resume、next 或 previous", ""},
 		{"cli while mcp off", "", map[string]any{"name": "get_lyrics", "source": "cli", "arguments": map[string]any{"song_ref": "s_zzzzzzzzzzzz"}}, 200, "permission_off", "已在设置里关闭外部 agent", "请在 OpenTone 设置里打开『外部 agent（MCP）』"},
 		{"ref expired app", "", map[string]any{"name": "get_lyrics", "source": "app", "arguments": map[string]any{"song_ref": "s_zzzzzzzzzzzz"}}, 200, "ref_expired", "song_ref 已失效", "请重新搜索"},

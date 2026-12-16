@@ -137,16 +137,18 @@ func (s *Server) mcpCall(ctx context.Context, params, id json.RawMessage) []byte
 	if p.Name == "" {
 		return rpcErrRaw(id, -32602, "missing tool name")
 	}
+	// A missing tool stays a protocol error (-32602) with its name in the text;
+	// error.data also carries the code (mcp_errors.go) so it need not be parsed.
 	if _, ok := s.toolReg.LookupFor(tools.SourceMCP, p.Name); !ok {
-		return rpcErrRaw(id, -32602, "unknown tool: "+p.Name)
+		return rpcToolError(id, -32602, "unknown tool: "+p.Name, tools.New(tools.CodeUnknownTool, "没有这个工具："+p.Name, "").WithFix(&tools.Fix{Action: tools.FixList}))
 	}
 	result, terr := s.toolReg.Invoke(ctx, tools.Caller{Source: tools.SourceMCP}, p.Name, p.Arguments)
 	if terr != nil {
-		return rpcToolError(id, terr.Text())
+		return mcpToolError(id, terr)
 	}
 	b, err := rpcResult(id, toolSuccess(tools.ForModel(result)))
 	if err != nil {
-		return rpcToolError(id, "结果编码失败")
+		return mcpToolError(id, tools.New(tools.CodeInternal, "结果编码失败", ""))
 	}
 	return b
 }
@@ -162,12 +164,14 @@ func toolSuccess(v any) map[string]any {
 	}
 }
 
-func rpcToolError(id json.RawMessage, msg string) []byte {
-	b, _ := rpcResult(id, map[string]any{
-		"content": []map[string]any{{"type": "text", "text": msg}},
-		"isError": true,
+// rpcToolError is a JSON-RPC error that also carries the stable tool code in
+// _meta (same key as mcpToolError), so "unknown tool" can be branched on too.
+func rpcToolError(id json.RawMessage, code int, msg string, terr *tools.ToolError) []byte {
+	errObj, _ := json.Marshal(map[string]any{
+		"code": code, "message": msg,
+		"data": map[string]any{mcpErrorMetaKey: map[string]any{"ok": false, "error": terr}},
 	})
-	return b
+	return rpcWrap(id, "error", errObj)
 }
 
 func rpcResult(id json.RawMessage, result any) ([]byte, error) {
