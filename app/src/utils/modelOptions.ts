@@ -119,9 +119,12 @@ export interface DetectedPick {
   };
 }
 
+/** The catalogue marks its local entries "（本机）"; inside 「本机有 …」 that would repeat. */
+const localName = (name: string) => name.replace(/[（(]本机[)）]$/, "");
+
 export function detectedPick(f: AgentDetected): DetectedPick {
   return {
-    title: `本机有 ${f.name}，${f.models.length} 个模型`,
+    title: `本机有 ${localName(f.name)}，${f.models.length} 个模型`,
     models: f.models,
     pick: (model?: string) => ({
       baseURL: f.baseURL,

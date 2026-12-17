@@ -122,6 +122,8 @@ function select(id: string, open = true) {
     manual.value = false;
   }
   if (id === "new" && !detect.value) void loadDetect();
+  // coming back to a draft: its models are only in the draft, the catalogue is asked again
+  if (preset.value && preset.value !== OTHER_CARD.id) void loadDetail(preset.value);
 }
 
 async function loadPresets() {
@@ -167,9 +169,11 @@ async function pickCard(c: ModelCard) {
 async function loadDetail(id: string) {
   try {
     detail.value = await getAgentPreset(id);
+    if (modelsFrom.value === "none" && catalog.value.length) modelsFrom.value = "catalog";
   } catch {
     detail.value = null;
   }
+  remember();
 }
 
 /** The real model list first, the catalogue second, typing last. */

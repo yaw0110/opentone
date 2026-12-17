@@ -973,7 +973,7 @@ export function activateAgentService(id: string) {
 /** One provider card of the model form: a template (address, key page, environment variable names), no models. */
 export interface AgentPreset {
   id: string;
-  name: string;
+  name?: string;
   api: string;
   env: string[];
   doc: string;
@@ -1025,7 +1025,6 @@ export function getAgentPreset(id: string) {
 export function detectAgentModels() {
   return get<AgentDetectResult>("/api/agent/detect");
 }
-
 
 export function listAgentSessions() {
   return get<{ sessions: AgentSession[] }>("/api/agent/sessions");

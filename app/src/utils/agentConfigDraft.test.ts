@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { clearModelDraft, forgetDraft, readModelDraft, rememberDraft, type ModelDraft } from "./agentConfigDraft";
+import { forgetDraft, readModelDraft, rememberDraft, type ModelDraft } from "./agentConfigDraft";
 import { emptyServiceForm } from "./agentConfigForm";
 
 /*
@@ -19,7 +19,7 @@ const draft = (patch: Partial<ModelDraft> = {}): ModelDraft => ({
 const EMPTY: ModelDraft = { form: emptyServiceForm(), preset: "", models: [], modelsFrom: "none", detect: null };
 
 describe("model form draft", () => {
-  afterEach(() => clearModelDraft());
+  afterEach(() => { forgetDraft("new"); forgetDraft("s1"); });
 
   it("is kept across an unmount and a mount", () => {
     rememberDraft("new", draft());
@@ -37,15 +37,10 @@ describe("model form draft", () => {
     expect(readModelDraft("new").form.apiKey).toBe("sk-typed");
   });
 
-  it("only a save (forgetDraft) or 清空 (clearModelDraft) drops it", () => {
+  it("only a save (forgetDraft) drops it", () => {
     rememberDraft("new", draft({ form: { ...draft().form, apiKey: "sk-1" } }));
     forgetDraft("new");
     expect(readModelDraft("new")).toEqual(EMPTY);
-    rememberDraft("new", draft());
-    rememberDraft("s1", draft());
-    expect(clearModelDraft()).toBe(2);
-    expect(readModelDraft("new")).toEqual(EMPTY);
-    expect(readModelDraft("s1")).toEqual(EMPTY);
   });
 
   it("carries the preset and the listed models", () => {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -182,5 +183,56 @@ func TestNoBackgroundPolling(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if after := atomic.LoadInt32(hits); after != n {
 		t.Fatalf("asked again without a call: %d -> %d", n, after)
+	}
+}
+
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// The two services are asked at the same time and each call gets its own Timeout, without binding a
+// port (the httptest versions above skip where the machine does not allow one).
+func TestDetectParallelAndTimeoutWithTransport(t *testing.T) {
+	old := Timeout
+	Timeout = 100 * time.Millisecond
+	t.Cleanup(func() { Timeout = old })
+	started := make(chan string, 2)
+	release := make(chan struct{})
+	d := New("")
+	d.HTTP = &http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
+		started <- r.URL.Port()
+		if r.URL.Port() == "11434" { // Ollama: never answers
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		}
+		select { // LM Studio: answers only once the other one was asked too
+		case <-release:
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{},
+			Body: io.NopCloser(strings.NewReader(`{"data":[{"id":"m"}]}`))}, nil
+	})}
+	done := make(chan *Result, 1)
+	go func() {
+		res, err := d.Detect(context.Background())
+		if err != nil {
+			t.Errorf("detect: %v", err)
+		}
+		done <- res
+	}()
+	ports := map[string]bool{}
+	for len(ports) < 2 {
+		select {
+		case p := <-started:
+			ports[p] = true
+		case <-time.After(time.Second):
+			t.Fatalf("only asked %v: the services are not asked in parallel", ports)
+		}
+	}
+	close(release)
+	res := <-done
+	if res == nil || len(res.Found) != 1 || res.Found[0].ID != "lmstudio" {
+		t.Fatalf("found %+v, want only lmstudio (ollama timed out)", res)
 	}
 }

@@ -38,7 +38,7 @@ vi.mock("../../api", async () => {
 vi.mock("../../stores/chat", () => ({ useChatStore: () => ({ refreshConfig: vi.fn() }) }));
 vi.mock("../../ui/Icon.vue", () => ({ default: { template: "<i />" } }));
 
-import { clearModelDraft, readModelDraft } from "../../utils/agentConfigDraft";
+import { forgetDraft, readModelDraft } from "../../utils/agentConfigDraft";
 import SetupGuide from "./SetupGuide.vue";
 
 let app: App | null = null;
@@ -68,8 +68,8 @@ const model = () => root.querySelector('input[aria-label="模型名"]') as HTMLI
 const modelSelect = () => root.querySelector('select[aria-label="模型名"]') as HTMLSelectElement;
 
 describe("SetupGuide", () => {
-  beforeEach(() => clearModelDraft());
-  afterEach(() => { unmount(); clearModelDraft(); });
+  beforeEach(() => forgetDraft("new"));
+  afterEach(() => { unmount(); forgetDraft("new"); });
 
   it("the sidecar's cards fill the address, focus the Key, and a tool_call:false model is greyed", async () => {
     await mount();
@@ -99,6 +99,8 @@ describe("SetupGuide", () => {
     await mount();
     expect(key().value).toBe("sk-draft");
     expect(model().value).toBe("deepseek-chat");
+    // the catalogue is not in the draft: a remount asks it again, so the fallback list is still there
+    expect(root.textContent).toContain("来自目录");
   });
 
   it("a save drops the draft", async () => {

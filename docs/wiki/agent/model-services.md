@@ -61,7 +61,7 @@ updated: 2026-12-17
 
 - **服务商卡片来自 sidecar**：`GET /api/agent/presets` 的置顶顺序就是表单的顺序（「更多」可搜索）；前端不写死任何服务商。选中卡片填好地址、焦点落到 Key；卡片带 `doc` 时旁边是「去申请 Key」；本机条目（Ollama、LM Studio）不需要 Key。「其它（自己填地址）」始终在最后。
 - **模型名不写死**：优先 `POST /api/agent/models`（`{baseURL, apiKey}`）取该账号真实可用的列表；取不到退回 `GET /api/agent/presets/{id}` 的目录；都没有就手填。目录里 `tool_call: false` 的模型在下拉里置灰，注明「不支持工具调用，助手用不了」。
-- **本机模型**：只在表单「新建」时调 `GET /api/agent/detect`（引导页属 O1d）。探到时显示「本机有 Ollama（本机），N 个模型」+ 下拉 +「使用」；点「使用」先照常测试连接，再保存为服务并设为在用。探测地址可由仅测试用的命令行参数 `--agent-detect-ollama` / `--agent-detect-lmstudio` 改写（同 `--plugin-allow-loopback`，只改行为，不加接口/字段）。
+- **本机模型**：只在表单「新建」时调 `GET /api/agent/detect`（引导页属 O1d）。探到时显示「本机有 Ollama，N 个模型」+ 下拉 +「使用」；点「使用」先照常测试连接，再保存为服务并设为在用。探测地址可由仅测试用的命令行参数 `--agent-detect-ollama` / `--agent-detect-lmstudio` 改写（同 `--plugin-allow-loopback`，只改行为，不加接口/字段）。
 - **草稿只在内存**：表单内容（含 Key）放模块级内存（`app/src/utils/agentConfigDraft.ts`），不写磁盘、不写 localStorage；离开再回来还在，保存成功或点「清空」才清。
 
 ### 客户端 `provider.Client`

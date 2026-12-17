@@ -50,9 +50,3 @@ export function forgetDraft(key: string): void {
   drafts.delete(key);
 }
 
-/** 「清空」 (and tests): every draft of the form goes. Returns how many there were. */
-export function clearModelDraft(): number {
-  const n = drafts.size;
-  drafts.clear();
-  return n;
-}

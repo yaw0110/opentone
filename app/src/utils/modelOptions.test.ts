@@ -113,7 +113,7 @@ describe("a detected local model, used", () => {
 
   it("「本机有 Ollama，N 个模型」 and a pick that fills the form", () => {
     const d = detectedPick(found);
-    expect(d.title).toBe("本机有 Ollama（本机），2 个模型");
+    expect(d.title).toBe("本机有 Ollama，2 个模型");
     expect(d.pick()).toMatchObject({
       baseURL: "http://127.0.0.1:11434/v1",
       model: "qwen3:8b",
