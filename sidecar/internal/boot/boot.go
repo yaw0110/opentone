@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yaw0110/opentone/sidecar/internal/agent/discover"
 	"github.com/yaw0110/opentone/sidecar/internal/api"
 	"github.com/yaw0110/opentone/sidecar/internal/config"
 	"github.com/yaw0110/opentone/sidecar/internal/logsink"
@@ -22,6 +23,9 @@ type Options struct {
 	Config  string
 	DataDir string
 	RootDir string
+	// Detector finds the local model services (GET /api/agent/detect); nil asks the two fixed
+	// addresses. Only the desktop sidecar's testing switches set it.
+	Detector *discover.Detector
 }
 
 type Ready struct {
@@ -95,11 +99,12 @@ func Start(opts Options) (*Ready, error) {
 		log.Printf("log file unavailable: %v", logErr)
 	}
 	srv, err := api.New(api.Options{
-		Port:    opts.Port,
-		Token:   opts.Token,
-		Config:  opts.Config,
-		DataDir: opts.DataDir,
-		DBPath:  dbPath,
+		Port:     opts.Port,
+		Token:    opts.Token,
+		Config:   opts.Config,
+		DataDir:  opts.DataDir,
+		DBPath:   dbPath,
+		Detector: opts.Detector,
 	})
 	if err != nil {
 		restoreRoot()

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/yaw0110/opentone/sidecar/internal/agent"
+	"github.com/yaw0110/opentone/sidecar/internal/agent/discover"
 	"github.com/yaw0110/opentone/sidecar/internal/cache"
 	"github.com/yaw0110/opentone/sidecar/internal/config"
 	"github.com/yaw0110/opentone/sidecar/internal/download"
@@ -37,6 +38,10 @@ type Options struct {
 	Registry *provider.Registry // optional; for tests
 	// DBPath, when set, is the sqlite file. Empty keeps it at DataDir/opentone.db.
 	DBPath string
+	// Detector asks the local model services for their models (GET /api/agent/detect). Empty asks the
+	// two fixed addresses. The sidecar's command line sets a testing-only base here
+	// (--agent-detect-ollama / --agent-detect-lmstudio); no route and no field can.
+	Detector *discover.Detector
 }
 
 type Server struct {
@@ -60,6 +65,7 @@ type Server struct {
 	agent          *agent.Runtime
 	plugins        *plugin.Manager
 	setupStages    *setup.StageRegistry // staged imports (model keys live here, in memory only)
+	detector       *discover.Detector   // local model services (GET /api/agent/detect); guarded by mu
 	localLib       *local.Library
 	localProv      *local.Provider
 	cfgMu          sync.Mutex // serializes read-modify-write of config.toml (handleConfig, plugin installs)
@@ -155,6 +161,7 @@ func New(opts Options) (*Server, error) {
 		embedded:     config.RootDir() != "",
 		matchSem:     make(chan struct{}, 4),
 		setupStages:  setup.NewStageRegistry(),
+		detector:     opts.Detector,
 	}
 	// Plugins live next to the database (the config directory on desktop), not in the cache directory.
 	s.newLocal() // before the plugins: the local source comes first in the registry
@@ -203,6 +210,7 @@ func New(opts Options) (*Server, error) {
 	mux.HandleFunc("/api/tools", s.toolAuth(s.handleTools))
 	mux.HandleFunc("/api/tools/call", s.toolAuth(s.handleToolCall))
 	s.agentRoutes(mux)
+	s.agentModelRoutes(mux)
 	s.pluginRoutes(mux)
 	s.setupRoutes(mux)
 	s.localRoutes(mux)

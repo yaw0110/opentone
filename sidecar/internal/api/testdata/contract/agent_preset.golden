@@ -1,0 +1,48 @@
+GET /api/agent/presets/deepseek
+---
+status: 200
+content-type: application/json; charset=utf-8
+---
+{
+  "api": "https://api.deepseek.com",
+  "doc": "https://api-docs.deepseek.com/quick_start/pricing",
+  "env": [
+    "DEEPSEEK_API_KEY"
+  ],
+  "id": "deepseek",
+  "models": [
+    {
+      "id": "deepseek-flash",
+      "limit": {
+        "context": 1048576
+      },
+      "name": "DeepSeek V4.1 Flash 1214",
+      "tool_call": true
+    },
+    {
+      "id": "deepseek-v4-flash",
+      "limit": {
+        "context": 1048576
+      },
+      "name": "DeepSeek V4 Flash",
+      "tool_call": true
+    },
+    {
+      "id": "deepseek-v4-flash-vision-exp",
+      "limit": {
+        "context": 1048576
+      },
+      "name": "DeepSeek V4 Flash Vision Exp",
+      "tool_call": true
+    },
+    {
+      "id": "deepseek-v4-pro",
+      "limit": {
+        "context": 1048576
+      },
+      "name": "DeepSeek V4 Pro",
+      "tool_call": true
+    }
+  ],
+  "name": "DeepSeek"
+}

@@ -294,6 +294,12 @@ func TestContractSnapshots(t *testing.T) {
 		{name: "agent_models_http", method: "POST", path: "/api/agent/models", body: map[string]any{"baseURL": "http://example.com/v1", "apiKey": "sk-contract"}},
 		{name: "agent_models_no_service", method: "POST", path: "/api/agent/models", body: map[string]any{"serviceId": "nope"}},
 		{name: "agent_models_agent_cred", method: "POST", path: "/api/agent/models", token: "agent", body: map[string]any{"baseURL": "https://api.deepseek.com"}},
+		// O1c: the model form's catalogue. The cards carry no models (that is GET /{id}); detect is left
+		// out here because nothing runs on 11434/1234 on the test machine, and a developer's Ollama is
+		// not the test's to ask (discover's own tests cover it).
+		{name: "agent_presets", method: "GET", path: "/api/agent/presets"},
+		{name: "agent_preset", method: "GET", path: "/api/agent/presets/deepseek"},
+		{name: "agent_preset_missing", method: "GET", path: "/api/agent/presets/nope"},
 	}
 
 	for _, tc := range cases {

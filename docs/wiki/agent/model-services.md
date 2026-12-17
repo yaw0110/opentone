@@ -10,6 +10,10 @@ code:
   - sidecar/internal/agent/runtime.go
   - sidecar/internal/api/agent_http.go
   - sidecar/internal/agent/catalog/catalog.go
+  - sidecar/internal/agent/discover/discover.go
+  - sidecar/internal/api/agent_models.go
+  - app/src/utils/modelOptions.ts
+  - app/src/utils/agentConfigDraft.ts
   - sidecar/internal/logsink/logsink.go
   - app/src/components/agent/SetupGuide.vue
   - app/src/utils/agentConfigForm.ts
@@ -21,7 +25,7 @@ updated: 2026-12-17
 
 ## 是什么 / 用户看到什么
 
-应用内 agent 需要一个模型：用户自带接口地址、Key 和模型名（OpenAI 兼容，`/chat/completions`，支持流式与工具调用），DeepSeek、通义、Kimi、本地 Ollama 都走同一个入口。**没有内置预置**，设置里只列用户保存的服务；可以保存多个并切换“正在使用”的那个。点“测试连接”会发一个最小请求并给出分类后的中文错误。Key 只存在本机，**接口永不回传明文**，界面只知道“已设置 / 未设置”。
+应用内 agent 需要一个模型：用户自带接口地址、Key 和模型名（OpenAI 兼容，`/chat/completions`，支持流式与工具调用），DeepSeek、通义、Kimi、本地 Ollama 都走同一个入口。**没有内置 Key，也不预填服务**：新建时列的是内置目录（models.dev 快照）里的服务商**卡片**（地址、环境变量名、文档链接），选了只是把地址填进表单；设置里列的是用户保存的服务，可以保存多个并切换“正在使用”的那个。点“测试连接”会发一个最小请求并给出分类后的中文错误。Key 只存在本机，**接口永不回传明文**，界面只知道“已设置 / 未设置”。
 
 ## 规则
 
@@ -44,11 +48,21 @@ updated: 2026-12-17
 | `PUT /api/agent/config` | 改当前服务 / 审批档 / 窗口（缺省字段保持不变；`apiKey: ""` 清除 Key） |
 | `POST /api/agent/services`、`PUT …/{id}`、`DELETE …/{id}`、`POST …/{id}/activate` | 保存、编辑、删除、切换；编辑时 `apiKey` 空表示**保持已存的 Key**，`clearKey: true` 才清除 |
 | `POST /api/agent/config/test` | 测试连接；可带表单里还没保存的字段叠在当前服务上，`serviceId` 叠在某个已存服务上，`new: true` **不借用任何已存的 Key**（新服务不会拿别的服务的 Key 去测）；`stageId` + `index` 测一次导入（`POST /api/setup/inspect` 的暂存）里的服务，用它带来的 Key，**不消耗这次导入**，响应里没有 Key |
+| `GET /api/agent/presets` | 模型表单的服务商卡片：`{pinned: [...], providers: [...], source, fetched}`。置顶名单是 sidecar 的 `catalog.TopPinned`（DeepSeek、通义、Kimi、智谱、硅基流动、OpenRouter、OpenAI、Ollama、LM Studio），其余按 id 排序；**卡片不含模型明细，也不含 Key** |
+| `GET /api/agent/presets/{id}` | 一个服务商及其模型（`models[]` 按 id 排序，带 `tool_call` 与 `limit.context`）；不存在 404 |
+| `GET /api/agent/detect` | 本机模型：并行问 Ollama（127.0.0.1:11434）与 LM Studio（127.0.0.1:1234）的 `/v1/models`，各 800 ms；`{found:[{id,name,baseURL,models}]}`。没在跑的不出现，不是错误；不做后台轮询 |
 | `POST /api/agent/models` | 列出某个服务能用的模型名（`GET {baseURL}/models`）。请求三选一：`{baseURL, apiKey}`、`{serviceId}`（用已存的 Key）、`{stageId, index}`（用导入暂存里的 Key）；地址规则同上。超时 10 秒（`agentModelsTimeout`），最多回 500 个（`agentModelsMax`）。成功 `{ok: true, models: [...]}`，服务拒绝或没列出可读的名单时 `{ok: false, error: {code, message, hint}}`（码同下面的错误分类）；只认主令牌 |
 
 测试用 `Runtime.Test`：不带工具、发一句“只回复两个字母：ok”，超时 45 秒；结果总是 HTTP 200，成功 `{ok: true}`，失败是 `{ok: false, error: {code, message, hint}}`。
 
 列模型名的请求带着 Key，所以它和插件发请求守同一套出口规则（`netguard.Client`：不许本机与内网；非 https 只许回环的本机模型），并走 `netguard` 的连接（连到的地方必须是检查过的那个地址）。`/models` 的几种写法都认：`{"data":[{"id"}]}`（OpenAI 兼容）、`{"models":[{"name"}|{"id"}|"名字"]}`、裸数组；名字去重、保持服务给的顺序。列名字用的是那把 Key，所以它和测试接口一样只认主令牌，**响应与日志里都没有 Key**（上游的错误正文只进日志、截断成一行，不回传）。
+
+### 模型表单（R5 / R6）
+
+- **服务商卡片来自 sidecar**：`GET /api/agent/presets` 的置顶顺序就是表单的顺序（「更多」可搜索）；前端不写死任何服务商。选中卡片填好地址、焦点落到 Key；卡片带 `doc` 时旁边是「去申请 Key」；本机条目（Ollama、LM Studio）不需要 Key。「其它（自己填地址）」始终在最后。
+- **模型名不写死**：优先 `POST /api/agent/models`（`{baseURL, apiKey}`）取该账号真实可用的列表；取不到退回 `GET /api/agent/presets/{id}` 的目录；都没有就手填。目录里 `tool_call: false` 的模型在下拉里置灰，注明「不支持工具调用，助手用不了」。
+- **本机模型**：只在表单「新建」时调 `GET /api/agent/detect`（引导页属 O1d）。探到时显示「本机有 Ollama（本机），N 个模型」+ 下拉 +「使用」；点「使用」先照常测试连接，再保存为服务并设为在用。探测地址可由仅测试用的命令行参数 `--agent-detect-ollama` / `--agent-detect-lmstudio` 改写（同 `--plugin-allow-loopback`，只改行为，不加接口/字段）。
+- **草稿只在内存**：表单内容（含 Key）放模块级内存（`app/src/utils/agentConfigDraft.ts`），不写磁盘、不写 localStorage；离开再回来还在，保存成功或点「清空」才清。
 
 ### 客户端 `provider.Client`
 
@@ -117,7 +131,9 @@ updated: 2026-12-17
 | 测试连接 | `sidecar/internal/agent/runtime.go` | `sidecar/internal/agent/runtime.go:Runtime.Test` |
 | HTTP 接口 | `sidecar/internal/api/agent_http.go` | `sidecar/internal/api/agent_http.go:handleAgentConfigPut`、`sidecar/internal/api/agent_http.go:handleAgentConfigTest`、`sidecar/internal/api/agent_http.go:saveService`、`sidecar/internal/api/agent_http.go:agentConfigView` |
 | 日志脱敏 | `sidecar/internal/logsink/logsink.go` | `sidecar/internal/logsink/logsink.go:Redact` |
-| 设置界面 | `app/src/components/agent/SetupGuide.vue`、`app/src/utils/agentConfigForm.ts` | `app/src/utils/agentConfigForm.ts:ApprovalMode` |
+| 设置界面（服务列表、表单、草稿） | `app/src/components/agent/SetupGuide.vue`、`app/src/utils/agentConfigForm.ts`、`app/src/utils/agentConfigDraft.ts`、`app/src/utils/modelOptions.ts` | `app/src/utils/agentConfigDraft.ts:readModelDraft`、`app/src/utils/modelOptions.ts:modelOptions` |
+| 服务商卡片与模型列表 | `sidecar/internal/api/agent_models.go` | `sidecar/internal/api/agent_models.go:handleAgentPresets`、`sidecar/internal/api/agent_models.go:handleAgentPreset` |
+| 本机模型探测 | `sidecar/internal/agent/discover/discover.go` | `sidecar/internal/agent/discover/discover.go:Detector.Detect` |
 
 ## 数据
 
@@ -128,7 +144,7 @@ updated: 2026-12-17
 ## 设计取舍
 
 - **自写客户端、不用 SDK**：B1 任务书的约束是不新增第三方依赖、模型接口用标准库手写；手写也便于精确控制流式解析、供应商差异（缺 id、缺 index、私有字段）与错误分类。
-- **不预置服务商**（U2）：用户要求只提供表单、不预填内容与选项；用户保存什么就列什么，本地 Ollama 同样只是 Key 留空。表单从**内置目录**（models.dev 快照，见上）选服务商时，选的只是模板（地址、环境变量名、文档链接），不预填 Key、不保存任何东西；目录不含任何 Key。
+- **不预置服务商/Key**（U2，2026-12-17 随 O1c 细化为「不预填、只给卡片」）：用户要求不预填 Key 与内容；用户保存什么就列什么，本地 Ollama 同样只是 Key 留空。目录只提供模板与模型元数据。表单从**内置目录**（models.dev 快照，见上）选服务商时，选的只是模板（地址、环境变量名、文档链接），不预填 Key、不保存任何东西；目录不含任何 Key。
 - **目录用快照、不用运行时请求**：models.dev 是只读的公开数据，MIT；构建时裁剪入库可离线可用、可审计，也不必让应用一启动就访问外网。
 - **镜像字段而不是改全部读取点**：运行时与老接口继续读顶层字段，多服务只在配置层处理。
 - **非 https 只准回环**：既允许 Ollama，又不让 Key 明文走出本机（R1 F5）。

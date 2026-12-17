@@ -97,6 +97,10 @@ MCP 这条路由浏览器 E2E 覆盖不到（它走 stdio 桥，不开端口）�
 | `sidecar/internal/api/agent_models_site_test.go:TestAgentModelsUsesTheOutgoingRules` | 列模型名带着 Key，所以和插件请求守同一套出口规则：指向本机（回环）的地址不发请求（假的模型服务在测试里用 `netguard.SetAllowLoopback` 放行） |
 | `app/src/ui/setupImport.test.ts` | 导入确认框的纯函数：勾选与计数、降级默认不勾、`needsModel` 没填模型名不能勾也不能计数、结果怎么读（[setup-import.md](setup-import.md)「界面」） |
 | `app/src/ui/SetupImportDialog.test.ts` | 真挂载确认框（jsdom）：标题、默认勾选、降级不勾、勾选框与「导入所选（N）」随点击变、`needsModel` 未填不能勾/不能导入、填名后可勾、取到的名单成为候选、设为当前使用随请求发出、测试结果 |
+| `sidecar/internal/agent/discover/discover_test.go` | 本机模型探测：两端口并行、各自超时、垃圾响应不算、地址覆盖只换地址（R6） |
+| `sidecar/internal/api/agent_models_test.go`、`sidecar/internal/api/agent_models_site_test.go` | 列模型名：三种 Key 来源、错误码、只认主令牌、超时、日志脱敏、出口规则（R6） |
+| `sidecar/internal/agent/catalog/catalog_test.go` | 目录快照：可加载、体积、按环境变量反查、置顶顺序与模型 id 顺序、`tool_call`（R5） |
+| `app/src/utils/agentConfigDraft.test.ts`、`app/src/utils/modelOptions.test.ts`、`app/src/components/agent/SetupGuide.test.ts` | 表单草稿卸载再挂载还在、保存后清空；模型列表优先级；`tool_call:false` 置灰；卡片顺序与地址（R5） |
 | `app/src/stores/setup.test.ts` | 一次导入发出去的请求（文件走 base64、文本走 text、链接走 url、16 MB 先拦）、取消不 apply、结果与失败原因、设置页要提示的「还要填」 |
 | `app/src/api.failure.test.ts` | 被拒的请求读得出原因：插件形状（`{message}`）与导入形状（`{ok:false,error:{message,hint}}`）都认 |
 
@@ -140,7 +144,7 @@ scripts/e2e/run.sh prod                # 生产构建检查，不在默认集合
 **脚本结构**（新用例照这个写）：
 
 - 公共库 `scripts/e2e/lib/`：`harness.mjs`（读 `OT_API`/`OT_TOKEN`/`OT_URL`/`SHOTS`/`DB`，启动浏览器、`check` 逐条输出 PASS/FAIL、`api()` 带令牌直接调测试 sidecar）、`agent-ui.mjs`（Agent 模式的 `open / say / waitIdle` 等）、`queue-seed.mjs`（造播放队列分组）。
-- 套件 `scripts/e2e/suites/`：`app`、`agent`、`phone` 是 v0.3.0 起的界面用例（App 模式、Agent 模式、手机宽度；`phone` 在 2026-12-14 按 Fastctx 式外壳重写，见 [phone-shell.md](phone-shell.md)「测试」）；`q1`、`q1b`、`h1b`…`h1f` 是各期专项；`plugins` 是音源插件（P2，假数据插件 + 回环放行参数 `--plugin-allow-loopback`）；`setup` 是设置导入的界面（O1b：从零开始——一个音源都没有，`S_SOURCES=0`，环境里只有一个假模型服务，导入的那些不是它；带回环放行——清单里的插件从本机假服务器下载；「从链接」只验 http 被拒与取不到）；`prod` 是生产前端检查。每个套件只打印 PASS/FAIL 行，`run.sh` 统计。
+- 套件 `scripts/e2e/suites/`：`app`、`agent`、`phone` 是 v0.3.0 起的界面用例（App 模式、Agent 模式、手机宽度；`phone` 在 2026-12-14 按 Fastctx 式外壳重写，见 [phone-shell.md](phone-shell.md)「测试」）；`q1`、`q1b`、`h1b`…`h1f` 是各期专项；`plugins` 是音源插件（P2，假数据插件 + 回环放行参数 `--plugin-allow-loopback`）；`models` 是模型表单（O1c：服务商卡片来自 `GET /api/agent/presets`、本机模型探测用隐藏参数指到假服务、一键「使用」后保存为在用；`S_MODEL=none`，没有 agent.toml）；`setup` 是设置导入的界面（O1b：从零开始——一个音源都没有，`S_SOURCES=0`，环境里只有一个假模型服务，导入的那些不是它；带回环放行——清单里的插件从本机假服务器下载；「从链接」只验 http 被拒与取不到）；`prod` 是生产前端检查。每个套件只打印 PASS/FAIL 行，`run.sh` 统计。
 - `shots` 不是测试，是 README 截图的生成器（点名才跑，需要真模型的环境变量与 `SHOTS_PLUGINS`）：生产构建前端 + 真音源插件 + 真模型，在隔离的临时数据里截图到 `E2E_SHOTS_OUT`。每次真模型说法不同，截完要逐张看；不要整页截设置页（会露出下载目录的临时路径）。
 - **交文件**：用 `page.waitForEvent("filechooser")` 拿到选择器，再 `FileChooser.setFiles({name, mimeType, buffer})`：字节原样到达页面（2026-12-17 两内核实测 zip 逐字节一致），走的是控件真实的读文件路径。
 - **造状态**：用 `PUT /api/state/<键>` 直接写 `ui_mode`、`player`（队列分组种子）；用 `api("/api/agent/config", …)` 改审批模式；主题用 `context.addInitScript` 写 `localStorage["mh:theme"]`（`warm-white` / `ink-black` / `auto`；旧的 `feishu` / `feishu-dark` / `line` 已删除，写了等于跟随系统）；视口 1280×800、窄屏 390×844（手机断点 640px）。
