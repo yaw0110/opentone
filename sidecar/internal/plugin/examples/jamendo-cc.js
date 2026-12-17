@@ -14,11 +14,14 @@
 // 封面和播放时的跳转都必须落在 @hosts 里，所以这里写 *.jamendo.com。
 
 const API = "https://api.jamendo.com/v3.0";
+/** The bundled shared id, the same as the clientId setting's default. */
+const DEFAULT_CLIENT_ID = "38d7ab83";
 const WHERE = "「设置 → 音源 → Jamendo → 设置」";
 const APPLY = "在 developer.jamendo.com 免费申请自己的 client_id 填在那里";
 
 function clientId() {
-  const id = ot.settings.get("clientId").trim();
+  // blank (a space typed into the box) counts as not filled: the bundled default
+  const id = (ot.settings.get("clientId") || "").trim() || DEFAULT_CLIENT_ID;
   if (!id) throw ot.error("unsupported", "还没有 client_id：" + WHERE + "填一个，" + APPLY);
   return id;
 }

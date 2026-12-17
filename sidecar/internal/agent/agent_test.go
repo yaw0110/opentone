@@ -51,7 +51,7 @@ func TestConfigStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := cs2.Get()
-	if c.BaseURL != "https://x/v1" || c.APIKey != "k" || c.Model != "m" || c.Approval != ApprovalAuto || !c.Configured() {
+	if c.BaseURL != "https://x/v1" || c.APIKey != "k" || c.Model != "m" || c.Approval != ApprovalAsk || !c.Configured() {
 		t.Fatalf("%+v", c)
 	}
 	if err := os.WriteFile(path, []byte("not = [toml"), 0o600); err != nil {

@@ -46,6 +46,9 @@ var codeText = map[string]string{
 // the log, as the spec promises.
 const BuiltinJamendo = "jamendo-cc"
 
+// jamendoQuotaText is what a rate-limited bundled Jamendo source shows (TASK-O1 R10).
+const jamendoQuotaText = "公用 client_id 的额度用完或已失效。去「设置 → 音源 → Jamendo → 设置」填自己的，在 developer.jamendo.com 免费申请自己的 client_id 填在那里"
+
 // Error is a failed plugin call. Error() is the user-facing Chinese text; Detail (the plugin's
 // own message or the host's diagnosis) only goes to the log and to plugin authors.
 type Error struct {
@@ -55,8 +58,11 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
-	if e.Code == CodeRateLimited && e.Plugin == BuiltinJamendo && e.Detail != "" {
-		return e.Detail
+	// the bundled Jamendo source's shared client_id ran out: say what to do. The text is the host's own,
+	// never the plugin's Detail, so a third-party plugin installed under the same id cannot put its
+	// words in front of the user.
+	if e.Code == CodeRateLimited && e.Plugin == BuiltinJamendo {
+		return jamendoQuotaText
 	}
 	t := codeText[e.Code]
 	if t == "" {
