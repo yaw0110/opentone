@@ -62,9 +62,10 @@ const LinkZip = "zip"
 
 // Source of a staged plugin.
 const (
-	OriginFile = "file"
-	OriginText = "text"
-	OriginURL  = "url"
+	OriginFile    = "file"
+	OriginText    = "text"
+	OriginURL     = "url"
+	OriginBuiltin = "builtin" // a plugin carried in the binary (R10), imported like a file
 )
 
 // Result is what the input was found to contain.
@@ -131,7 +132,7 @@ type Skipped struct {
 
 // Options say where an input came from. The zero value is a file or pasted text.
 type Options struct {
-	Origin    string // OriginFile (default) | OriginText | OriginURL
+	Origin    string // OriginFile (default) | OriginText | OriginURL | OriginBuiltin
 	SourceURL string // OriginURL: the link the bytes were downloaded from
 }
 

@@ -219,7 +219,7 @@ ot.http.get(url, opts) / ot.http.post(url, opts)   // 简写
 
 - 文件：`<数据目录>/plugins/<id>.js`。
 - 表 `plugins`（迁移 user_version 10）：
-  - 列：`rowid` 主键，`plugin_id, name, version, api, hosts(JSON), sha256, origin(file|url|text), source_url, enabled, installed_at, updated_at, created_by, updated_by, deleted_at, deleted_by`；
+  - 列：`rowid` 主键，`plugin_id, name, version, api, hosts(JSON), sha256, origin(file|url|text|builtin), source_url, enabled, installed_at, updated_at, created_by, updated_by, deleted_at, deleted_by`；
   - `plugin_id` 在未删除的行里唯一（部分唯一索引）。
 - 安装同 id 的已装插件 = 原行就地更新：升级、重装、降级都允许，确认框里分别标明。卸载 = 软删行 + 删文件（在 `os.Remove` 守卫里登记）+ 清 `ot.store` 与设置项。卸载后再装同 id = 新行。
 - 启动时按表加载。文件缺失，或 sha256 与表里不一致（安装后被改过），就不加载，在列表里显示错误，提示重新安装。
@@ -238,7 +238,7 @@ ot.http.get(url, opts) / ot.http.post(url, opts)   // 简写
 
 | 接口 | 作用 |
 |---|---|
-| `GET /api/plugins` | 已装插件：元数据、能力、域名、启用、加载错误、设置项声明与“是否已填” |
+| `GET /api/plugins` | `{plugins: [...], builtin: [...]}`：已装插件的元数据、能力、域名、启用、加载错误、设置项声明与“是否已填”；`builtin` 是随包附带的音源（目前只有 `jamendo-cc`），用来显示「装上 / 更新 Jamendo」，未安装也列出 |
 | `POST /api/plugins/inspect` `{text}` 或 `{url}` | 只检查不安装：解析头、沙箱试加载、算 sha256；返回预览与一个 `stageId`（内存保留 10 分钟）。同 id 已装时给出 `kind`（`install`/`upgrade`/`reinstall`/`downgrade`）、旧版本与**新增的域名** |
 | `POST /api/plugins` `{stageId}` | 界面确认框里点「安装」：装的就是刚才检查过的那份字节，不会被偷换 |
 | `PUT /api/plugins/{id}` `{enabled}` | 启用 / 停用 |
@@ -268,7 +268,7 @@ ot.http.get(url, opts) / ot.http.post(url, opts)   // 简写
 - 设置新增「音源」一节（桌面与手机），放在「平台」一节之前，包含：
   - 已装插件列表：名称、版本、作者、能力、域名、启用开关、加载错误；
   - 每项的 `⋯` 菜单：设置 / 详情 / 重新加载 / 卸载；
-  - 「添加音源」菜单：从文件 / 从链接。
+  - 「添加音源」菜单：从文件 / 从链接，以及「装上 Jamendo（CC 音乐）」（已装同一版本时不显示；随包版本更新时显示「更新 Jamendo」）。选中后走与导入相同的确认框，装好不弹设置框。
 - 从文件：`<input type="file" accept=".js">` 读成文本发给 `inspect`，桌面与 Android 的 WebView 都可用。不做“把文件拖进窗口”：Tauri 的原生拖放会吞掉网页的拖放事件。
 - 安装确认框，手动三种入口与 AI 安装共用一个组件，显示：
   - 名称、版本、作者、主页、**将访问的网站**、提供的功能、需要填写的设置项、sha256 前 12 位、来源（文件 / 链接 / AI 提交的代码）；
@@ -293,6 +293,7 @@ ot.http.get(url, opts) / ot.http.post(url, opts)   // 简写
 - **清单**：`desc`、`name`、`version` 只用于显示，以插件文件自己头部声明的为准。`url` 只许 https（由主程序按 §7.3 的下载规则取），zip 里的清单可以用**包内相对路径**指向包里的 `.js`。清单不含模型、不含 Key。
 - **上限**：输入 ≤ 16 MB；zip 条目 ≤ 64 个、单个解压后 ≤ 1 MB、总解压 ≤ 16 MB；插件 ≤ 32 个、模型服务 ≤ 32 个。非 UTF-8 文本拒绝。
 - **Key**：`.env` 或 YAML 里带 Key 的 zip 等于把 Key 给了拿到文件的人。Key 只进 sidecar 的暂存（内存，10 分钟，用过即删），确认框只显示「带 Key」，接口与日志里没有 Key。
+- **随包音源**：`POST /api/setup/inspect` 还接受 `{"builtin":"jamendo-cc"}`（第四个输入形态，与 `text` / `data` / `url` 互斥），来源是 sidecar 里 `go:embed` 的那份 `sidecar/internal/plugin/examples/jamendo-cc.js`；确认框里的来源写「随 OpenTone 附带」，`origin` 为 `builtin`，其余流程与普通导入完全相同（含确认、启用、事件）。未知的 id 返回 400。**不自动安装**，只在用户点「装上 Jamendo」时走这一条。随包版本的 `clientId` 设置项带默认值 `38d7ab83`（Jamendo 公开的公用 id，可能被限流），用户可以换成自己申请的；429 或鉴权失败时报错里给出「可换成自己的 client_id（设置 → 音源 → Jamendo → 设置）」与 `developer.jamendo.com`。
 - **接口**（只给界面，不是给 AI 的工具）：`POST /api/setup/inspect` 识别并逐个检查，返回 `{stageId, name, plugins[], models[], skipped[]}`；`POST /api/setup/apply` 只应用勾选的项，逐项给结果。插件仍是一次确认覆盖一批：确认框里逐个列出、可逐项取消。
 
 ## 8. 测试与验收
@@ -329,4 +330,4 @@ ot.http.get(url, opts) / ot.http.post(url, opts)   // 简写
 **文档**：
 - wiki 新增 `platform/plugins.md`（实现与规则）；
 - `docs/PLUGIN-API.md`：给插件作者的开发指南，开源时公开，只讲接口，**不附任何商业平台的插件**；
-- 示例插件只用假数据，或开放授权的接口（Internet Archive 的公开检索接口）。
+- 示例插件只用假数据，或开放授权的接口；`jamendo-cc.js`（CC 授权音乐）随安装包附带、不自动安装，源码只在 `sidecar/internal/plugin/examples/` 一份。

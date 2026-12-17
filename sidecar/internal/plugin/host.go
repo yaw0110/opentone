@@ -408,10 +408,14 @@ func (v *vm) responseObject(r *httpResult, rtype string) (*goja.Object, error) {
 		text := string(r.body)
 		_ = o.Set("text", text)
 		parsed, err := v.parsef(goja.Undefined(), v.rt.ToValue(text))
-		if err != nil {
+		switch {
+		case err == nil:
+			_ = o.Set("json", parsed)
+		case r.status >= 200 && r.status < 300:
 			return nil, fmt.Errorf("响应不是 JSON（HTTP %d）", r.status)
 		}
-		_ = o.Set("json", parsed)
+		// A failed status with a body that is not JSON (Jamendo's 429 is empty) is not a parse
+		// failure: `json` stays unset and the plugin still sees status, so it can tell why.
 	default:
 		if !utf8.Valid(r.body) {
 			_ = o.Set("text", strings.ToValidUTF8(string(r.body), "�"))

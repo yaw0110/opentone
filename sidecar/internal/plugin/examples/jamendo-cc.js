@@ -1,11 +1,11 @@
 // ==OpenTonePlugin==
 // @id          jamendo-cc
 // @name        Jamendo（CC 音乐）
-// @version     1.0.0
+// @version     1.1.0
 // @api         1
 // @author      OpenTone
 // @homepage    https://developer.jamendo.com/v3.0
-// @description 用 Jamendo 的公开接口搜索、播放知识共享（CC）授权的音乐；需要你自己在 Jamendo 开发者网站免费申请的 client_id
+// @description 用 Jamendo 的公开接口搜索、播放知识共享（CC）授权的音乐；自带一个公用 client_id，装上即可用，也可换成自己申请的
 // @hosts       *.jamendo.com
 // ==/OpenTonePlugin==
 
@@ -14,11 +14,19 @@
 // 封面和播放时的跳转都必须落在 @hosts 里，所以这里写 *.jamendo.com。
 
 const API = "https://api.jamendo.com/v3.0";
+const WHERE = "「设置 → 音源 → Jamendo → 设置」";
+const APPLY = "在 developer.jamendo.com 免费申请自己的 client_id 填在那里";
 
 function clientId() {
   const id = ot.settings.get("clientId").trim();
-  if (!id) throw ot.error("unsupported", "还没有填 client_id：在「设置 → 音源 → Jamendo → 设置」里填");
+  if (!id) throw ot.error("unsupported", "还没有 client_id：" + WHERE + "填一个，" + APPLY);
   return id;
+}
+
+/** 429 与 Jamendo 的 client_id / 鉴权错误：公用 id 的额度用完或失效，指向用户自己的 id。 */
+function quotaError(status, code) {
+  return ot.error("rate_limited", "公用 client_id 的额度用完或已失效（Jamendo " + (status === 429 ? "限流" : "鉴权失败") +
+    "）。去" + WHERE + "填自己的，" + APPLY);
 }
 
 async function tracks(params) {
@@ -27,10 +35,16 @@ async function tracks(params) {
     responseType: "json",
     timeout: 10000,
   });
-  if (r.status === 429) throw ot.error("rate_limited", "Jamendo 限流");
-  if (!r.ok) throw ot.error("network", "Jamendo HTTP " + r.status);
+  if (r.status === 429) throw quotaError(429, 0);
+  if (!r.ok) {
+    if (r.status === 401 || r.status === 403) throw quotaError(r.status, 0);
+    throw ot.error("network", "Jamendo HTTP " + r.status);
+  }
   const h = r.json && r.json.headers;
-  if (!h || h.status !== "success") throw ot.error("network", "Jamendo: " + ((h && h.error_message) || "bad response"));
+  if (!h || h.status !== "success") {
+    if (h && (h.code === 5 || h.code === 6)) throw quotaError(0, h.code);
+    throw ot.error("network", "Jamendo: " + ((h && h.error_message) || "bad response"));
+  }
   return r.json.results || [];
 }
 
@@ -51,7 +65,9 @@ function toSong(t) {
 
 module.exports = {
   settings: [
-    { key: "clientId", label: "client_id", type: "text", help: "在 developer.jamendo.com 免费注册应用后得到", placeholder: "例如 1a2b3c4d" },
+    { key: "clientId", label: "client_id", type: "text", default: "38d7ab83",
+      help: "留空即使用 OpenTone 附带的公用 id；用的人多时可能被限流，可在 developer.jamendo.com 免费申请自己的填在这里",
+      placeholder: "例如 1a2b3c4d" },
   ],
 
   async search(keyword, page, pageSize) {

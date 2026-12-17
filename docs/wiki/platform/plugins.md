@@ -1,7 +1,9 @@
 ---
 title: 音源插件
-summary: 一个音源 = 一个 JS 文件，跑在 sidecar 内嵌的 goja 沙箱里，对上层就是一个 provider；运行时、宿主接口 ot.*、沙箱限制、适配层与本机/内网访问防护。
+summary: 一个音源 = 一个 JS 文件，跑在 sidecar 内嵌的 goja 沙箱里，对上层就是一个 provider；运行时、宿主接口 ot.*、沙箱限制、适配层与本机/内网访问防护；随包的 Jamendo 音源只有一份源码，用 go:embed 编进 sidecar。
 code:
+  - sidecar/internal/plugin/builtin.go
+  - sidecar/internal/plugin/examples/jamendo-cc.js
   - sidecar/internal/plugin/meta.go
   - sidecar/internal/plugin/runtime.go
   - sidecar/internal/plugin/vm.go
@@ -24,16 +26,16 @@ code:
   - sidecar/internal/provider/provider.go
   - sidecar/internal/provider/httpclient.go
 related: [platform/setup-import.md, platform/providers.md, platform/media.md, platform/logging-security.md, platform/data-store.md, agent/tools.md, business/settings-data.md]
-updated: 2026-12-16
+updated: 2026-12-18（O1d：随包 Jamendo，origin=builtin）
 ---
 
 # 音源插件
 
 ## 是什么
 
-规格（接口与用户的决定）在 `docs/PLUGIN-SPEC.md`，给插件作者的开发指南在 `docs/PLUGIN-API.md`，示例插件在 `docs/plugin-examples/`（`hello.js` 假数据、`jamendo-cc.js` CC 授权的公开接口；`sidecar/internal/plugin/examples_test.go` 保证它们一直能加载、能用）；这页讲**实现**：插件怎么跑、哪些限制在哪段代码里、改它要注意什么。
+规格（接口与用户的决定）在 `docs/PLUGIN-SPEC.md`，给插件作者的开发指南在 `docs/PLUGIN-API.md`，示例插件 `hello.js` 在 `docs/plugin-examples/`；`jamendo-cc.js` 只留一份，在 `sidecar/internal/plugin/examples/`，用 `go:embed` 编进 sidecar（`sidecar/internal/plugin/builtin.go`），`sidecar/internal/plugin/examples_test.go` 保证它们一直能加载、能用；这页讲**实现**：插件怎么跑、哪些限制在哪段代码里、改它要注意什么。
 
-一个音源插件是一个带 `// ==OpenTonePlugin==` 注释头的 JS 文件，`module.exports` 导出 `search`、`url`、`lyrics`、榜单与歌单等函数。sidecar 用 goja（纯 Go 的 JS 引擎，固定在 `sidecar/go.mod` 的 `github.com/dop251/goja` 提交 516d13cfa287）加载它，包成 `sidecar/internal/plugin/adapter.go:Provider`，实现 `provider.Provider`。主程序不自带平台（P3），所有音源都是插件；插件歌曲进入上层后走同一套排序、换源、映射、`song_ref`、下载。
+一个音源插件是一个带 `// ==OpenTonePlugin==` 注释头的 JS 文件，`module.exports` 导出 `search`、`url`、`lyrics`、榜单与歌单等函数。sidecar 用 goja（纯 Go 的 JS 引擎，固定在 `sidecar/go.mod` 的 `github.com/dop251/goja` 提交 516d13cfa287）加载它，包成 `sidecar/internal/plugin/adapter.go:Provider`，实现 `provider.Provider`。主程序不自带商业平台（P3），音源都是插件；唯一的随包插件是 Jamendo（CC 授权音乐，`builtin.go` 里 `go:embed examples/jamendo-cc.js`，`Builtins()` 只返回这一个），**不自动安装**，用户点「装上 Jamendo」时按导入流程安装，`origin` 记为 `builtin`。插件歌曲进入上层后走同一套排序、换源、映射、`song_ref`、下载。
 
 ## 规则
 
@@ -74,7 +76,7 @@ updated: 2026-12-16
 
 | 接口 | 作用 |
 |---|---|
-| `GET /api/plugins` | `{plugins: [Info]}`：元数据、能力、域名、启用 / 在运行、加载错误、设置项声明与是否已填、谁装的 |
+| `GET /api/plugins` | `{plugins: [Info], builtin: [Builtin]}`：已装插件的元数据、能力、域名、启用 / 在运行、加载错误、设置项声明与是否已填、谁装的；`builtin` 是随包音源（`id`、`name`、`version`、`settings`），未安装也返回，界面据此显示「装上 / 更新 Jamendo」 |
 | `POST /api/plugins/inspect` `{text, origin?}` 或 `{url}` | 预览 + `stageId`；不合格 400 `{error: "invalid_plugin", message}`，`message` 可直接给用户看 |
 | `POST /api/plugins` `{stageId}` | 安装（`created_by` / `updated_by` 取请求的 actor，界面手动装是 `user`） |
 | `PUT /api/plugins/{id}` `{enabled}` | 启用 / 停用 |
@@ -119,13 +121,14 @@ sequenceDiagram
 
 ## 界面
 
-- **设置 →「音源」**（`app/src/components/settings/PluginSection.vue`，排在「平台」之前，桌面与手机同一个组件）：已装插件一行一个——名称、版本、`加载失败` / `未运行` / `待填写`（有没填的 `password` 设置项）标记、作者与能力、启用开关、`⋯` 菜单（设置 / 详情 / 重新加载 / 卸载）；右上「添加音源」菜单：从文件 / 粘贴文本 / 从链接，三个都打开**同一个导入控件**（[setup-import.md](setup-import.md)「界面」）——单个插件就是「N=1 的一次导入」，确认框是导入确认框（标题「导入 1 个音源」），不是插件一个的旧对话框。「从文件」直接弹文件选择器。导入完成后这一节顶部列出失败原因与还要填的设置项。卸载用底部确认条（`askConfirm`）。不支持把文件拖进窗口：Tauri 的原生拖放会吞掉网页的拖放事件。
+- **设置 →「音源」**（`app/src/components/settings/PluginSection.vue`，排在「平台」之前，桌面与手机同一个组件）：已装插件一行一个——名称、版本、`加载失败` / `未运行` / `待填写`（有没填的 `password` 设置项）标记、作者与能力、启用开关、`⋯` 菜单（设置 / 详情 / 重新加载 / 卸载）；右上「添加音源」菜单：从文件 / 粘贴文本 / 从链接，以及「装上 Jamendo（CC 音乐）」（已装同一版本时不显示，随包版本更新时显示「更新 Jamendo」；以 `{"builtin":"jamendo-cc"}` 走同一个确认框，装好不弹设置框）。前三个都打开**同一个导入控件**（[setup-import.md](setup-import.md)「界面」）——单个插件就是「N=1 的一次导入」，确认框是导入确认框（标题「导入 1 个音源」），不是插件一个的旧对话框。「从文件」直接弹文件选择器。导入完成后这一节顶部列出失败原因与还要填的设置项。卸载用底部确认条（`askConfirm`）。不支持把文件拖进窗口：Tauri 的原生拖放会吞掉网页的拖放事件。
 - **还没有音源**（`app/src/components/NoSources.vue`）：搜索、榜单、歌单广场在没有任何平台时显示，按钮「导入音源」就地展开导入控件。
-- **安装确认框**（`app/src/ui/PluginInstallDialog.vue`，挂在 `App.vue`，单例请求 `app/src/ui/pluginInstall.ts:askPluginInstall`）：**只剩 AI 安装与外部 agent 请求安装**在用（窗口命令 `plugin.install`，有倒计时）。手动装插件走导入确认框（`app/src/ui/SetupImportDialog.vue`，见 [setup-import.md](setup-import.md)）。标题按 `kind` 写「安装音源 / 升级 a → b / 降级 / 重新安装」，内容是版本、作者、主页、说明、来源（本机文件 / 链接 / AI 提交的代码）、**将访问的网站**（升级时新增的标「新增」；没有 `@hosts` 写「不联网」）、提供的功能、需要填写的设置项、校验码前 12 位与第三方警示。AI 安装多一行「助手 / 外部 agent 请求安装」和 60 秒倒计时（窗口命令 `plugin.install`，`app/src/stores/agent.ts:confirmPluginInstall`）。手机上是底部面板。
+- **安装确认框**（`app/src/ui/PluginInstallDialog.vue`，挂在 `App.vue`，单例请求 `app/src/ui/pluginInstall.ts:askPluginInstall`）：**只剩 AI 安装与外部 agent 请求安装**在用（窗口命令 `plugin.install`，有倒计时）。手动装插件与 Jamendo 走导入确认框（`app/src/ui/SetupImportDialog.vue`，见 [setup-import.md](setup-import.md)）。标题按 `kind` 写「安装音源 / 升级 a → b / 降级 / 重新安装」，内容是版本、作者、主页、说明、来源（本机文件 / 链接 / 随 OpenTone 附带 / AI 提交的代码）、**将访问的网站**（升级时新增的标「新增」；没有 `@hosts` 写「不联网」）、提供的功能、需要填写的设置项、校验码前 12 位与第三方警示。AI 安装多一行「助手 / 外部 agent 请求安装」和 60 秒倒计时（窗口命令 `plugin.install`，`app/src/stores/agent.ts:confirmPluginInstall`）。手机上是底部面板。
 - **设置框**（`app/src/components/settings/PluginSettingsDialog.vue`）：按声明渲染 text / password / select / switch；`password` 已填时只显示「已填写」与「更换 / 清空」，不回显。
 - **平台列表**里插件平台带「插件 版本」标记（`/api/platforms` 的 `plugin`、`version`）。
 - **自动刷新**：sidecar 的 `plugins` 事件（`app/src/utils/agentChannel.ts:connectAgent` 的第二个参数）让窗口重读插件列表、`/api/platforms` 与平台开关（`app/src/stores/plugins.ts` 的 `refresh` → 设置 store 的 `init`）；手动操作后也走同一个 `refresh`。
-- 文案集中在 `app/src/utils/pluginView.ts`（能力名、标题、来源、谁请求）。
+- 文案集中在 `app/src/utils/pluginView.ts`（能力名、标题、来源、谁请求）；`builtin` 的来源写「随 OpenTone 附带」。
+- **Jamendo 随包版本**：设置菜单与首次启动引导里的「装上 Jamendo」都用 `plugins.builtin` 与已装版本比较（`versionOlder`）；已装同版本不显示，随包版本更新时显示「更新 Jamendo」。`clientId` 设置项带默认值 `38d7ab83`（用户可换成自己的；清空回到默认），429 / 鉴权失败由插件报 `rate_limited`，提示换自己的 client_id 与 `developer.jamendo.com`。Client Secret 不随包、不写进任何文件。
 - 写插件的检查工具：`sidecar/cmd/opentone-plugin-check`（`go run ./cmd/opentone-plugin-check -q 晴天 plugin.js`），对真实接口逐项调用每个导出的能力，并像播放那样取音频开头确认是音频；`-quality` 指定要检查的播放档位。
 - Android：WebView 的 `<input type="file">` 会打开系统文件选择器。已在模拟器上实测（2026-12-14，release 包）：从「下载」目录选中 `hello.js` → 弹出确认框 → 安装后列表显示运行正常，说明 goja 随 `libopentone.so` 在手机上正常工作。
 

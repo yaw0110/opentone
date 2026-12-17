@@ -39,6 +39,8 @@ func TestHTTP(t *testing.T) {
 		case "/echo":
 			b, _ := io.ReadAll(r.Body)
 			fmt.Fprintf(w, "%s|%s", r.Header.Get("Content-Type"), b)
+		case "/429":
+			w.WriteHeader(http.StatusTooManyRequests)
 		case "/redirect-out":
 			http.Redirect(w, r, "https://evil.example/x", http.StatusFound)
 		case "/redirect-in":
@@ -64,6 +66,9 @@ func TestHTTP(t *testing.T) {
 		{`(await ot.http.get("http://api.x.example/redirect-in", { responseType: "json" })).json.q`, `in`},
 		{`(await ot.http.get("http://api.x.example/bin", { responseType: "base64" })).base64`, `AAEC/w==`},
 		{`(await ot.http.get("http://api.x.example/json")).status`, `200`},
+		// A 429 with an empty body still reaches the plugin: status and text arrive, json stays unset.
+		{`(await ot.http.get("http://api.x.example/429", { responseType: "json" })).status`, `429`},
+		{`String((await ot.http.get("http://api.x.example/429", { responseType: "json" })).json)`, `undefined`},
 		{`(await ot.http.get("http://api.x.example/echo-query?z=0", { query: { b: 1, a: "x y", c: true } })).text`, `z=0&b=1&a=x+y&c=true`},
 		{`(await ot.http.post("http://api.x.example/echo", { form: { z: 1, a: 2 } })).text`, `application/x-www-form-urlencoded|z=1&a=2`},
 	}

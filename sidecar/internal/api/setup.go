@@ -70,6 +70,7 @@ type setupInspectRequest struct {
 	Text     string `json:"text"`
 	Data     string `json:"data"` // base64 of a file (a zip, or any text file)
 	URL      string `json:"url"`
+	Builtin  string `json:"builtin"` // a plugin carried in the binary: "jamendo-cc" (R10)
 	Filename string `json:"filename"`
 }
 
@@ -253,17 +254,25 @@ func (s *Server) readSetupInput(w http.ResponseWriter, r *http.Request) (in setu
 		return in, true
 	}
 	given := 0
-	for _, v := range []string{req.Text, req.Data, req.URL} {
+	for _, v := range []string{req.Text, req.Data, req.URL, req.Builtin} {
 		if strings.TrimSpace(v) != "" {
 			given++
 		}
 	}
 	if given != 1 {
-		writeAgentErr(w, http.StatusBadRequest, tools.CodeInvalidArgs, "text、data、url 必须给且只给一个", "")
+		writeAgentErr(w, http.StatusBadRequest, tools.CodeInvalidArgs, "text、data、url、builtin 必须给且只给一个", "")
 		return in, true
 	}
 	filename := strings.TrimSpace(req.Filename)
 	switch {
+	case strings.TrimSpace(req.Builtin) != "":
+		id := strings.TrimSpace(req.Builtin)
+		src, ok := plugin.BuiltinSource(id)
+		if !ok {
+			writeAgentErr(w, http.StatusBadRequest, tools.CodeInvalidArgs, "没有这个随 OpenTone 附带的音源："+setupDisplayBase(id), "")
+			return in, true
+		}
+		return setupInput{Raw: []byte(src), DisplayName: builtinName(id), Origin: setup.OriginBuiltin}, false
 	case strings.TrimSpace(req.Text) != "":
 		// pasted text: the file name, when one came along, is only shown
 		return setupInput{Raw: []byte(req.Text), DisplayName: filename, Origin: setup.OriginText}, false
@@ -624,6 +633,16 @@ func errMessage(err error) string {
 }
 
 func asParseError(err error, target **plugin.ParseError) bool { return errors.As(err, target) }
+
+// builtinName is a bundled plugin's name from its own header (the confirmation's title).
+func builtinName(id string) string {
+	for _, b := range plugin.Builtins() {
+		if b.ID == id {
+			return b.Name
+		}
+	}
+	return id
+}
 
 // setuperName is the name an import is logged under: the manifest's or the file's, never its content.
 func setuperName(name, filename string) string {

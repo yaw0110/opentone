@@ -41,6 +41,11 @@ var codeText = map[string]string{
 	CodeCanceled:    "已取消",
 }
 
+// BuiltinJamendo is the one plugin carried in the binary. Its rate-limit text is OpenTone's own
+// (the public client_id ran out), so it is shown as written; every other plugin's message stays in
+// the log, as the spec promises.
+const BuiltinJamendo = "jamendo-cc"
+
 // Error is a failed plugin call. Error() is the user-facing Chinese text; Detail (the plugin's
 // own message or the host's diagnosis) only goes to the log and to plugin authors.
 type Error struct {
@@ -50,6 +55,9 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
+	if e.Code == CodeRateLimited && e.Plugin == BuiltinJamendo && e.Detail != "" {
+		return e.Detail
+	}
 	t := codeText[e.Code]
 	if t == "" {
 		t = codeText[CodeScript]

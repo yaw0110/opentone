@@ -4,5 +4,12 @@ status: 200
 content-type: application/json; charset=utf-8
 ---
 {
+  "builtin": [
+    {
+      "id": "jamendo-cc",
+      "name": "Jamendo（CC 音乐）",
+      "version": "1.1.0"
+    }
+  ],
   "plugins": []
 }

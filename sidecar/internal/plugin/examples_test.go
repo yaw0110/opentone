@@ -10,6 +10,9 @@ import (
 	"testing"
 )
 
+// The examples in docs/plugin-examples must keep loading and working (they are what plugin authors
+// copy). jamendo-cc.js is not there any more: it moved into this package (examples/) so the bundled
+// plugin and the readable example are one file; readExample still serves hello.js.
 func readExample(t *testing.T, name string) string {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "plugin-examples", name))
@@ -19,7 +22,6 @@ func readExample(t *testing.T, name string) string {
 	return string(b)
 }
 
-// The examples in docs/plugin-examples must keep loading and working (they are what plugin authors copy).
 func TestExampleHello(t *testing.T) {
 	env := newEnv()
 	p := mustLoad(t, readExample(t, "hello.js"), env.Env)
@@ -42,12 +44,24 @@ func TestExampleHello(t *testing.T) {
 	}
 }
 
+// The default client_id is part of the setting declaration: unset uses it, a user's own wins, and
+// clearing the setting goes back to it (PutSettings deletes on ""). 429 and Jamendo's client_id
+// error tell the user to fill their own id.
 func TestExampleJamendo(t *testing.T) {
 	var queries []string
+	fail := ""
 	client := upstreamTLS(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		queries = append(queries, r.URL.RawQuery)
 		q := r.URL.Query()
-		if q.Get("client_id") != "my-id" || r.URL.Path != "/v3.0/tracks/" {
+		if fail == "429" {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		if fail == "auth" {
+			json.NewEncoder(w).Encode(map[string]any{"headers": map[string]any{"status": "failed", "code": 5, "error_message": "bad client"}, "results": []any{}})
+			return
+		}
+		if id := q.Get("client_id"); (id != "38d7ab83" && id != "my-id") || r.URL.Path != "/v3.0/tracks/" {
 			json.NewEncoder(w).Encode(map[string]any{"headers": map[string]any{"status": "failed", "code": 5, "error_message": "bad client"}, "results": []any{}})
 			return
 		}
@@ -59,19 +73,57 @@ func TestExampleJamendo(t *testing.T) {
 	allowLoopback(t)
 	env := newEnv()
 	env.Client = client
-	p := mustLoad(t, readExample(t, "jamendo-cc.js"), env.Env)
+	p := mustLoad(t, jamendoCC, env.Env)
 	if !HostAllowed(p.Hosts, "api.jamendo.com") || !CapsOf(p.Exports).Toplist {
 		t.Fatalf("decls %+v %+v", p.Hosts, p.Exports)
 	}
-	a := NewProvider(p)
-	if _, _, err := a.Search(context.Background(), "moon", 1, 10); CodeOf(err) != CodeUnsupported {
-		t.Fatalf("without client_id: %v", err)
+	if len(p.Settings) != 1 || p.Settings[0].Key != "clientId" || p.Settings[0].Default != "38d7ab83" {
+		t.Fatalf("setting declaration %+v", p.Settings)
 	}
-	env.sets["jamendo-cc.clientId"] = "my-id"
+	a := NewProvider(p)
+
+	// no setting: the bundled public id
 	songs, _, err := a.Search(context.Background(), "moon", 1, 10)
 	if err != nil || len(songs) != 1 || songs[0].Name != "Moonlight" || songs[0].Extra["audio"] == "" || songs[0].Duration != 213 {
-		t.Fatalf("search %+v %v", songs, err)
+		t.Fatalf("search with the default %+v %v", songs, err)
 	}
+	if !strings.Contains(queries[len(queries)-1], "client_id=38d7ab83") {
+		t.Fatalf("default id not used: %v", queries)
+	}
+
+	// a user's own id wins
+	env.sets["jamendo-cc.clientId"] = "my-id"
+	if _, _, err := a.Search(context.Background(), "moon", 1, 10); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(queries[len(queries)-1], "client_id=my-id") {
+		t.Fatalf("own id not used: %v", queries)
+	}
+
+	// clearing it goes back to the default
+	delete(env.sets, "jamendo-cc.clientId")
+	if _, _, err := a.Search(context.Background(), "moon", 1, 10); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(queries[len(queries)-1], "client_id=38d7ab83") {
+		t.Fatalf("default id not restored: %v", queries)
+	}
+
+	// 429 and a refused client_id both say what to do, in the words the user sees
+	for _, mode := range []string{"429", "auth"} {
+		fail = mode
+		_, _, err := a.Search(context.Background(), "moon", 1, 10)
+		if CodeOf(err) != CodeRateLimited {
+			t.Fatalf("%s: %v", mode, err)
+		}
+		for _, want := range []string{"公用 client_id", "设置 → 音源 → Jamendo → 设置", "developer.jamendo.com"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("%s: %q lacks %q", mode, err.Error(), want)
+			}
+		}
+	}
+	fail = ""
+
 	ur, err := a.URL(&songs[0])
 	if err != nil || !strings.Contains(ur.URL, "trackid=1886257") {
 		t.Fatalf("url %+v %v", ur, err)
