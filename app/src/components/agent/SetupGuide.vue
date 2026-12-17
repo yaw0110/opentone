@@ -1,24 +1,41 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, ref } from "vue";
 import {
   ApiError,
   createAgentService,
   deleteAgentService,
+  detectAgentModels,
   getAgentConfig,
+  getAgentPreset,
+  getAgentPresets,
+  listStageModels,
   testAgentConfig,
   updateAgentService,
   type AgentConfigView,
+  type AgentDetectResult,
+  type AgentDetected,
+  type AgentPresetDetail,
+  type AgentPresetModel,
+  type AgentPresetsView,
   type AgentService,
 } from "../../api";
 import { useChatStore } from "../../stores/chat";
 import Icon from "../../ui/Icon.vue";
 import { emptyServiceForm, serviceBody, serviceHost, serviceTestBody, type ServiceForm } from "../../utils/agentConfigForm";
 import { readAgentFailure } from "../../utils/agentStream";
+import { forgetDraft, readModelDraft, rememberDraft, type ModelsFrom } from "../../utils/agentConfigDraft";
+import { OTHER_CARD, detectedPick, modelOptions, presetCard, presetModels, type ModelCard } from "../../utils/modelOptions";
 
 /*
- * Only the services the user saved, plus 「＋」 for a new one (no presets). Picking a card opens its
- * address and model to edit; 「测试并保存」 saves it and puts it in use. A local model (Ollama) is the
- * same form with the key left empty.
+ * The saved services, plus 「＋」 for a new one. A new one starts from the sidecar's provider cards
+ * (GET /api/agent/presets: address, environment names, 「去申请 Key」 link) - no provider is written
+ * here. Picking a card fills the address and puts the cursor in the Key box; the model names come from
+ * the service itself (POST /api/agent/models), else the catalogue (GET /api/agent/presets/{id}), else
+ * typing. A local service (Ollama, LM Studio) is found by GET /api/agent/detect when the new form
+ * opens, and 「使用」 saves it and puts it in use after the usual connection test.
+ *
+ * The form is a module-memory draft (utils/agentConfigDraft): leaving the page and coming back keeps
+ * what was typed, key included; a save or 「清空」 drops it. Nothing is written to disk.
  */
 defineProps<{ compact?: boolean }>();
 const emit = defineEmits<{ done: [] }>();
@@ -32,11 +49,41 @@ const editing = ref(false);
 const busy = ref(false);
 const confirmDelete = ref(false);
 const result = ref<{ ok: boolean; message: string; hint?: string } | null>(null);
+const presets = ref<AgentPresetsView | null>(null);
+const presetQuery = ref("");
+/** The card the form was filled from ("" = a saved service, "other" = 自己填地址). */
+const preset = ref("");
+const detail = ref<AgentPresetDetail | null>(null);
+const listed = ref<string[]>([]);
+const modelsFrom = ref<ModelsFrom>("none");
+const manual = ref(false);
+const detect = ref<AgentDetectResult | null>(null);
+const detectedModel = ref<Record<string, string>>({});
+const keyBox = ref<HTMLInputElement | null>(null);
+const urlBox = ref<HTMLInputElement | null>(null);
+const modelBox = ref<HTMLInputElement | null>(null);
 
 const current = computed(() => services.value.find((v) => v.id === picked.value));
 const isNew = computed(() => picked.value === "new");
 const hasKey = computed(() => !!current.value?.hasKey && !form.value.clearKey);
 const step = computed(() => (!form.value.baseURL.trim() || !form.value.model.trim() ? 1 : 3));
+const cards = computed(() => presetCard(presets.value, presetQuery.value));
+const chosen = computed(() => cards.value.find((c) => c.id === preset.value));
+const catalog = computed<AgentPresetModel[]>(() => presetModels(detail.value));
+const options = computed(() => modelOptions({ listed: listed.value, catalog: catalog.value, typed: manual.value ? form.value.model : "" }));
+const found = computed(() => detect.value?.found ?? []);
+
+function snapshot() {
+  return { form: { ...form.value }, preset: preset.value, models: [...listed.value], modelsFrom: modelsFrom.value, detect: detect.value };
+}
+
+function remember() {
+  rememberDraft(picked.value, snapshot());
+}
+
+function touch() {
+  remember();
+}
 
 function load(cfg: AgentConfigView, pick?: string) {
   services.value = cfg.services ?? [];
@@ -48,14 +95,119 @@ function select(id: string, open = true) {
   picked.value = id;
   confirmDelete.value = false;
   result.value = null;
-  const v = services.value.find((x) => x.id === id);
-  form.value = v
-    ? { baseURL: v.baseURL, model: v.model, apiKey: "", clearKey: false, contextWindow: v.contextWindow ? String(v.contextWindow) : "" }
-    : emptyServiceForm();
   editing.value = open || id === "new";
+  const d = readModelDraft(id);
+  const saved = services.value.find((x) => x.id === id);
+  const blank = !d.form.baseURL && !d.form.model && !d.form.apiKey && !d.preset && d.models.length === 0 && !d.detect;
+  if (!blank) {
+    form.value = { ...d.form };
+    preset.value = d.preset;
+    listed.value = [...d.models];
+    modelsFrom.value = d.modelsFrom;
+    detect.value = d.detect;
+    manual.value = !d.models.length && !!d.form.model;
+  } else if (saved) {
+    form.value = { baseURL: saved.baseURL, model: saved.model, apiKey: "", clearKey: false, contextWindow: saved.contextWindow ? String(saved.contextWindow) : "" };
+    preset.value = "";
+    listed.value = [];
+    modelsFrom.value = "none";
+    detect.value = null;
+    manual.value = true;
+  } else {
+    form.value = emptyServiceForm();
+    preset.value = "";
+    listed.value = [];
+    modelsFrom.value = "none";
+    detect.value = null;
+    manual.value = false;
+  }
+  if (id === "new" && !detect.value) void loadDetect();
+}
+
+async function loadPresets() {
+  try {
+    presets.value = await getAgentPresets();
+  } catch {
+    presets.value = null;
+  }
+}
+
+async function loadDetect() {
+  try {
+    detect.value = await detectAgentModels();
+  } catch {
+    detect.value = { found: [] };
+  }
+  remember();
+}
+
+async function pickCard(c: ModelCard) {
+  if (preset.value !== c.id) {
+    form.value.apiKey = "";
+    form.value.clearKey = false;
+  }
+  preset.value = c.id;
+  form.value.baseURL = c.baseURL;
+  form.value.model = "";
+  detail.value = null;
+  listed.value = [];
+  modelsFrom.value = "none";
+  manual.value = c.id === OTHER_CARD.id;
+  remember();
+  if (c.id !== OTHER_CARD.id) {
+    await loadDetail(c.id);
+    if (!c.needsKey) await loadModels();
+  }
+  await nextTick();
+  if (c.needsKey) keyBox.value?.focus();
+  else if (c.id === OTHER_CARD.id) urlBox.value?.focus();
+  else modelBox.value?.focus();
+}
+
+async function loadDetail(id: string) {
+  try {
+    detail.value = await getAgentPreset(id);
+  } catch {
+    detail.value = null;
+  }
+}
+
+/** The real model list first, the catalogue second, typing last. */
+async function loadModels() {
+  const baseURL = form.value.baseURL.trim();
+  if (!baseURL) return;
+  try {
+    const r = await listStageModels({ baseURL, apiKey: form.value.apiKey });
+    if (!r.error && r.models?.length) {
+      listed.value = r.models;
+      modelsFrom.value = "service";
+    } else {
+      listed.value = [];
+      modelsFrom.value = catalog.value.length ? "catalog" : "none";
+    }
+  } catch {
+    listed.value = [];
+    modelsFrom.value = catalog.value.length ? "catalog" : "none";
+  }
+  if (form.value.model && !options.value.some((m) => m.id === form.value.model)) manual.value = true;
+  remember();
+}
+
+async function useDetected(f: AgentDetected) {
+  const pick = detectedPick(f).pick(detectedModel.value[f.id]);
+  preset.value = pick.preset;
+  form.value.baseURL = pick.baseURL;
+  form.value.model = pick.model;
+  form.value.apiKey = "";
+  listed.value = [...pick.models];
+  modelsFrom.value = "service";
+  manual.value = false;
+  remember();
+  await testAndSave();
 }
 
 onMounted(async () => {
+  void loadPresets();
   try {
     load(await getAgentConfig());
   } catch {
@@ -71,6 +223,7 @@ function failure(e: unknown) {
 async function testAndSave() {
   busy.value = true;
   result.value = null;
+  const key = picked.value;
   try {
     const t = await testAgentConfig(serviceTestBody(form.value, isNew.value ? null : picked.value));
     if (!t.ok) {
@@ -78,7 +231,8 @@ async function testAndSave() {
       return;
     }
     const body = { ...serviceBody(form.value), activate: true };
-    const cfg = isNew.value ? await createAgentService(body) : await updateAgentService(picked.value, body);
+    const cfg = isNew.value ? await createAgentService(body) : await updateAgentService(key, body);
+    forgetDraft(key);
     load(cfg, cfg.id);
     result.value = { ok: true, message: "连接成功，已保存并使用" };
     await chat.refreshConfig();
@@ -90,6 +244,20 @@ async function testAndSave() {
   }
 }
 
+/** 「清空」: this card's draft and its fields. A saved service goes back to what is saved. */
+function clear() {
+  forgetDraft(picked.value);
+  const saved = services.value.find((x) => x.id === picked.value);
+  form.value = saved
+    ? { baseURL: saved.baseURL, model: saved.model, apiKey: "", clearKey: false, contextWindow: saved.contextWindow ? String(saved.contextWindow) : "" }
+    : emptyServiceForm();
+  preset.value = "";
+  listed.value = [];
+  modelsFrom.value = "none";
+  manual.value = !!saved;
+  result.value = null;
+}
+
 async function remove() {
   if (!confirmDelete.value) {
     confirmDelete.value = true;
@@ -97,6 +265,7 @@ async function remove() {
   }
   busy.value = true;
   try {
+    forgetDraft(picked.value);
     load(await deleteAgentService(picked.value));
     await chat.refreshConfig();
   } catch (e) {
@@ -118,7 +287,7 @@ async function remove() {
         <div class="num">1</div>
         <div class="body">
           <h3>选择服务</h3>
-          <div class="presets">
+          <div v-if="services.length" class="presets saved">
             <button
               v-for="v in services"
               :key="v.id"
@@ -138,15 +307,62 @@ async function remove() {
               <Icon name="plus" :size="18" />
             </button>
           </div>
+
+          <template v-if="isNew">
+            <div v-if="found.length" class="local">
+              <div v-for="f in found" :key="f.id" class="local-row">
+                <div class="local-head">
+                  <strong>{{ detectedPick(f).title }}</strong>
+                  <button type="button" class="cap small-btn" :disabled="busy" @click="useDetected(f)">使用</button>
+                </div>
+                <div class="row">
+                  <select v-if="f.models.length > 1" v-model="detectedModel[f.id]" class="input" aria-label="本机模型">
+                    <option v-for="m in f.models" :key="m" :value="m">{{ m }}</option>
+                  </select>
+                  <span class="faint">{{ f.baseURL }}</span>
+                </div>
+              </div>
+            </div>
+
+            <div v-if="!preset" class="providers">
+              <input v-model="presetQuery" class="input search" type="search" placeholder="搜索服务商（更多里找）" aria-label="搜索服务商" />
+              <div class="presets cards">
+                <button
+                  v-for="c in cards"
+                  :key="c.id"
+                  type="button"
+                  class="preset"
+                  :class="{ other: c.id === OTHER_CARD.id }"
+                  @click="pickCard(c)"
+                >
+                  <strong class="ellipsis">{{ c.name }}</strong>
+                  <span class="faint ellipsis">{{ c.host }}</span>
+                </button>
+              </div>
+            </div>
+
+            <div v-else class="chosen">
+              <div class="chosen-head">
+                <strong>{{ chosen?.name || preset }}</strong>
+                <span class="faint">{{ chosen?.host || serviceHost(form.baseURL) }}</span>
+                <button type="button" class="quiet small" @click="preset = ''">换一个</button>
+              </div>
+              <label class="field"><span>接口地址</span><input ref="urlBox" v-model="form.baseURL" class="input" type="url" placeholder="https://…/v1" @input="remember" /></label>
+              <div v-if="chosen?.doc && !chosen?.local" class="doc">
+                <a :href="chosen.doc" target="_blank" rel="noopener noreferrer">去申请 Key</a>
+              </div>
+              <p v-else-if="chosen?.local" class="faint doc">本机服务，不需要 Key</p>
+            </div>
+          </template>
+
           <button v-if="!isNew" type="button" class="quiet small" @click="editing = !editing">{{ editing ? "收起" : "修改" }}</button>
-          <div v-if="editing" class="adv">
-            <label class="field"><span>接口地址</span><input v-model="form.baseURL" class="input" type="url" placeholder="https://…/v1" /></label>
-            <label class="field"><span>模型名</span><input v-model="form.model" class="input" type="text" /></label>
+          <div v-if="editing && !isNew" class="adv">
+            <label class="field"><span>接口地址</span><input v-model="form.baseURL" class="input" type="url" placeholder="https://…/v1" @input="remember" /></label>
             <label class="field">
               <span>上下文窗口（token，留空自动，最小 16384）</span>
-              <input v-model="form.contextWindow" class="input" type="text" inputmode="numeric" placeholder="自动" />
+              <input v-model="form.contextWindow" class="input" type="text" inputmode="numeric" placeholder="自动" @input="remember" />
             </label>
-            <button v-if="!isNew" type="button" class="quiet small danger" :disabled="busy" @click="remove">
+            <button type="button" class="quiet small danger" :disabled="busy" @click="remove">
               {{ confirmDelete ? "再点一次确认删除" : "删除这个服务" }}
             </button>
           </div>
@@ -157,21 +373,42 @@ async function remove() {
         <div class="body">
           <h3>填写 Key</h3>
           <input
+            ref="keyBox"
             v-model="form.apiKey"
             class="input key"
             type="password"
             autocomplete="off"
-            :placeholder="hasKey ? '已保存（留空不改）' : '没有 Key 可留空（如本机 Ollama）'"
+            :placeholder="hasKey ? '已保存（留空不改）' : isNew && chosen?.local ? '本机服务不需要 Key' : '粘贴服务商给你的 Key'"
             aria-label="API Key"
-            @input="form.clearKey = false"
+            @input="form.clearKey = false; remember()"
+            @blur="loadModels"
           />
-          <button v-if="hasKey" type="button" class="quiet small" @click="form.clearKey = true">清除已保存的 Key</button>
+          <button v-if="hasKey" type="button" class="quiet small" @click="form.clearKey = true; remember()">清除已保存的 Key</button>
         </div>
       </li>
       <li :class="{ now: step === 3 && !result?.ok, done: result?.ok }">
         <div class="num">3</div>
         <div class="body">
           <h3>测试连接</h3>
+          <template v-if="isNew">
+            <label class="field"><span>模型名</span>
+              <template v-if="options.length && !manual">
+                <select v-model="form.model" class="input" aria-label="模型名" @change="remember">
+                  <option value="">请选择模型</option>
+                  <option v-for="m in options" :key="m.id" :value="m.id" :disabled="!m.tools">
+                    {{ m.name }}{{ m.tools ? "" : "（" + m.note + "）" }}
+                  </option>
+                </select>
+              </template>
+              <input v-else ref="modelBox" v-model="form.model" class="input" type="text" placeholder="模型名，如 deepseek-chat" aria-label="模型名" @input="touch" />
+              <span class="faint from">{{ modelsFrom === "service" ? "来自这个服务列出的模型" : modelsFrom === "catalog" ? "取不到列表，来自目录；也可以手填" : "手填模型名" }}</span>
+            </label>
+            <div class="row">
+              <button type="button" class="quiet small" @click="manual = !manual">{{ manual ? "从列表选" : "手填模型名" }}</button>
+              <button type="button" class="quiet small" :disabled="busy || !form.baseURL.trim()" @click="loadModels">刷新模型列表</button>
+              <button type="button" class="quiet small" @click="clear">清空</button>
+            </div>
+          </template>
           <div class="row">
             <button type="button" class="cap primary" :disabled="busy || step < 3" @click="testAndSave">
               <span v-if="busy" class="spin" />{{ busy ? "正在连接…" : "测试并保存" }}
@@ -257,6 +494,9 @@ h3 {
   grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
   gap: 6px;
 }
+.presets.saved {
+  margin-bottom: 10px;
+}
 .preset {
   display: grid;
   gap: 1px;
@@ -275,6 +515,9 @@ h3 {
 .preset.on {
   border-color: var(--ag-text);
   background: var(--ag-select);
+}
+.preset.other {
+  border-style: dashed;
 }
 .preset strong {
   font-weight: 500;
@@ -304,28 +547,81 @@ h3 {
   justify-self: start;
   color: var(--danger);
 }
-.note,
-.hint {
+.hint,
+.from {
   margin-top: 8px;
   font-size: var(--fs-xs);
+}
+.from {
+  display: block;
+  margin: 4px 0 0;
 }
 .small {
   margin-top: 8px;
   font-size: var(--fs-xs);
+}
+.small-btn {
+  font-size: var(--fs-xs);
+  padding: 3px 10px;
 }
 .adv {
   display: grid;
   margin-top: 10px;
 }
 .adv .input,
-.key {
+.key,
+.search {
   width: 100%;
+}
+.search {
+  margin-bottom: 8px;
+}
+.cards {
+  max-height: 260px;
+  overflow: auto;
+}
+.chosen {
+  display: grid;
+  gap: 8px;
+}
+.chosen-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+.chosen-head .small {
+  margin: 0;
+  margin-left: auto;
+}
+.doc a {
+  font-size: var(--fs-xs);
+  color: var(--ag-link, var(--text-2));
+}
+.local {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.local-row {
+  padding: 9px 12px;
+  border-radius: calc(var(--ag-r-card) - 4px);
+  background: var(--ag-btn2-bg);
+}
+.local-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 .row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+}
+.row .small {
+  margin-top: 0;
 }
 .res {
   display: inline-flex;
