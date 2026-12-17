@@ -16,7 +16,7 @@ code:
   - sidecar/internal/logsink/logsink.go
   - sidecar/internal/stream/cache.go
 related: [business/startup.md, business/source-maps.md, business/downloads-export.md, business/filter-rules.md, platform/data-store.md, platform/logging-security.md, agent/model-services.md, agent/mcp-cli.md]
-updated: 2026-12-19（O1e：一键接入的 Claude Desktop / Cursor 配置文件位置；保留 3 份备份、符号链接与原权限、Claude Desktop 需重启）
+updated: 2026-12-19（O1e：一键接入的 Claude Desktop / Cursor 配置文件位置；保留 3 份备份、符号链接与原权限、Claude Desktop 需重启；O1d：`welcome_done`、`ui_mode` 自动切换与审批默认 `auto`）
 ---
 
 # 设置项与数据位置
@@ -47,13 +47,14 @@ updated: 2026-12-19（O1e：一键接入的 Claude Desktop / Cursor 配置文件
 | 启用的平台、平台优先级 | `config.toml` 的 `platforms`、`platformOrder` | 0.3 秒后自动保存；下一次搜索 / 排序 / 换源 |
 | 下载目录、格式、码率、写 `.lrc`、嵌入歌词 | `config.toml` 的 `downloadDir`、`downloadFormat`、`mp3Bitrate`、`writeLrc`、`embedLyrics` | 点「保存」；下一个下载任务 |
 | 自动确认替代版本、小时数 | `config.toml` 的 `autoConfirm`、`autoConfirmHours` | 点「保存」；启动与每 10 分钟 |
-| 助手模型服务（多服务）、审批模式 | `agent.toml`（与 `config.toml` 同目录，0600） | 保存即生效；见 agent/model-services.md |
+| 助手模型服务（多服务）、审批模式 | `agent.toml`（与 `config.toml` 同目录，0600） | 保存即生效；审批默认 `auto`（没写过 `approval` 的配置），显式写着 `ask` 的不变；见 agent/model-services.md |
 | 音源插件：安装、启用 / 停用 | 表 `plugins` + 文件 `<库所在目录>/plugins/<id>.js` | 立即（见 [plugins.md](../platform/plugins.md)）；装好默认启用，`platforms` 不为空时自动加进去 |
 | 音源插件的设置项（插件自己声明，如 Cookie、地区） | `plugin-settings.json`（与 `config.toml` 同目录，0600）；**不进数据库、日志、会话导出，不给模型看** | 立即；插件下一次调用就读到新值 |
 | 外部 agent（MCP）三个开关 | `config.toml` 的 `[mcp]`（`enabled`、`allowWrite`、`allowDownload`） | 立即 |
 | 外部客户端一键接入（Claude Desktop / Cursor / WorkBuddy） | 各客户端**自己的**配置文件：`~/Library/Application Support/Claude/claude_desktop_config.json`、`~/.cursor/mcp.json`、`~/.workbuddy/mcp.json`。只改 `mcpServers.opentone` 的 `command` 与 `args`，保留其它条目与设置（条目内其它字段 `disabled`、`env`、`timeout`、未知键，以及所有顶层字段）；文件按 JSON 重新缩进写出，不承诺逐字节不变。写前备份成 `<文件名>.bak-<时间戳>`，每个文件只留最近 3 份；目标文件是符号链接时写进它指向的真实文件；已有文件保留原权限，新文件才 0600 | 点设置页该页签的「一键接入」并在确认框里确认（确认框按真实的 `allowDownload` 写下载权限；总开关关时同一条里一并打开），或 `opentone-sidecar mcp --install <客户端>`；之后**在该客户端里重新连接这个 MCP 服务**——Claude Desktop 要**重启 Claude Desktop**（它只在启动时读配置）。WorkBuddy 另在侧栏「插件 → MCP 服务器」确认状态灯变绿（条目是停用状态时设置页与命令行都会提示去 WorkBuddy 里启用；别的客户端给通用说法） |
 | 过滤规则、关键词与歌曲黑名单 | 表 `filter_rules`、`blacklist_keywords`、`blacklist_songs` | 立即（见 [filter-rules.md](filter-rules.md)） |
-| 界面模式（App / Agent） | kv `ui_mode` | 立即；默认 App |
+| 界面模式（App / Agent） | kv `ui_mode` | 立即；没记录时默认 App，但若用户从没手动选过、又通过首次启动引导或导入配好了模型，则自动进入 Agent 并写入 `ui_mode`（`useUiStore().adoptAgentMode()`）；用户手动选过（写过的 `ui_mode`）就不再自动改 |
+| 首次启动引导是否已关闭 | kv `welcome_done` | 首次启动时读；「跳过」或「进入」写 `true`。设置 →「后台服务 → 重新打开首次启动引导」只重开，不改这个值 |
 | 最后打开的助手会话 | kv `agent_last_session` | 整页刷新后自动打开 |
 | 音乐区是否展开与宽度（300–640px） | kv `agent_workspace` | 立即 |
 | 播放队列、模式 / 音量 | kv `player`、`player-prefs` | 改动后 0.4 秒防抖写入（见 [queue.md](queue.md)） |

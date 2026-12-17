@@ -79,7 +79,7 @@ export const useChatStore = defineStore("chat", () => {
   const loading = ref(false);
   const configured = ref<boolean | null>(null);
   const model = ref("");
-  const approval = ref<ApprovalMode>("ask");
+  const approval = ref<ApprovalMode>("auto");
   const tools = ref<ToolListing[]>([]);
   const turnError = ref<AgentError | null>(null);
   const contextWindow = ref(0);

@@ -197,6 +197,8 @@ export interface LocalStatus {
   missing?: string[];
   truncated?: boolean;
   error?: string;
+  /** ~/Music when it exists and may be added (R7); "" on Android or when there is no such folder. */
+  homeMusic?: string;
 }
 
 export function localStatus() {
@@ -366,15 +368,22 @@ export interface PluginPreview {
   settings: PluginSettingDecl[];
   sha256: string;
   size: number;
-  origin: "file" | "url" | "text";
+  origin: "file" | "url" | "text" | "builtin";
   sourceUrl?: string;
   kind: PluginInstallKind;
   oldVersion?: string;
   newHosts: string[];
 }
 
+/** A plugin carried in the app (R10): never installed until the user confirms it. */
+export interface BuiltinPlugin {
+  id: string;
+  name: string;
+  version: string;
+}
+
 export function listPlugins() {
-  return get<{ plugins: PluginInfo[] }>("/api/plugins");
+  return get<{ plugins: PluginInfo[]; builtin?: BuiltinPlugin[] }>("/api/plugins");
 }
 
 export function inspectPlugin(input: { text: string; origin: "file" | "text" } | { url: string }) {
@@ -487,7 +496,7 @@ export interface SetupResult {
   models: { index: number; id?: string; ok: boolean; message?: string }[];
 }
 
-export function inspectSetup(body: { text: string; filename?: string } | { data: string; filename: string } | { url: string }) {
+export function inspectSetup(body: { text: string; filename?: string } | { data: string; filename: string } | { url: string } | { builtin: string }) {
   return post<SetupInspectResult>("/api/setup/inspect", body);
 }
 

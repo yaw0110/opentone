@@ -10,7 +10,7 @@ import Icon from "../../ui/Icon.vue";
 import SetupImportControl, { IMPORT_ACCEPT } from "../../ui/SetupImportControl.vue";
 import { askConfirm } from "../../ui/confirmBar";
 import type { SetupSummary } from "../../ui/setupImport";
-import { capLabels, originLabel, shortSha } from "../../utils/pluginView";
+import { capLabels, originLabel, shortSha, versionOlder } from "../../utils/pluginView";
 import PluginSettingsDialog from "./PluginSettingsDialog.vue";
 
 /*
@@ -115,6 +115,18 @@ function onAddFile(e: Event) {
   const f = input.files?.[0];
   input.value = ""; // so picking the same file again still fires
   if (f) pickedFile.value = { name: f.name, size: f.size, bytes: f.arrayBuffer().then((b) => new Uint8Array(b)) };
+}
+
+/* 装上 Jamendo (R10): the bundled CC source, through the same confirmation as any import. */
+const jamendo = computed(() => plugins.list.find((p) => p.id === "jamendo-cc"));
+const bundled = computed(() => plugins.builtin.find((b) => b.id === "jamendo-cc"));
+const jamendoOld = computed(() => !!jamendo.value && !!bundled.value && versionOlder(jamendo.value.version, bundled.value.version));
+const showJamendo = computed(() => !!bundled.value && (!jamendo.value || jamendoOld.value));
+
+function addJamendo() {
+  closeMenu();
+  err.value = "";
+  void setup.installBuiltin("jamendo-cc", "settings");
 }
 
 function add(way: "paste" | "link") {
@@ -251,6 +263,9 @@ function when(ms: number) {
           <button type="button" class="menu-item" role="menuitem" @click="addFile"><Icon name="folder" :size="16" />从文件</button>
           <button type="button" class="menu-item" role="menuitem" @click="add('paste')"><Icon name="compose" :size="16" />粘贴文本</button>
           <button type="button" class="menu-item" role="menuitem" @click="add('link')"><Icon name="link" :size="16" />从链接</button>
+          <button v-if="showJamendo" type="button" class="menu-item" role="menuitem" @click="addJamendo">
+            <Icon name="plus" :size="16" />{{ jamendoOld ? "更新 Jamendo" : "装上 Jamendo（CC 音乐）" }}
+          </button>
         </template>
         <template v-else-if="menuPlugin">
           <button v-if="menuPlugin.settings.length" type="button" class="menu-item" role="menuitem" @click="openSettings(menuPlugin)"><Icon name="settings" :size="16" />设置</button>

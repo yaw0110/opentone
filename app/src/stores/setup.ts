@@ -11,7 +11,7 @@ export const MAX_IMPORT_BYTES = 16 << 20;
  * POST /api/setup/inspect's request. A file goes as base64 of its bytes, whatever it is: the sidecar tells
  * a zip from text; deciding here would have to read the same bytes twice.
  */
-export type SetupInput = { text: string } | { data: string; filename: string } | { url: string };
+export type SetupInput = { text: string } | { data: string; filename: string } | { url: string } | { builtin: string };
 
 /**
  * The result of one import (docs/wiki/platform/setup-import.md). "done" carries the per-item result;
@@ -63,6 +63,8 @@ export const useSetupStore = defineStore("setup", () => {
       const summary = setupSummary(res, { activate: pick.activate, hasActiveBefore, models: result.models });
       show(summary);
       await refresh();
+      // R9: a first model configured by an import enters Agent mode, unless a mode was already chosen.
+      if (summary.modelsSaved) adoptAgentMode();
       return { kind: "done", result, summary };
     } catch (err) {
       return { kind: "failed", message: pluginFailure(err) };
@@ -85,6 +87,11 @@ export const useSetupStore = defineStore("setup", () => {
     const u = url.trim();
     if (!u) return { kind: "empty" };
     return run({ url: u }, source);
+  }
+
+  /** 装上 Jamendo (R10): the bundled plugin goes through the same inspect → confirm → apply. */
+  async function installBuiltin(id: string, source = "settings"): Promise<SetupOutcome> {
+    return run({ builtin: id }, source);
   }
 
   /**
@@ -132,8 +139,17 @@ export const useSetupStore = defineStore("setup", () => {
     }
   }
 
-  return { busy, last, inspectFile, inspectText, inspectURL, listModels, duplicateOf, testModel };
+  return { busy, last, inspectFile, inspectText, inspectURL, installBuiltin, listModels, duplicateOf, testModel };
 });
+
+/** R9: an import that saved a model may take a never-chosen window into Agent mode. */
+function adoptAgentMode() {
+  try {
+    void import("./ui").then(({ useUiStore }) => useUiStore().adoptAgentMode());
+  } catch {
+    /* no pinia yet: nothing to switch */
+  }
+}
 
 /** The one toast of an import. */
 function show(s: SetupSummary) {

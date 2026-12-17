@@ -59,4 +59,34 @@ describe("ui mode", () => {
     await ui.init();
     expect(ui.mode).toBe("agent");
   });
+
+  it("a model configured in the guide takes a never-chosen window into Agent mode and writes kv (R9)", async () => {
+    const { useUiStore } = await import("./ui");
+    const ui = useUiStore();
+    await ui.init();
+    ui.adoptAgentMode();
+    expect(ui.mode).toBe("agent");
+    expect(state.get("ui_mode")).toBe("agent");
+  });
+
+  it("a mode saved from before stays exactly as it is", async () => {
+    state.set("ui_mode", "app");
+    const { useUiStore } = await import("./ui");
+    const ui = useUiStore();
+    await ui.init();
+    ui.adoptAgentMode();
+    expect(ui.mode).toBe("app");
+    expect(putState).not.toHaveBeenCalledWith("ui_mode", "agent");
+  });
+
+  it("a mode chosen in this window is not overridden by a later model", async () => {
+    const { useUiStore } = await import("./ui");
+    const ui = useUiStore();
+    await ui.init();
+    ui.setMode("app");
+    vi.mocked(putState).mockClear();
+    ui.adoptAgentMode();
+    expect(ui.mode).toBe("app");
+    expect(putState).not.toHaveBeenCalled();
+  });
 });

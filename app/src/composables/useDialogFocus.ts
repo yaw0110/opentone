@@ -21,7 +21,13 @@ if (typeof document !== "undefined") {
  * puts focus back on the control that opened it. Esc is heard on window in the
  * bubble phase, so a popover inside (useAnchored, capture phase) closes first.
  */
-export function useDialogFocus(open: () => boolean, root: Ref<HTMLElement | null | undefined>, close: () => void) {
+export function useDialogFocus(
+  open: () => boolean,
+  root: Ref<HTMLElement | null | undefined>,
+  close: () => void,
+  /** False while something it opened is on top: Esc then reaches that layer instead. */
+  canClose: () => boolean = () => true,
+) {
   const f = focusReturn({
     active: () =>
       document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null,
@@ -29,7 +35,7 @@ export function useDialogFocus(open: () => boolean, root: Ref<HTMLElement | null
     first: () => root.value?.querySelector<HTMLElement>(FOCUSABLE) ?? root.value ?? null,
   });
   const onKey = (e: KeyboardEvent) => {
-    if (e.key !== "Escape" || e.defaultPrevented) return;
+    if (e.key !== "Escape" || e.defaultPrevented || !canClose()) return;
     e.preventDefault();
     close();
   };

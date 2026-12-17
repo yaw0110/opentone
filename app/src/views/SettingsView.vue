@@ -7,6 +7,7 @@ import { readAgentFailure } from "../utils/agentStream";
 import { useBlacklistStore } from "../stores/blacklist";
 import { themeChoices, useSettingsStore } from "../stores/settings";
 import { useSidecarStore } from "../stores/sidecar";
+import { useWelcomeStore } from "../stores/welcome";
 import Icon from "../ui/Icon.vue";
 import SetupGuide from "../components/agent/SetupGuide.vue";
 import PluginSection from "../components/settings/PluginSection.vue";
@@ -35,6 +36,7 @@ const settings = useSettingsStore();
 const themes = themeChoices();
 const desktopTools = desktopDownloadTools();
 const sidecar = useSidecarStore();
+const welcome = useWelcomeStore();
 const blacklist = useBlacklistStore();
 const newKeyword = ref("");
 async function addKeyword() {
@@ -89,13 +91,13 @@ async function removeRule(rule: FilterRule) {
   }
 }
 /* Model services are the same cards as Agent mode's 「模型设置」 (SetupGuide); approval is saved on its own. */
-const agentApproval = ref<AgentForm["approval"]>("ask");
+const agentApproval = ref<AgentForm["approval"]>("auto");
 const agentMsg = ref("");
 
 async function loadAgent() {
   try {
     const cfg = await getAgentConfig();
-    agentApproval.value = cfg.approval === "readonly" || cfg.approval === "auto" ? cfg.approval : "ask";
+    agentApproval.value = cfg.approval === "readonly" || cfg.approval === "ask" ? cfg.approval : "auto";
   } catch {
     /* sidecar unreachable */
   }
@@ -678,6 +680,8 @@ async function pickDownloadDir() {
           </dd>
         </div>
       </dl>
+      <p class="muted blurb">首次启动时看过的引导可以再看一遍。</p>
+      <button type="button" class="btn" @click="welcome.reopen()">重新打开首次启动引导</button>
     </section>
   </div>
 </template>

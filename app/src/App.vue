@@ -12,6 +12,7 @@ import ConfirmBar from "./ui/ConfirmBar.vue";
 import PresentCard from "./components/PresentCard.vue";
 import PluginInstallDialog from "./ui/PluginInstallDialog.vue";
 import SetupImportDialog from "./ui/SetupImportDialog.vue";
+import WelcomeGuide from "./ui/WelcomeGuide.vue";
 import MCPSetupDialog from "./ui/MCPSetupDialog.vue";
 import AgentMode from "./components/agent/AgentMode.vue";
 import ModeSwitch from "./components/ModeSwitch.vue";
@@ -19,6 +20,7 @@ import ToastStack from "./components/ToastStack.vue";
 import PhoneDrawer from "./components/PhoneDrawer.vue";
 import { usePhoneShell } from "./composables/usePhoneShell";
 import { useUiStore } from "./stores/ui";
+import { useWelcomeStore } from "./stores/welcome";
 import { startAgentChannel } from "./stores/agent";
 import { toast } from "./stores/toast";
 import { useBlacklistStore } from "./stores/blacklist";
@@ -45,6 +47,7 @@ function bootstrapApp() {
   if (bootstrapped) return;
   bootstrapped = true;
   void ui.init();
+  void useWelcomeStore().check();
   void settings.init().catch(() => toast("无法读取平台列表", { kind: "error" }));
   downloads.start();
   startAgentChannel();
@@ -162,6 +165,7 @@ const menuDot = computed(() => downloads.active > 0 || sourceMap.remaining > 0);
     <VersionPicker />
     <PresentCard />
     <ConfirmBar />
+    <WelcomeGuide />
     <PluginInstallDialog />
     <SetupImportDialog />
     <MCPSetupDialog />

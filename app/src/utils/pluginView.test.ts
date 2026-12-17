@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { capLabels, hostRows, installTitle, installVerb, originLabel, requester, settingsLine, shortSha } from "./pluginView";
+import { capLabels, hostRows, installTitle, installVerb, originLabel, requester, settingsLine, shortSha, versionOlder } from "./pluginView";
 
 describe("plugin view words", () => {
   it("names capabilities in a fixed order", () => {
@@ -22,6 +22,15 @@ describe("plugin view words", () => {
     expect(originLabel("url", "https://x.example/a.js")).toBe("链接 https://x.example/a.js");
     expect(originLabel("file")).toBe("本机文件");
     expect(originLabel("text")).toBe("AI 提交的代码");
+    expect(originLabel("builtin")).toBe("随 OpenTone 附带");
+  });
+
+  it("tells an older bundled version from the installed one (R10)", () => {
+    expect(versionOlder("1.0.0", "1.1.0")).toBe(true);
+    expect(versionOlder("1.1.0", "1.1.0")).toBe(false);
+    expect(versionOlder("1.2.0", "1.1.9")).toBe(false);
+    expect(versionOlder("1.1", "1.1.0")).toBe(false);
+    expect(versionOlder("1.1.0-beta", "1.1.0")).toBe(false);
   });
 
   it("marks new hosts only on upgrades", () => {

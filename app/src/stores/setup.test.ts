@@ -28,6 +28,7 @@ const srv = vi.hoisted(() => ({
   tested: [] as unknown[],
   testError: null as Error | null,
   testResult: null as unknown,
+  adopted: 0,
 }));
 
 vi.mock("../api", async (orig) => ({
@@ -60,6 +61,8 @@ vi.mock("../api", async (orig) => ({
 vi.mock("./plugins", () => ({ usePluginsStore: () => ({ refresh: async () => {} }) }));
 vi.mock("./settings", () => ({ useSettingsStore: () => ({ init: async () => {} }) }));
 vi.mock("./toast", () => ({ toast: (message: string, opts?: { kind?: string }) => void srv.toast.push({ message, kind: opts?.kind }) }));
+// R9: a model saved by the import takes a window that never chose a mode into Agent mode.
+vi.mock("./ui", () => ({ useUiStore: () => ({ adoptAgentMode: () => void srv.adopted++ }) }));
 
 import { MAX_IMPORT_BYTES, useSetupStore } from "./setup";
 
@@ -125,6 +128,7 @@ beforeEach(() => {
   srv.tested = [];
   srv.testError = null;
   srv.testResult = null;
+  srv.adopted = 0;
 });
 afterEach(() => {
   setupImportRequest.value = null;
@@ -266,6 +270,24 @@ describe("confirming", () => {
     await answer({ plugins: [], models: [{ index: 0 }] });
     const r = await p;
     expect(r.kind === "done" && r.summary.modelInUse).toBe(true);
+  });
+
+  it("a saved model takes a never-chosen window into Agent mode; plugins alone do not (R9)", async () => {
+    srv.inspectResult = inspect({ models: [model(0)] });
+    srv.applyResult = { plugins: [], models: [{ index: 0, id: "s1", ok: true }] };
+    const p = store_text();
+    await answer({ plugins: [], models: [{ index: 0 }], activate: 0 });
+    await p;
+    await new Promise((r) => setTimeout(r, 0));
+    expect(srv.adopted).toBe(1);
+
+    srv.inspectResult = inspect({ plugins: [plugin("a")] });
+    srv.applyResult = { plugins: [{ id: "a", name: "音源 a", ok: true }], models: [] };
+    const q = store_text();
+    await answer({ plugins: ["stage-a"], models: [], activate: -1 });
+    await q;
+    await new Promise((r) => setTimeout(r, 0));
+    expect(srv.adopted).toBe(1);
   });
 
   it("apply failing at the request level is a failure with its reason", async () => {

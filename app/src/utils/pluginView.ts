@@ -50,9 +50,22 @@ export function requester(source?: string): string {
 
 /** Where the code came from. */
 export function originLabel(origin: string, sourceUrl?: string): string {
+  if (origin === "builtin") return "随 OpenTone 附带";
   if (origin === "url") return sourceUrl ? `链接 ${sourceUrl}` : "链接";
   if (origin === "file") return "本机文件";
   return "AI 提交的代码";
+}
+
+/** True when version a is older than b (x.y.z[-pre]); enough for the builtin's update hint. */
+export function versionOlder(a: string, b: string): boolean {
+  const cut = (v: string) => v.split("-")[0].split(".").map((n) => parseInt(n, 10) || 0);
+  const x = cut(a);
+  const y = cut(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] ?? 0) - (y[i] ?? 0);
+    if (d) return d < 0;
+  }
+  return false;
 }
 
 /** Settings a plugin declares, as one line: 「Cookie（凭证）、地区」. */
