@@ -20,7 +20,7 @@ PROXY_PORT=${E2E_PROXY_PORT:-18996}
 VITE_PORT=1420                      # 固定：sidecar 的 CORS 只放行 http://localhost:1420
 TOKEN=${E2E_TOKEN:-e2e}
 SUITE_TIMEOUT=${E2E_SUITE_TIMEOUT:-900}
-DEFAULT_SUITES="app agent phone q1 q1b h1b h1c h1d h1e h1f plugins local idem setup"
+DEFAULT_SUITES="app agent phone q1 q1b h1b h1c h1d h1e h1f plugins local idem setup models"
 ALL_SUITES="$DEFAULT_SUITES prod shots"
 export PLAYWRIGHT_BROWSERS_PATH=${PLAYWRIGHT_BROWSERS_PATH:-$WORK/browsers}
 
@@ -40,6 +40,7 @@ desc() {
     h1e)   echo "H1e 模型 503 自动重试页脚与明细、sidecar 日志落盘与脱敏" ;;
     h1f)   echo "H1f 读往期会话工具（真模型：需要 OT_KEY / OT_UPSTREAM / OT_MODEL，否则 SKIP）" ;;
     idem)  echo "幂等键（D-50）：外部来源带同一个 idempotency_key 调 create_playlist 两次，库里只有一个歌单；不同 key 各建一个" ;;
+    models) echo "模型表单（O1c）：服务商卡片来自目录、选中填地址与焦点到 Key、本机模型探测（隐藏参数指到假服务）一键使用并保存（M01）" ;;
     setup) echo "设置导入（O1b）：空状态直接打开导入控件、设置页「添加音源」三项走同一个控件、确认框列出 zip 里的 3+1 并逐项勾选、取消不装、导入后音源启用与模型在用、同一服务再次导入只更新、合并文件、从链接（http 被拒、取不到时给出原因）、needsModel 未选不能勾、取模型名、Key 不外露、手机宽度（S00-S12）" ;;
     plugins) echo "音源插件：从文件导入与确认框、设置项、搜索与播放（假数据插件）、停用、AI 安装必弹确认框、卸载、手机宽度（P01-P09）" ;;
     shots) echo "README 截图（不是测试）：生产构建 + 真实音源插件 + 真模型，在隔离的临时数据里截图（需要 OT_KEY/OT_UPSTREAM/OT_MODEL 与 SHOTS_PLUGINS；需显式点名）" ;;
@@ -124,7 +125,7 @@ build_prod() {
 # S_MODEL: none（不用模型）| fake（假模型）| real（真模型，经 keyproxy）
 # S_SOURCES: 1 = 起环境后装上假的目录音源（fake/plugins.mjs 的 CATALOG；OpenTone 不自带平台，没有音源就搜不到歌）
 suite_cfg() {
-  S_MODEL=fake; S_APPROVAL=ask; S_FRONT=dev; S_SHARE=0; S_LOOP=0; S_SOURCES=1
+  S_MODEL=fake; S_APPROVAL=ask; S_FRONT=dev; S_SHARE=0; S_LOOP=0; S_SOURCES=1; S_DETECT=0
   case $1 in
     plugins) S_APPROVAL=auto; S_SOURCES=0 ;;
     local) S_MODEL=none ;;   # 从零装插件；auto 用来证明 AI 安装仍要确认
@@ -132,6 +133,7 @@ suite_cfg() {
     h1b|h1c|h1e) S_APPROVAL=auto ;;
     idem) S_MODEL=none ;;
     setup) S_MODEL=fake; S_SOURCES=0 ;;   # 从零开始：没有音源；假模型给导入的 .env 里的地址，也记下列模型名用的 Key
+    models) S_MODEL=none; S_SOURCES=0; S_DETECT=1 ;;   # 没有 agent.toml；假本机模型给 GET /api/agent/detect
     h1f) S_MODEL=real; S_APPROVAL=auto; S_SHARE=1 ;;
     shots) S_MODEL=real; S_APPROVAL=ask; S_SHARE=1; S_SOURCES=0; S_FRONT=prod ;;   # 真音源、真模型，不用假数据
     prod) S_FRONT=prod ;;
@@ -169,11 +171,11 @@ start_env() { # 套件 标签
   # Every place a client config is looked up (clientsetup) points into $W/home: Claude
   # Desktop's path reads APPDATA on Windows / XDG_CONFIG_HOME on Linux.
   env HOME="$W/home" USERPROFILE="$W/home" APPDATA="$W/home/AppData/Roaming" XDG_CONFIG_HOME="$W/home/.config" \
-    "$SIDECAR_BIN" --port "$API_PORT" --token "$TOKEN" --config "$W/cfg/config.toml" --data "$W/data" $([ "$S_LOOP" = 1 ] && echo --plugin-allow-loopback) \
+    "$SIDECAR_BIN" --port "$API_PORT" --token "$TOKEN" --config "$W/cfg/config.toml" --data "$W/data" $([ "$S_LOOP" = 1 ] && echo --plugin-allow-loopback) $([ "$S_DETECT" = 1 ] && echo --agent-detect-ollama http://127.0.0.1:$FAKE_PORT/v1) \
     < "$W/stdin.fifo" > "$W/sidecar.log" 2>&1 3>&- &
   PIDS="$PIDS $!"
   # 假服务器（fake/model.mjs）同时给假模型和测试音源的音频：用假模型或装了测试音源时都要起
-  if [ "$S_MODEL" = fake ] || [ "$S_SOURCES" = 1 ]; then
+  if [ "$S_MODEL" = fake ] || [ "$S_SOURCES" = 1 ] || [ "$S_DETECT" = 1 ]; then
     FAKE_PORT=$FAKE_PORT node "$HERE/fake/model.mjs" > "$W/fake.log" 2>&1 3>&- & PIDS="$PIDS $!"
   fi
   [ "$S_MODEL" = real ] && { KEYPROXY_PORT=$PROXY_PORT node "$HERE/fake/keyproxy.mjs" > "$W/keyproxy.log" 2>&1 3>&- & PIDS="$PIDS $!"; }
