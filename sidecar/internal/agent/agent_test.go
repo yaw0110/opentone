@@ -32,7 +32,7 @@ func TestConfigStore(t *testing.T) {
 		t.Fatal(path)
 	}
 	cs, err := LoadConfig(path)
-	if err != nil || cs.Get().Approval != ApprovalAsk || cs.Get().Configured() {
+	if err != nil || cs.Get().Approval != ApprovalAuto || cs.Get().Configured() {
 		t.Fatalf("%+v %v", cs.Get(), err)
 	}
 	if err := cs.Put(Config{BaseURL: " https://x/v1 ", APIKey: "k", Model: "m", Approval: "bogus"}); err != nil {
@@ -51,7 +51,7 @@ func TestConfigStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := cs2.Get()
-	if c.BaseURL != "https://x/v1" || c.APIKey != "k" || c.Model != "m" || c.Approval != ApprovalAsk || !c.Configured() {
+	if c.BaseURL != "https://x/v1" || c.APIKey != "k" || c.Model != "m" || c.Approval != ApprovalAuto || !c.Configured() {
 		t.Fatalf("%+v", c)
 	}
 	if err := os.WriteFile(path, []byte("not = [toml"), 0o600); err != nil {
@@ -322,5 +322,54 @@ func TestSummarizeKeepsRefs(t *testing.T) {
 	// Nothing with a ref: no promise about refs.
 	if got := summarize(provider.FunctionCall{Name: "x"}, `{"plays":[1,2]}`); got != "x → 2 条"+compactMark || strings.Contains(got, "song_ref") {
 		t.Fatalf("no refs %q", got)
+	}
+}
+
+// R9: a config with no approval written is auto (writes run); an existing agent.toml that says ask
+// stays ask, and an unrecognised value falls back to auto like an absent one.
+func TestApprovalDefaultIsAutoAndExplicitAskStays(t *testing.T) {
+	fresh := filepath.Join(t.TempDir(), "agent.toml")
+	cs, err := LoadConfig(fresh)
+	if err != nil || cs.Get().Approval != ApprovalAuto {
+		t.Fatalf("no file: %+v %v", cs.Get(), err)
+	}
+	asked := filepath.Join(t.TempDir(), "agent.toml")
+	if err := os.WriteFile(asked, []byte("approval = 'ask'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cs, err = LoadConfig(asked)
+	if err != nil || cs.Get().Approval != ApprovalAsk {
+		t.Fatalf("explicit ask: %+v %v", cs.Get(), err)
+	}
+	// writing another field does not turn an explicit ask into auto
+	if err := cs.Put(Config{Model: "m", Approval: cs.Get().Approval}); err != nil {
+		t.Fatal(err)
+	}
+	cs, err = LoadConfig(asked)
+	if err != nil || cs.Get().Approval != ApprovalAsk {
+		t.Fatalf("ask after a write: %+v %v", cs.Get(), err)
+	}
+}
+
+// R9: auto does not loosen the two guards that already existed: deleting a playlist and a download
+// of more than 10 songs (in all, over the turn) still ask.
+func TestAutoStillAsksForPlaylistDeleteAndBigDownload(t *testing.T) {
+	del := tools.Tool{Name: "delete_playlist", Risk: tools.RiskDestructive}
+	dl := tools.Tool{Name: "download_songs", Risk: tools.RiskDownload}
+	refs := func(n int) map[string]any {
+		l := make([]any, n)
+		for i := range l {
+			l[i] = "s_x"
+		}
+		return map[string]any{"song_refs": l}
+	}
+	if !NeedsApproval(ApprovalAuto, del, nil, 0) {
+		t.Fatal("auto must still ask to delete a playlist")
+	}
+	if !NeedsApproval(ApprovalAuto, dl, refs(11), 0) || NeedsApproval(ApprovalAuto, dl, refs(10), 0) {
+		t.Fatal("auto must ask for 11 downloads and not for 10")
+	}
+	if !NeedsApproval(ApprovalAuto, dl, refs(1), 10) {
+		t.Fatal("auto must count the turn's earlier downloads")
 	}
 }

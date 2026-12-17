@@ -825,7 +825,7 @@ func TestAgentConfigAPI(t *testing.T) {
 		return m
 	}
 	m := get()
-	if m["hasKey"] != false || m["approval"] != "ask" || len(m["services"].([]any)) != 0 || m["presets"] != nil {
+	if m["hasKey"] != false || m["approval"] != "auto" || len(m["services"].([]any)) != 0 || m["presets"] != nil {
 		t.Fatalf("%v", m)
 	}
 	rr := gateDo(t, srv, http.MethodPut, "/api/agent/config", map[string]any{
