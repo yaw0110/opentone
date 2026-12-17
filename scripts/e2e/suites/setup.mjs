@@ -225,7 +225,7 @@ await T("S01", "设置页「添加音源」：从文件直接开系统文件选�
   await section().getByRole("button", { name: "添加音源" }).click();
   await sleep(500);
   const items = await p.getByRole("menuitem").allInnerTexts();
-  check(items.join(",") === "从文件,粘贴文本,从链接", "添加菜单：" + items.join(","));
+  check(items.join(",") === "从文件,粘贴文本,从链接,装上 Jamendo（CC 音乐）", "添加菜单：" + items.join(","));
   await shot("menu");
   await p.keyboard.press("Escape"); // close the menu: addBy opens it again
   await sleep(300);
@@ -340,7 +340,7 @@ await T("S04", "导入：3 个音源装好并启用，模型保存并设为在�
   check(/刚导入的/.test(sec) && /（Token）/.test(sec) && /还要填写设置才能用/.test(sec), "设置页应提示哪些音源还要填设置：" + sec.replace(/\n/g, " ").slice(0, 300));
   check(await dlg.isHidden().catch(() => true), "确认框已关闭");
   await shot("imported");
-  // 导入本身不切界面模式：配好模型就进 Agent 是 O1d 的 R9，不在本期（第二个内核里仍是数据目录里的 App 模式）
+  // 这个套件一开始就 PUT 了 ui_mode=app（用户选过），所以导入带模型也不会自动切 Agent（O1d R9 只动没选过的用户）
   check(await p.getByRole("radio", { name: "App", exact: true }).isChecked(), "导入之后界面模式不变（仍是 App）");
   // 结果不被再显示一遍：设置页再来一次时只列出已装的音源，没有「刚导入的」
   await p.reload();

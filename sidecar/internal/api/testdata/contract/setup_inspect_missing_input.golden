@@ -10,7 +10,7 @@ content-type: application/json; charset=utf-8
   "error": {
     "code": "invalid_args",
     "hint": "",
-    "message": "text、data、url 必须给且只给一个"
+    "message": "text、data、url、builtin 必须给且只给一个"
   },
   "ok": false
 }

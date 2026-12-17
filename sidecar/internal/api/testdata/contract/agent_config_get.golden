@@ -5,7 +5,7 @@ content-type: application/json; charset=utf-8
 ---
 {
   "active": "",
-  "approval": "ask",
+  "approval": "auto",
   "baseURL": "",
   "hasKey": false,
   "model": "",

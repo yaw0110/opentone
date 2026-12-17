@@ -82,7 +82,9 @@ func pluginError(w http.ResponseWriter, err error) {
 }
 
 func (s *Server) handlePluginsList(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"plugins": s.plugins.List()})
+	// builtin: what this build carries (R10). The settings page and the guide read the versions here,
+	// so no plugin id or version is written into the frontend.
+	writeJSON(w, http.StatusOK, map[string]any{"plugins": s.plugins.List(), "builtin": plugin.Builtins()})
 }
 
 func (s *Server) handlePluginInspect(w http.ResponseWriter, r *http.Request) {

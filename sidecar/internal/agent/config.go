@@ -17,8 +17,8 @@ import (
 // Approval modes, after Codex.
 const (
 	ApprovalReadonly = "readonly" // only read tools are offered
-	ApprovalAsk      = "ask"      // every change is approved in the conversation (default)
-	ApprovalAuto     = "auto"     // write runs; destructive and big downloads still ask
+	ApprovalAsk      = "ask"      // every change is approved in the conversation
+	ApprovalAuto     = "auto"     // write runs (default); destructive and big downloads still ask
 )
 
 func validApproval(v string) bool {
@@ -261,8 +261,11 @@ func (c Config) normalized() Config {
 	c.BaseURL = strings.TrimSpace(c.BaseURL)
 	c.APIKey = strings.TrimSpace(c.APIKey)
 	c.Model = strings.TrimSpace(c.Model)
-	if !validApproval(c.Approval) {
-		c.Approval = ApprovalAsk
+	switch {
+	case strings.TrimSpace(c.Approval) == "":
+		c.Approval = ApprovalAuto // not written: the default (R9)
+	case !validApproval(c.Approval):
+		c.Approval = ApprovalAsk // written but not understood (a hand edit): the careful choice
 	}
 	c.ContextWindow = clampWindow(c.ContextWindow)
 	c.syncServices()

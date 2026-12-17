@@ -1,10 +1,10 @@
 # OpenTone 音源插件开发指南（`@api 1`）
 
-OpenTone 自己不带任何音乐平台。「歌从哪里来」由**音源插件**决定：一个音源就是一个 JS 文件。用户在「设置 → 音源」里从文件或链接导入，也可以让 OpenTone 里的助手（或通过 MCP 连接的外部 agent）安装，安装前一定会弹出确认框。
+OpenTone 自己不带任何商业音乐平台。「歌从哪里来」由**音源插件**决定：一个音源就是一个 JS 文件。用户在「设置 → 音源」里从文件或链接导入，也可以让 OpenTone 里的助手（或通过 MCP 连接的外部 agent）安装，安装前一定会弹出确认框。安装包另带一个 Jamendo（CC 授权音乐）音源（`builtin`），不自动安装，用户点「装上 Jamendo」即可。
 
-本文只讲接口。示例见 [`docs/plugin-examples/`](plugin-examples/)：
-- `hello.js`：不联网的最小示例，用假数据演示能力、设置项、`ot.store` 与报错。
-- `jamendo-cc.js`：用 Jamendo 公开接口播放 CC 授权音乐，演示 `ot.http`、要用户填 client_id 的设置项、榜单。
+本文只讲接口。示例：
+- [`docs/plugin-examples/hello.js`](plugin-examples/hello.js)：不联网的最小示例，用假数据演示能力、设置项、`ot.store` 与报错。
+- [`sidecar/internal/plugin/examples/jamendo-cc.js`](../sidecar/internal/plugin/examples/jamendo-cc.js)：用 Jamendo 公开接口播放 CC 授权音乐，演示 `ot.http`、带默认值的 client_id 设置项、榜单。这份文件只留这一处，用 `go:embed` 编进 sidecar；没有 `client_id` 时用附带的公用 id（可能被限流），也可以填自己申请的。
 
 > 插件是第三方代码，OpenTone 不提供也不审核。请只发布你有权使用的接口；不要在插件里内置别人的账号或凭证。
 
@@ -142,7 +142,7 @@ ot.http.get(url, opts); ot.http.post(url, opts);
 - 目标解析到本机或内网地址一律失败。插件请求不走系统代理。
 - 响应 ≤ 5 MB；同一插件同时最多 4 个请求，多的排队。
 - 没有 Cookie 罐：要保留 `Set-Cookie`，自己存进 `ot.store`，下次自己带上。
-- 失败时抛出错误，可以 `try/catch`。插件加载时（顶层代码）不能调用。
+- 失败时抛出错误，可以 `try/catch`。`responseType: "json"` 时，2xx 但响应不是 JSON 仍会抛错；非 2xx 且响应不是 JSON 时**不会**抛错，返回值里有 `status`、`text`，`json` 为 `undefined`（如 Jamendo 的 429 空响应）。插件加载时（顶层代码）不能调用。
 
 ### `ot.crypto` 与 `ot.encode`
 
@@ -203,6 +203,7 @@ settings: [
 ```
 
 - `type`：`text`、`password`、`select`（要 `options`）、`switch`。最多 20 项，`key` 合 `^[a-zA-Z][a-zA-Z0-9_]{0,31}$`。
+- `default`：用户没填时 `ot.settings.get(key)` 返回它；用户填了自己的值就用用户的，清空后回到默认值。
 - 值只保存在用户本机（与 OpenTone 的配置同目录，仅本人可读），不进数据库、日志、会话导出；`password` 类的值在日志里被打码，界面上只显示「已填写」，**助手与外部 agent 既看不到也改不了**。
 - 用户改了设置，下一次调用就读到新值。
 

@@ -8,6 +8,7 @@ import {
   reloadPlugin,
   setPluginEnabled,
   uninstallPlugin,
+  type BuiltinPlugin,
   type PluginInfo,
   type PluginPreview,
 } from "../api";
@@ -17,12 +18,16 @@ import { useSettingsStore } from "./settings";
 /** Installed 音源插件 (GET /api/plugins). Platforms and their switches live in the settings store. */
 export const usePluginsStore = defineStore("plugins", () => {
   const list = ref<PluginInfo[]>([]);
+  /** What this build carries (R10): the settings menu and the guide offer these by id + version. */
+  const builtin = ref<BuiltinPlugin[]>([]);
   const loaded = ref(false);
   const busy = ref(false);
 
   async function load() {
     try {
-      list.value = (await listPlugins()).plugins;
+      const r = await listPlugins();
+      list.value = r.plugins;
+      builtin.value = r.builtin ?? [];
     } finally {
       loaded.value = true;
     }
@@ -87,5 +92,5 @@ export const usePluginsStore = defineStore("plugins", () => {
     return "";
   }
 
-  return { list, loaded, busy, load, refresh, installFrom, setEnabled, uninstall, reload };
+  return { list, builtin, loaded, busy, load, refresh, installFrom, setEnabled, uninstall, reload };
 });

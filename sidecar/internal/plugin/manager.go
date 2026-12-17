@@ -60,9 +60,10 @@ func ManifestTimeoutForTest(d time.Duration) (restore func()) {
 
 // Origins of an install.
 const (
-	OriginFile = "file"
-	OriginURL  = "url"
-	OriginText = "text"
+	OriginFile    = "file"
+	OriginURL     = "url"
+	OriginText    = "text"
+	OriginBuiltin = "builtin" // carried in the binary (Builtins), confirmed by the user like any import
 )
 
 // ManagerOptions wires the manager into the sidecar.
@@ -313,10 +314,19 @@ func (m *Manager) Inspect(ctx context.Context, in InspectInput) (*Preview, error
 			return nil, err
 		}
 		origin, sourceURL = OriginURL, strings.TrimSpace(in.URL)
-	} else if origin != OriginFile {
-		origin = OriginText
+	} else {
+		origin = stagedOrigin(origin)
 	}
 	return m.inspect(ctx, InspectInput{Text: src, Origin: origin}, sourceURL, "")
+}
+
+// stagedOrigin keeps where a staged plugin came from: a file, the binary (builtin), or a link (set by
+// the source URL); anything else was pasted text.
+func stagedOrigin(origin string) string {
+	if origin == OriginFile || origin == OriginBuiltin {
+		return origin
+	}
+	return OriginText
 }
 
 // inspect is Inspect for text that is already in hand: sourceURL is kept for a plugin installed from a
@@ -326,8 +336,8 @@ func (m *Manager) inspect(ctx context.Context, in InspectInput, sourceURL, batch
 	switch {
 	case strings.TrimSpace(sourceURL) != "":
 		origin = OriginURL
-	case origin != OriginFile:
-		origin = OriginText
+	default:
+		origin = stagedOrigin(origin)
 	}
 	src = strings.TrimPrefix(src, "\uFEFF") // the staged bytes are what gets hashed and written
 	if strings.TrimSpace(src) == "" {

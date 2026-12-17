@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/yaw0110/opentone/sidecar/internal/config"
 	"github.com/yaw0110/opentone/sidecar/internal/local"
 	"github.com/yaw0110/opentone/sidecar/internal/model"
 	"github.com/yaw0110/opentone/sidecar/internal/stream"
@@ -100,8 +101,33 @@ func (s *Server) localStatus() local.Status {
 	return st
 }
 
+// homeMusicDir is the ~/Music folder the welcome guide offers to add: "" when there is none to add
+// (no folder, or Android, where the whole-device library is not read — config.PublicMusicDir is set
+// by the shell there). It only looks: nothing here creates or writes the folder.
+func homeMusicDir() string {
+	if config.PublicMusicDir() != "" {
+		return ""
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	dir := filepath.Join(home, "Music")
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		return ""
+	}
+	return dir
+}
+
+// localStatusView is the status plus the folder the guide may add; the scan's own responses keep
+// local.Status, so the SSE / scan shapes do not change.
+type localStatusView struct {
+	local.Status
+	HomeMusic string `json:"homeMusic,omitempty"`
+}
+
 func (s *Server) handleLocalStatus(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.localStatus())
+	writeJSON(w, http.StatusOK, localStatusView{Status: s.localStatus(), HomeMusic: homeMusicDir()})
 }
 
 func (s *Server) handleLocalScan(w http.ResponseWriter, r *http.Request) {

@@ -1,7 +1,7 @@
 ---
 title: 总目录
 summary: 每一页的一句话摘要，以及“我要改 X，该读哪几页”。人和 agent 的入口。
-updated: 2026-12-17
+updated: 2026-12-18（O1d：首次启动引导、随包 Jamendo、审批默认 auto）
 ---
 
 # 总目录
@@ -19,7 +19,7 @@ updated: 2026-12-17
 
 | 页面 | 讲什么 |
 |---|---|
-| [startup.md](business/startup.md) | 启动、sidecar 拉起与就绪、界面启动加载（没有激活与授权） |
+| [startup.md](business/startup.md) | 启动、sidecar 拉起与就绪、界面启动加载、首次启动引导的出现条件与关闭（没有激活与授权） |
 | [search.md](business/search.md) | 多平台流式搜索、排序与合并重复、平台失败的展示 |
 | [playback-substitute.md](business/playback-substitute.md) | 播放、失败跳过、跨平台换源（试用 / 提示 / 不静默替换） |
 | [source-maps.md](business/source-maps.md) | 待映射：试用中 / 待确认 / 已映射，候选与重新匹配，自动确认 |
@@ -67,7 +67,9 @@ updated: 2026-12-17
 |---|---|
 | 搜索结果的排序 / 合并 | business/search.md、platform/providers.md |
 | 音源插件（运行时、宿主接口、安装） | platform/plugins.md、`docs/PLUGIN-SPEC.md` |
-| 导入配置文件 / 一段文本（插件清单、zip、.env、LiteLLM） | platform/setup-import.md（含界面：导入控件与确认框）、platform/plugins.md、`docs/PLUGIN-SPEC.md` |
+| 导入配置文件 / 一段文本（插件清单、zip、.env、LiteLLM）或随包 Jamendo | platform/setup-import.md（含界面：导入控件与确认框）、platform/plugins.md、`docs/PLUGIN-SPEC.md` |
+| 首次启动引导（出现条件、内容、重开） | business/startup.md、`app/src/stores/welcome.ts`、`app/src/ui/WelcomeGuide.vue`、platform/phone-shell.md |
+| 审批默认值 / 界面模式自动切换 | agent/turn-lifecycle.md、agent/design-decisions.md、business/settings-data.md |
 | 换源、映射、试用的规则 | business/playback-substitute.md、business/source-maps.md |
 | 歌单的增删改、撤销 | business/library.md、platform/data-store.md、agent/ui-integration.md |
 | 播放队列 | business/queue.md |

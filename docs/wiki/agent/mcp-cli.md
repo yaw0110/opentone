@@ -39,7 +39,7 @@ code:
   - app/src/components/PresentCard.vue
 related: [agent/architecture.md, agent/tools.md, agent/records-traceability.md, platform/api-conventions.md, platform/logging-security.md, business/settings-data.md]
 updated: 2026-12-18（W2c：卡片每行点一下播这一首、按钮合成一排、UI 回执不再打包票，补「MCP Apps 排错」）
-updated: 2026-12-19（O1e：一键接入扩到 Claude Desktop 与 Cursor、`GET /api/mcp/clients`、同一确认里可开总开关；审查修正：按客户端给提示、确认框按真实下载权限、符号链接与原权限、总开关失败上报、只留 3 份备份、官方出处）
+updated: 2026-12-19（O1e：一键接入扩到 Claude Desktop 与 Cursor、`GET /api/mcp/clients`、同一确认里可开总开关；审查修正：按客户端给提示、确认框按真实下载权限、符号链接与原权限、总开关失败上报、只留 3 份备份、官方出处；O1d：首次启动引导里的同一个一键接入）
 updated: 2026-12-17（B3 结构化错误码、B4 outputSchema 与 2026-07-28）
 updated: 2026-12-17（B2 幂等键 D-50；B3 结构化错误码；B4 outputSchema 与 2026-07-28）
 ---
@@ -50,7 +50,7 @@ updated: 2026-12-17（B2 幂等键 D-50；B3 结构化错误码；B4 outputSchem
 
 用户已经在用 Claude、Cursor、Codex 这类 agent 客户端。打开设置里的「外部 agent（MCP）」，把给出的配置复制进客户端，客户端就能用同一批工具操作本机的 OpenTone：搜索、读榜单与歌单、读写“我的歌单”、控制播放、发起下载。命令行（`opentone-sidecar tools` / `tool`）是同一批工具的另一个入口，方便脚本调用。
 
-设置页还显示最近连接的客户端名与时间，三档权限开关，以及按客户端分页签的接入命令（`app/src/views/SettingsView.vue`、`GET /api/mcp/status`）；其中 Claude Desktop、Cursor、WorkBuddy 三个页签有「一键接入」：点一下先弹一个确认框，确认后把条目写进该客户端的配置文件（文件里别的条目原样保留）。**默认关闭**；一键接入是这个总开关唯一会自己打开的地方——而且只在用户在确认框里点了确认之后。
+设置页还显示最近连接的客户端名与时间，三档权限开关，以及按客户端分页签的接入命令（`app/src/views/SettingsView.vue`、`GET /api/mcp/status`）；其中 Claude Desktop、Cursor、WorkBuddy 三个页签有「一键接入」：点一下先弹一个确认框，确认后把条目写进该客户端的配置文件（文件里别的条目原样保留）。首次启动引导也会在 `GET /api/mcp/clients` 探到已安装且可写的客户端时显示同一项（O1d R7），按钮复用这条确认流程，不改行为。**默认关闭**；一键接入是这个总开关唯一会自己打开的地方——而且只在用户在确认框里点了确认之后。
 
 ## 规则
 

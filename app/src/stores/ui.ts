@@ -24,6 +24,8 @@ export const useUiStore = defineStore("ui", () => {
   /** App by default, so people who never asked for the agent see what they saw before. */
   const mode = ref<UiMode>("app");
   const loaded = ref(false);
+  /** The user (or a route) chose a mode: kv ui_mode has a value, so an import must not switch it. */
+  const chosen = ref(false);
   /** Session to reopen after a full reload. */
   const lastSession = ref("");
 
@@ -31,19 +33,35 @@ export const useUiStore = defineStore("ui", () => {
     if (loaded.value) return;
     try {
       const [m, s] = await Promise.all([getState<string>(MODE_KEY), getState<string>(SESSION_KEY)]);
-      if (!wantAgent && (m === "agent" || m === "app")) mode.value = m;
+      if (!wantAgent && (m === "agent" || m === "app")) {
+        mode.value = m;
+        chosen.value = true;
+      }
       if (typeof s === "string") lastSession.value = s;
     } catch {
       /* keep the defaults */
     }
-    if (wantAgent) mode.value = "agent";
+    if (wantAgent) {
+      mode.value = "agent";
+      chosen.value = true;
+    }
     loaded.value = true;
   }
 
   function setMode(next: UiMode) {
-    if (mode.value === next) return;
+    if (mode.value === next && chosen.value) return;
     mode.value = next;
+    chosen.value = true;
     void putState(MODE_KEY, next).catch(() => {});
+  }
+
+  /**
+   * R9: a model configured through the guide or an import puts a user who never chose a mode into
+   * Agent mode, and writes the kv. A mode already saved stays exactly as it is.
+   */
+  function adoptAgentMode() {
+    if (chosen.value) return;
+    setMode("agent");
   }
 
   function rememberSession(id: string) {
@@ -64,5 +82,5 @@ export const useUiStore = defineStore("ui", () => {
     drawerOpen.value = false;
   }
 
-  return { mode, loaded, lastSession, init, setMode, rememberSession, drawerOpen, drawerPull, openDrawer, closeDrawer, agentView };
+  return { mode, loaded, chosen, lastSession, init, setMode, adoptAgentMode, rememberSession, drawerOpen, drawerPull, openDrawer, closeDrawer, agentView };
 });

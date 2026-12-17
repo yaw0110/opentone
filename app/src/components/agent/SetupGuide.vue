@@ -20,6 +20,7 @@ import {
   type AgentService,
 } from "../../api";
 import { useChatStore } from "../../stores/chat";
+import { useUiStore } from "../../stores/ui";
 import Icon from "../../ui/Icon.vue";
 import { emptyServiceForm, serviceBody, serviceHost, serviceTestBody, type ServiceForm } from "../../utils/agentConfigForm";
 import { readAgentFailure } from "../../utils/agentStream";
@@ -251,6 +252,8 @@ async function testAndSave() {
     load(cfg, cfg.id);
     result.value = { ok: true, message: "连接成功，已保存并使用" };
     await chat.refreshConfig();
+    // R9: a model configured in the guide puts a window that never chose a mode into Agent mode.
+    useUiStore().adoptAgentMode();
     setTimeout(() => emit("done"), 600);
   } catch (e) {
     result.value = failure(e);
