@@ -68,7 +68,7 @@ watch(
   () => setup.last,
   (o) => {
     if (o?.kind !== "done") return;
-    if (o.summary.plugins.length || o.summary.models.length) importDone.value = true;
+    if (!o.builtin && (o.summary.plugins.length || o.summary.models.length)) importDone.value = true;
     if (o.summary.models.length) {
       modelDone.value = true;
       modelKey.value++;

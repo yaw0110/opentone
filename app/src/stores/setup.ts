@@ -19,7 +19,7 @@ export type SetupInput = { text: string } | { data: string; filename: string } |
  * nothing.
  */
 export type SetupOutcome =
-  | { kind: "done"; result: SetupInspectResult; summary: SetupSummary }
+  | { kind: "done"; result: SetupInspectResult; summary: SetupSummary; builtin?: boolean }
   | { kind: "failed"; message: string }
   | { kind: "cancelled" }
   | { kind: "empty" };
@@ -36,6 +36,7 @@ export const useSetupStore = defineStore("setup", () => {
   /** inspect, ask (source says which entry opened the confirmation), apply what was ticked. */
   async function run(input: SetupInput, source: string): Promise<SetupOutcome> {
     const outcome = await runOnce(input, source);
+    if (outcome.kind === "done" && "builtin" in input) outcome.builtin = true;
     last.value = outcome;
     return outcome;
   }
