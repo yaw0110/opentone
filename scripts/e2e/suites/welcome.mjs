@@ -81,6 +81,9 @@ const putState = (k, v) => api("/api/state/" + k, { method: "PUT", body: JSON.st
 /** 设置 → 重新打开引导（welcome_done 已经写过的环境里，这是唯一入口）。 */
 async function openGuide(phone = false) {
   await p.goto(URL0 + "#/settings");
+  await sleep(1200);
+  // a fresh environment opens the guide by itself (it covers the settings page): use that one
+  if (await guide().isVisible().catch(() => false)) return;
   if (!phone) await setMode(p, "App");
   const btn = p.getByRole("button", { name: "重新打开首次启动引导" });
   await btn.waitFor({ timeout: 20000 });
@@ -211,7 +214,7 @@ await T("W04", "跳过：设置里重新打开 → 跳过 → 刷新都不再出
   await openGuide();
   check(await guide().isVisible(), "设置里的「重新打开首次启动引导」能打开它");
   await guide().getByRole("button", { name: "跳过，以后在设置里配" }).click();
-  await sleep(500);
+  await guide().waitFor({ state: "hidden", timeout: 5000 }).catch(() => {}); // the closing transition
   check(!(await guide().isVisible().catch(() => false)), "跳过关闭引导页");
   await reload();
   check(!(await guide().isVisible().catch(() => false)), "跳过后刷新不再出现");
@@ -232,7 +235,7 @@ await T("W05", "本机音乐：加 ~/Music → 走现有扫描、显示首数、
   check(st.folders.includes(MUSIC), "文件夹已加入：" + JSON.stringify(st.folders));
   check(st.count === 1, "扫到 1 首：" + st.count);
   await sleep(1800); // the store's own poll catches up with the scan
-  const sec = g.locator("section.item").filter({ has: g.getByRole("heading", { name: "本机音乐" }) });
+  const sec = g.locator("section.item").filter({ has: p.getByRole("heading", { name: "本机音乐" }) });
   check(/已完成/.test(await sec.innerText()), "这一项显示已完成");
   check(/扫到 1 首/.test(await sec.innerText()), "显示扫描到的首数：" + (await sec.innerText()).replace(/\n/g, " "));
   const cfg = await api("/api/config");
@@ -297,4 +300,5 @@ await T("W07", "手机视口（390 × 844）：引导页与导入确认框可用
   await sleep(300);
 });
 
+await b.close().catch(() => {});
 await finish();
