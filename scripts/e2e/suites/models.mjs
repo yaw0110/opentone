@@ -18,6 +18,7 @@ await R.test("M01", "新建服务显示 sidecar 的服务商卡片；本机有 O
   const presets = await api("/api/agent/presets");
   const first = presets.pinned[0];
   const card = p.getByRole("button", { name: new RegExp(first.name) }).first();
+  await card.waitFor({ timeout: 10000 }).catch(() => {});
   check(await card.isVisible().catch(() => false), "应显示目录里的第一个服务商卡片：" + first.name);
 
   // 选中即填地址，焦点到 Key
@@ -51,6 +52,8 @@ await R.test("M01", "新建服务显示 sidecar 的服务商卡片；本机有 O
   await p.waitForTimeout(1200);
   check(await p.getByText("想听点什么？", { exact: false }).first().isVisible().catch(() => false), "保存后应回到助手的空状态");
   check(!(await p.getByText("先接上一个模型").first().isVisible().catch(() => false)), "保存后表单应退场");
-});
+}, () => p);
+
+await b.close();
 
 await finish();
