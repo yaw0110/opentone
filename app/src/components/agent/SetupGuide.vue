@@ -600,7 +600,7 @@ h3 {
 }
 .doc a {
   font-size: var(--fs-xs);
-  color: var(--ag-link, var(--text-2));
+  color: var(--accent);
 }
 .local {
   display: grid;
