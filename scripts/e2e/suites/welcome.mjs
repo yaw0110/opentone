@@ -182,7 +182,7 @@ await T("W03", "导入配置：选 zip → 确认框 3+1 → 3 个音源启用�
   if (ch) await ch.setFiles({ name: "welcome.zip", mimeType: "application/zip", buffer: BUNDLE });
   const dlg = p.getByRole("dialog", { name: /^导入 3 个音源、1 个模型$/ });
   await dlg.waitFor({ timeout: 20000 });
-  await dlg.getByLabel(/的模型名$/).pressSequentially("fake-mini");
+  await dlg.getByLabel(/的模型名$/).fill("fake-mini");
   await sleep(300);
   await dlg.getByRole("radio", { name: /设为当前使用/ }).check();
   check((await dlg.getByRole("button", { name: /^导入所选（4）$/ }).innerText()) === "导入所选（4）", "3 个音源 + 1 个模型");

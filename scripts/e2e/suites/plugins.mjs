@@ -69,7 +69,7 @@ await T("P01", "设置里有「音源」一节，排在「平台」之前；没�
   if ((await ab.getAttribute("aria-expanded")) !== "true") await ab.click();
   await p.getByRole("menuitem").first().waitFor({ timeout: 5000 }).catch(() => {});
   const items = await p.getByRole("menuitem").allInnerTexts();
-  check(items.join(",") === "从文件,粘贴文本,从链接", "添加菜单：" + items.join(","));
+  check(items.join(",") === "从文件,粘贴文本,从链接,装上 Jamendo（CC 音乐）", "添加菜单：" + items.join(","));
   await shot("empty");
   await p.keyboard.press("Escape");
   await sleep(300);

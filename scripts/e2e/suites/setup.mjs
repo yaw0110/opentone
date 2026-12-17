@@ -225,7 +225,7 @@ await T("S01", "设置页「添加音源」：从文件直接开系统文件选�
   await section().getByRole("button", { name: "添加音源" }).click();
   await sleep(500);
   const items = await p.getByRole("menuitem").allInnerTexts();
-  check(items.join(",") === "从文件,粘贴文本,从链接", "添加菜单：" + items.join(","));
+  check(items.join(",") === "从文件,粘贴文本,从链接,装上 Jamendo（CC 音乐）", "添加菜单：" + items.join(","));
   await shot("menu");
   await p.keyboard.press("Escape"); // close the menu: addBy opens it again
   await sleep(300);
