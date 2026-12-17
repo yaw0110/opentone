@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/yaw0110/opentone/sidecar/internal/netguard"
 )
 
 // POST /api/agent/models: the model names a service lists, for the import confirmation's model-name
@@ -32,13 +30,9 @@ func modelsOf(m map[string]any) []string {
 	return out
 }
 
-// loopbackAllowed lets these tests use a service on 127.0.0.1 (the fake ones are): the listing sends a
-// key and follows the same outgoing rules as a plugin's request (netguard), which refuse this machine.
-func loopbackAllowed(t *testing.T) {
-	t.Helper()
-	netguard.SetAllowLoopback(true)
-	t.Cleanup(func() { netguard.SetAllowLoopback(false) })
-}
+// loopbackAllowed is a no-op kept for readability: the listing follows the model service's own address
+// rule (http to this machine is allowed), so the fake services on 127.0.0.1 are reached as they are.
+func loopbackAllowed(t *testing.T) { t.Helper() }
 
 // listServer answers GET /v1/models with body (and records what it was asked). The names come from the
 // usual shapes — {"data":[…]} (OpenAI), {"models":[…]} (a few gateways) or a bare array — deduplicated

@@ -140,7 +140,6 @@ async function loadDetect() {
   } catch {
     detect.value = { found: [] };
   }
-  remember();
 }
 
 async function pickCard(c: ModelCard) {
@@ -161,18 +160,21 @@ async function pickCard(c: ModelCard) {
     if (!c.needsKey) await loadModels();
   }
   await nextTick();
-  if (c.needsKey) keyBox.value?.focus();
-  else if (c.id === OTHER_CARD.id) urlBox.value?.focus();
+  if (c.id === OTHER_CARD.id) urlBox.value?.focus();
+  else if (c.needsKey) keyBox.value?.focus();
   else modelBox.value?.focus();
 }
 
 async function loadDetail(id: string) {
+  let d: typeof detail.value = null;
   try {
-    detail.value = await getAgentPreset(id);
-    if (modelsFrom.value === "none" && catalog.value.length) modelsFrom.value = "catalog";
+    d = await getAgentPreset(id);
   } catch {
-    detail.value = null;
+    d = null;
   }
+  if (preset.value !== id) return; // another card was picked meanwhile: this answer is not for it
+  detail.value = d;
+  if (modelsFrom.value === "none" && catalog.value.length) modelsFrom.value = "catalog";
   remember();
 }
 
@@ -180,20 +182,28 @@ async function loadDetail(id: string) {
 async function loadModels() {
   const baseURL = form.value.baseURL.trim();
   if (!baseURL) return;
+  const asked = preset.value;
+  let r: Awaited<ReturnType<typeof listStageModels>> | null = null;
   try {
-    const r = await listStageModels({ baseURL, apiKey: form.value.apiKey });
-    if (!r.error && r.models?.length) {
-      listed.value = r.models;
-      modelsFrom.value = "service";
-    } else {
-      listed.value = [];
-      modelsFrom.value = catalog.value.length ? "catalog" : "none";
-    }
+    r = await listStageModels({ baseURL, apiKey: form.value.apiKey });
   } catch {
+    r = null;
+  }
+  // another card (or address) was picked meanwhile: this list is not for it
+  if (preset.value !== asked || form.value.baseURL.trim() !== baseURL) return;
+  if (r && !r.error && r.models?.length) {
+    listed.value = r.models;
+    modelsFrom.value = "service";
+  } else {
     listed.value = [];
     modelsFrom.value = catalog.value.length ? "catalog" : "none";
   }
   if (form.value.model && !options.value.some((m) => m.id === form.value.model)) manual.value = true;
+  remember();
+}
+
+function changeCard() {
+  preset.value = "";
   remember();
 }
 
@@ -207,6 +217,7 @@ async function useDetected(f: AgentDetected) {
   modelsFrom.value = "service";
   manual.value = false;
   remember();
+  if (pick.preset) await loadDetail(pick.preset); // the catalogue knows which models cannot call tools
   await testAndSave();
 }
 
@@ -349,7 +360,7 @@ async function remove() {
               <div class="chosen-head">
                 <strong>{{ chosen?.name || preset }}</strong>
                 <span class="faint">{{ chosen?.host || serviceHost(form.baseURL) }}</span>
-                <button type="button" class="quiet small" @click="preset = ''">换一个</button>
+                <button type="button" class="quiet small" @click="changeCard">换一个</button>
               </div>
               <label class="field"><span>接口地址</span><input ref="urlBox" v-model="form.baseURL" class="input" type="url" placeholder="https://…/v1" @input="remember" /></label>
               <div v-if="chosen?.doc && !chosen?.local" class="doc">

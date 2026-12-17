@@ -94,7 +94,8 @@ MCP 这条路由浏览器 E2E 覆盖不到（它走 stdio 桥，不开端口）�
 | `sidecar/internal/api/setup_test.go:TestSetupInspectNeverReturnsTheKey` | 设置导入的响应里永远没有 Key，只有 `hasKey`（对序列化后的响应做字符串断言） |
 | `sidecar/internal/api/agent_models_test.go` | `POST /api/agent/models`：三个来源的 Key（导入暂存 / 已存服务 / 请求体）、几种 `/models` 写法的解析、服务拒绝时用模型客户端的错误码、超时、响应里没有 Key、只认主令牌 |
 | `sidecar/internal/api/agent_models_test.go:TestAgentModelsLogsNoKey` | 列模型名时上游回显的 Key、地址查询串里的 Key 都不进日志 |
-| `sidecar/internal/api/agent_models_site_test.go:TestAgentModelsUsesTheOutgoingRules` | 列模型名带着 Key，所以和插件请求守同一套出口规则：指向本机（回环）的地址不发请求，即使那里真有一个假模型服务在监听（其它用本机假服务的用例用 `netguard.SetAllowLoopback` 放行，这一条故意不放行） |
+| `sidecar/internal/api/agent_models_site_test.go:TestAgentModelsListsALocalService` | 列模型名守的是模型服务自己的地址规则（`checkService`：https 任意、http 只许本机），不是插件的出口规则：本机的 Ollama / LM Studio 能列出模型 |
+| `sidecar/internal/api/agent_models_site_test.go:TestAgentModelsRefusesRemoteHTTP` | 指向别处的 http 地址在发请求前就被拒；不跟随跳转，Key 只去用户给的地址 |
 | `app/src/ui/setupImport.test.ts` | 导入确认框的纯函数：勾选与计数、降级默认不勾、`needsModel` 没填模型名不能勾也不能计数、结果怎么读（[setup-import.md](setup-import.md)「界面」） |
 | `app/src/ui/SetupImportDialog.test.ts` | 真挂载确认框（jsdom）：标题、默认勾选、降级不勾、勾选框与「导入所选（N）」随点击变、`needsModel` 未填不能勾/不能导入、填名后可勾、取到的名单成为候选、设为当前使用随请求发出、测试结果 |
 | `sidecar/internal/agent/discover/discover_test.go` | 本机模型探测：两端口并行、各自超时、垃圾响应不算、地址覆盖只换地址（R6） |
