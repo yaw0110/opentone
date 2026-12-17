@@ -39,6 +39,7 @@ ONLY='B0[1-3]' scripts/e2e/run.sh --browser chromium agent   # 只跑 app/agent/
 全默认集合两个内核约 20 分钟（大部分是套件里的等待，env 启停每次约 10 秒）。
 
 - 实时输出在终端，同时存 `<工作目录>/logs/<套件>-<内核>.log`；汇总存 `<工作目录>/last-summary.tsv`；截图在 `run/<套件>-<内核>/shots/`。
+- **交文件**：`page.waitForEvent("filechooser")` + `FileChooser.setFiles({name, mimeType, buffer})`，字节原样到达（两内核实测），走控件真实的读文件路径。
 - 失败的用例（app / agent / phone）自动截一张 `…-FAIL.png`。
 - 脚本崩溃（没有 FAIL 行但退出码非 0）、没有任何检查输出、套件超时（`E2E_SUITE_TIMEOUT`，默认 900 秒）都按 1 条失败算。
 - 中断（Ctrl-C）也会收尾：sidecar、vite、假模型都结束。检查：`lsof -iTCP:1420 -sTCP:LISTEN` 应为空。
@@ -61,6 +62,7 @@ ONLY='B0[1-3]' scripts/e2e/run.sh --browser chromium agent   # 只跑 app/agent/
 | `h1e` | 要（重试任务） | H1e：模型两次 503 后成功、页脚「重试过 2 次」与展开明细、刷新后仍在；sidecar 日志落盘且脱敏（503 响应体里带着假的 Bearer/token） |
 | `h1f` | **真模型** | H1f：读往期会话的工具 `list_sessions` / `read_session`。需要 `OT_KEY` `OT_UPSTREAM` `OT_MODEL`，没设就 SKIP，见下 |
 | `plugins` | 要（安装测试插件） | P2 音源插件：设置里「音源」一节、从文件导入与安装确认框（网站、功能、设置项、第三方警示）、取消不装、http 链接被拒、平台列表的「插件」标记与默认启用、设置项（密码只回「已填写」）、搜索与播放插件的歌且上游收到插件的请求头、停用后不出现、审批「自动」下 AI 安装仍弹确认框（取消不装、确认才装、`created_by` 是会话）、卸载、手机宽度底部面板。测试插件只有假数据（`fake/plugins.mjs`），音频是假服务器的静音 WAV，sidecar 带隐藏参数 `--plugin-allow-loopback` |
+| `setup` | 不要（从零开始：一个音源都没有，只有一个假模型服务） | O1b 设置导入：还没有音源的空状态直接打开导入控件、设置页「添加音源」三项都走同一个控件、选一个 zip（清单 + 3 个假插件 + 带模型的 `.env`）→ 确认框列出 3+1、逐项勾选计数 → 取消不装 → 导入后 3 个音源启用与模型在用（`测试` 连得上）→ 同一服务再导入一次只更新、旧 Key 保留 → Key 不出现在日志与接口 → 再导入一遍标「重新安装」、合并文件、从链接（http 被拒、取不到时说得出原因）、`.env` 只有地址和 Key 时模型名未填不能勾、「从服务取模型名」用的是导入的 Key、没认出时说人话、手机宽度确认框是底部面板。环境带回环放行（清单里的插件从本机假服务器下载） |
 | `shots` | 真模型（`OT_KEY` 等） | **不是测试**：README 截图。生产构建的前端 + 真 sidecar + 真音源插件（`SHOTS_PLUGINS`，例如 Jamendo）+ 真模型，在隔离的临时数据里截浅色 / 深色桌面、Agent 对话（找歌 → 审批 → 撤销）和手机宽度，存到 `E2E_SHOTS_OUT`（默认 `<工作目录>/shots-adhoc/readme`）；`SCENES=agent,search` 只重拍几幕。需点名，没有 `OT_KEY` 时 SKIP。每张图都要自己看一遍再提交（真模型每次说法不同；设置页不要整页截，会露出临时目录路径） |
 | `prod` | 要（卡片任务） | 生产构建：构建后的前端逐页打开、搜索、榜单追加队列、Agent 卡片，无脚本错误、无失败的 sidecar 请求。需点名运行，见下 |
 
@@ -81,7 +83,7 @@ ONLY='B0[1-3]' scripts/e2e/run.sh --browser chromium agent   # 只跑 app/agent/
 | `ONLY` | 空 | 正则，app/agent/phone 只跑 id 匹配的用例 |
 | `OT_KEY` `OT_UPSTREAM` `OT_MODEL` `OT_CONTEXT_WINDOW` | 无 | 真模型套件，见下；**没有默认值** |
 
-run.sh 传给套件脚本的：`OT_API`（`http://127.0.0.1:<API 端口>`）、`OT_TOKEN`、`OT_URL`（`http://localhost:1420/`）、`FAKE_PORT`、`SHOTS`（截图目录）、`DB`（测试库路径）、`OT_DATA`（数据目录，含 `logs/sidecar.log`）、`OT_HOME`（sidecar 的隔离 HOME，见上）、`PHASE`（仅 h1f）。套件脚本不写死任何路径或端口，读 `lib/harness.mjs` 导出的 `API / TOKEN / URL0 / SHOTS / DB / DATA / HOME_DIR`。
+run.sh 传给套件脚本的：`OT_API`（`http://127.0.0.1:<API 端口>`）、`OT_TOKEN`、`OT_URL`（`http://localhost:1420/`）、`FAKE_PORT`、`SHOTS`（截图目录）、`DB`（测试库路径）、`OT_DATA`（数据目录，含 `logs/sidecar.log`）、`OT_HOME`（sidecar 的隔离 HOME，见上）、`PHASE`（h1f 与 setup 的第二遍）。套件脚本不写死任何路径或端口，读 `lib/harness.mjs` 导出的 `API / TOKEN / URL0 / SHOTS / DB / DATA / HOME_DIR`。
 
 ## 假模型（fake/model.mjs）
 
@@ -100,6 +102,12 @@ OpenAI 兼容的流式接口，无 Key、不联网，一个文件，按**最近�
 | `删除歌单` | `list_my_playlists` → `delete_playlist` |
 | `安装测试插件` | `install_plugin`（代码是 `fake/plugins.mjs` 的测试插件，id `e2eai`）→ 按工具结果说「测试音源装好了。」或「没有装上：…」。假服务器另有 `GET /plugin-audio/<id>.wav`（静音 WAV，记下请求头）与 `GET /plugin-audio-last`（最近一次的请求头） |
 | 其他（默认） | `search_songs` + `find_songs` → `show_songs`（「周杰伦精选」12 首）→ Markdown 总结 |
+
+导入套件（`setup`）另外用假服务器的几样东西，都不联网：
+
+- `GET /v1/models` 列出 `fake`、`fake-mini`，`GET /models-last-auth` 给最近一次请求带的 `Authorization`（套件据此确认「从服务取模型名」用的是导入带的那把 Key）。
+- `fake/model.mjs` 的 `makeZip` 写测试用的 zip（stored，UTF-8 名字），`sourceOf` 给出两个链接的原文：`https://banks.invalid/manifest.json`（一项指向 zip，一项指向取不到的地址）与 `https://banks.invalid/bank.zip`。两个名字都是 `*.invalid`（RFC 2606：保证解析不到）。域名是 `.invalid`（RFC 2606：保证解析不到），真机上这几段请求只会真的去下载、DNS 失败——套件里有一条检查就是这个。
+- **两个内核共用一套环境**（像真模型套件那样）：第一个内核跑 `PHASE=real`，第二个跑 `PHASE=bare`——重走一遍整个过程，并换一条**落定字节**的路径重新填出同一个 `bundle.zip`（`bareZip` → `appendToZip` → 填完后再按需要的字节数走了几遍）。原因：`page.setInputFiles` 交上来的文件有一段会被浏览器按 UTF-8 洗掉，`*.invalid` 那一节出错时 zip 的几个字节就变了；两条路径写出来的字节相同，所以两种交法看到的是同一个包。
 
 H1 期剧情（以「最近一条含『任务』的用户消息」为触发，`h1c` / `h1d` / `h1e` / `prod` 用）：
 

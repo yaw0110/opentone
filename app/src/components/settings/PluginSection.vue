@@ -1,20 +1,55 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import type { PluginInfo } from "../../api";
 import { useAnchored } from "../../composables/useAnchored";
 import { usePluginsStore } from "../../stores/plugins";
+import { useSetupStore } from "../../stores/setup";
 import { toast } from "../../stores/toast";
 import Icon from "../../ui/Icon.vue";
+import SetupImportControl, { IMPORT_ACCEPT } from "../../ui/SetupImportControl.vue";
 import { askConfirm } from "../../ui/confirmBar";
+import type { SetupSummary } from "../../ui/setupImport";
 import { capLabels, originLabel, shortSha } from "../../utils/pluginView";
 import PluginSettingsDialog from "./PluginSettingsDialog.vue";
 
-/* 设置 → 音源 (PLUGIN-SPEC §7.5): installed plugins, their switches, and adding one from a file or a link. */
+/*
+ * 设置 → 音源 (PLUGIN-SPEC §7.5): installed plugins, their switches, and adding one — through the same
+ * import as everywhere else (R4): a single plugin file is just an import of one, and the confirmation
+ * lists it next to any models that came with it.
+ */
 const plugins = usePluginsStore();
+const setup = useSetupStore();
 const err = ref("");
+/** An import just finished: what it installed, including anything that still needs a setting filled in. */
+const lastImport = ref<SetupSummary | null>(null);
+/**
+ * The control closes itself once an import is done (it renders the result for a moment first). What it
+ * reported is kept here: any still-empty setting stays on the page after it.
+ */
+watch(
+  () => setup.last,
+  (o) => {
+    if (o?.kind === "done") {
+      lastImport.value = o.summary;
+      adding.value = "";
+    }
+    // a failed import keeps the control open with its reason in it: the link or text can be fixed and
+    // tried again without opening the control a second time
+  },
+);
+/**
+ * Which way in is open under 「添加音源」 ("" = the control is closed). The control is keyed by it, and a
+ * bump makes it mount again: 从文件 then opens the picker every time, even when it is the same way in.
+ */
+const adding = ref<"" | "file" | "paste" | "link">("");
+const addKey = ref(0);
 const fileInput = ref<HTMLInputElement | null>(null);
-const linkOpen = ref(false);
-const link = ref("");
+/**
+ * 从文件: the picker the menu item opened. Whatever it hands back is what the control imports (the control
+ * may mount first: the picker is a native dialog and can take seconds); cancelled, nothing arrives.
+ */
+const pickedFile = ref<{ name: string; size: number; bytes: Promise<Uint8Array> } | null>(null);
 const expanded = ref<string>("");
 const settingsFor = ref<PluginInfo | null>(null);
 
@@ -23,12 +58,13 @@ onMounted(() => {
 });
 
 /* ---- menus: one open at a time, anchored to the button that opened it ---- */
+// Declared before anything that may run while the section mounts (#plugin-import): it is used there.
 const menuFor = ref<string>(""); // plugin id, or "add"
 const menuBtn = ref<HTMLElement | null>(null);
 const menuBox = ref<HTMLElement | null>(null);
 const anchor = computed(() => (menuFor.value ? menuBtn.value : null));
 function closeMenu() {
-  menuFor.value = "";
+  if (menuFor.value) menuFor.value = "";
 }
 const { style: menuStyle } = useAnchored(anchor, menuBox, closeMenu);
 function openMenu(e: MouseEvent, id: string) {
@@ -38,44 +74,60 @@ function openMenu(e: MouseEvent, id: string) {
 }
 const menuPlugin = computed(() => plugins.list.find((p) => p.id === menuFor.value) ?? null);
 
-/* ---- adding ---- */
-function fromFile() {
+/* ---- #plugin-import: 还没有音源's 「去导入音源」 lands here with the 添加音源 menu already open ---- */
+const route = useRoute();
+const addBtn = ref<HTMLElement | null>(null);
+async function openImportFromHash() {
+  await nextTick();
+  addBtn.value?.scrollIntoView({ block: "center" });
+  // 已经打开的菜单不关（同一个按钮点一下会收起）：hash 来的时候直接开
+  if (menuFor.value !== "add") addBtn.value?.click();
+}
+onMounted(() => {
+  if (route.hash === "#plugin-import") void openImportFromHash();
+});
+watch(
+  () => route.hash,
+  (h) => {
+    if (h === "#plugin-import") void openImportFromHash();
+  },
+);
+
+/* ---- adding: the one import control, opened on the way in the menu picked ---- */
+/**
+ * 从文件: the control is mounted first and opens its own picker — a file picker needs a click of its own
+ * turn, and the control's click happens on the next tick (the menu closes in this one). Mounting it
+ * from a click that opened a picker before would leave the control unmounted if that picker is cancelled.
+ */
+function addFile() {
   closeMenu();
   err.value = "";
+  pickedFile.value = null;
+  // the page's own file input (in the DOM: a detached one's change event is not delivered everywhere)
   fileInput.value?.click();
+  // the control shows; it picks up whatever the picker hands back (or nothing, if the picker is cancelled)
+  adding.value = "file";
+  addKey.value++;
 }
-function fromLink() {
+
+function onAddFile(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const f = input.files?.[0];
+  input.value = ""; // so picking the same file again still fires
+  if (f) pickedFile.value = { name: f.name, size: f.size, bytes: f.arrayBuffer().then((b) => new Uint8Array(b)) };
+}
+
+function add(way: "paste" | "link") {
   closeMenu();
   err.value = "";
-  linkOpen.value = true;
+  pickedFile.value = null;
+  adding.value = way;
+  addKey.value++; // a fresh control: the same way in picked twice opens the picker twice
+  // the control's field, focused once it is in (the menu closed without handing focus back)
+  void nextTick(() => document.querySelector<HTMLElement>(".adding .input")?.focus());
 }
-async function finish(result: Promise<string | null>) {
-  const e = await result;
-  if (e === null) return; // cancelled in the confirmation
-  if (e) err.value = e;
-  else {
-    err.value = "";
-    linkOpen.value = false;
-    link.value = "";
-    toast("音源已安装", { kind: "success" });
-  }
-}
-async function onFile(e: Event) {
-  const input = e.target as HTMLInputElement;
-  const file = input.files?.[0];
-  input.value = "";
-  if (!file) return;
-  if (file.size > 1 << 20) {
-    err.value = "插件文件超过 1 MB";
-    return;
-  }
-  await finish(plugins.installFrom({ text: await file.text(), origin: "file" }));
-}
-async function checkLink() {
-  const url = link.value.trim();
-  if (!url) return;
-  await finish(plugins.installFrom({ url }));
-}
+
+/** The control finished (or the user closed it): keep what it reported, show nothing when cancelled. */
 
 /* ---- one plugin ---- */
 async function toggle(p: PluginInfo) {
@@ -117,7 +169,7 @@ function when(ms: number) {
   <section class="card block plugins" aria-labelledby="plugins-h">
     <div class="head">
       <h2 id="plugins-h">音源</h2>
-      <button type="button" class="btn sm" aria-haspopup="menu" :aria-expanded="menuFor === 'add'" :disabled="plugins.busy" @click="openMenu($event, 'add')">
+      <button ref="addBtn" type="button" class="btn sm" aria-haspopup="menu" :aria-expanded="menuFor === 'add'" :disabled="plugins.busy" @click="openMenu($event, 'add')">
         <Icon name="plus" :size="14" />
         添加音源
       </button>
@@ -125,14 +177,34 @@ function when(ms: number) {
     <p class="muted blurb">
       音源决定歌从哪里来：一个音源是一个 JS 插件文件，由你自己导入。OpenTone 不提供也不审核插件，只安装你信任的。
     </p>
-    <input ref="fileInput" type="file" accept=".js,text/javascript,application/javascript" class="sr-only" aria-label="选择插件文件" @change="onFile" />
-
-    <form v-if="linkOpen" class="link-row" @submit.prevent="checkLink">
-      <input v-model="link" class="input" type="url" inputmode="url" placeholder="https://…/plugin.js" aria-label="插件链接" />
-      <button type="submit" class="btn primary" :disabled="plugins.busy || !link.trim()">检查</button>
-      <button type="button" class="btn ghost" @click="linkOpen = false">取消</button>
-    </form>
+    <input ref="fileInput" type="file" :accept="IMPORT_ACCEPT" class="sr-only" tabindex="-1" aria-hidden="true" @change="onAddFile" />
+    <div v-if="adding" class="adding">
+      <SetupImportControl
+        :key="addKey"
+        source="settings"
+        :initial="adding === 'paste' || adding === 'link' ? adding : undefined"
+        :file="pickedFile ?? undefined"
+        @close="adding = ''"
+      />
+    </div>
     <p v-if="err" class="tag danger err" role="alert">{{ err }}</p>
+    <!-- 结果：全部成功只有一条 toast；有失败在这里逐项写出原因（成功的已经生效） -->
+    <div v-if="lastImport?.failed" class="import-result" role="status">
+      <strong>{{ lastImport.text }}：</strong>
+      <ul>
+        <li v-for="(r, i) in [...lastImport.plugins, ...lastImport.models].filter((x) => !x.ok)" :key="i" class="bad">
+          <span>{{ r.name }}</span><span class="faint">{{ r.message }}</span>
+        </li>
+      </ul>
+    </div>
+    <p v-if="lastImport?.fill.length" class="import-fill" role="status">
+      <Icon name="alert" :size="14" />
+      <span>
+        刚导入的
+        <template v-for="(f, i) in lastImport.fill" :key="f.name">{{ i ? "、" : "" }}「{{ f.name }}」（{{ f.settings.join("、") }}）</template>
+        还要填写设置才能用：点它的「⋯ → 设置」填。
+      </span>
+    </p>
 
     <ul v-if="plugins.list.length" class="plugin-list" aria-label="已安装的音源">
       <li v-for="p in plugins.list" :key="p.id" :class="{ off: !p.enabled }">
@@ -176,8 +248,9 @@ function when(ms: number) {
     <Teleport to="body">
       <div v-if="menuFor" ref="menuBox" class="menu" role="menu" :style="menuStyle">
         <template v-if="menuFor === 'add'">
-          <button type="button" class="menu-item" role="menuitem" @click="fromFile"><Icon name="folder" :size="16" />从文件</button>
-          <button type="button" class="menu-item" role="menuitem" @click="fromLink"><Icon name="link" :size="16" />从链接</button>
+          <button type="button" class="menu-item" role="menuitem" @click="addFile"><Icon name="folder" :size="16" />从文件</button>
+          <button type="button" class="menu-item" role="menuitem" @click="add('paste')"><Icon name="compose" :size="16" />粘贴文本</button>
+          <button type="button" class="menu-item" role="menuitem" @click="add('link')"><Icon name="link" :size="16" />从链接</button>
         </template>
         <template v-else-if="menuPlugin">
           <button v-if="menuPlugin.settings.length" type="button" class="menu-item" role="menuitem" @click="openSettings(menuPlugin)"><Icon name="settings" :size="16" />设置</button>
@@ -202,14 +275,43 @@ function when(ms: number) {
 .head h2 {
   margin: 0;
 }
-.link-row {
+.adding {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: var(--r-m);
+  background: var(--hover);
+}
+.import-result {
+  margin-bottom: 12px;
+  font-size: var(--fs-s);
+}
+.import-result ul {
+  display: grid;
+  gap: 3px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.import-result li {
   display: flex;
   gap: 8px;
-  margin-bottom: 12px;
+  overflow-wrap: anywhere;
 }
-.link-row .input {
-  flex: 1;
-  min-width: 0;
+.import-result li.bad {
+  color: var(--danger);
+}
+.import-fill {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin: 0 0 12px;
+  color: var(--text-2);
+  font-size: var(--fs-s);
+  line-height: 1.55;
+}
+.import-fill :deep(svg) {
+  flex: none;
+  margin-top: 3px;
 }
 .err {
   display: inline-block;
@@ -275,12 +377,6 @@ function when(ms: number) {
 @media (max-width: 640px) {
   .on-label {
     display: none;
-  }
-  .link-row {
-    flex-wrap: wrap;
-  }
-  .link-row .input {
-    flex-basis: 100%;
   }
 }
 </style>

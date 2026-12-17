@@ -48,7 +48,7 @@ export async function launchBrowser(k = kind) {
 /** 起浏览器 + 一个页面；p.errors 收集未捕获的页面异常。 */
 export async function launch(k = kind, opts = {}) {
   const b = await launchBrowser(k);
-  const ctx = await b.newContext({ viewport: opts.viewport || { width: 1280, height: 800 }, ...(opts.ctx || {}) });
+  const ctx = await b.newContext({ viewport: opts.viewport || { width: 1280, height: 800 }, ...(opts.ctx || {}), ...(opts.context || {}) });
   const p = await ctx.newPage();
   p.errors = [];
   p.on("pageerror", (err) => p.errors.push(String(err)));
@@ -85,7 +85,10 @@ export function runner(k = kind) {
   return {
     dir: SHOTS,
     async test(id, title, fn, page) {
-      if (only && !only.test(id)) return;
+      if (only) {
+        only.lastIndex = 0; // a global or sticky pattern would skip every second case
+        if (!only.test(id)) return;
+      }
       const fails = [];
       const chk = (cond, msg) => { if (!cond) fails.push(msg); return cond; };
       const shot = async (name, p = page()) => { const f = `${SHOTS}/${k}-${id}-${name}.png`; await p.screenshot({ path: f }); return f; };

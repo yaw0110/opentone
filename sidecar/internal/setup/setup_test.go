@@ -227,6 +227,43 @@ func TestRecognizeZipWithPluginsAndModels(t *testing.T) {
 	}
 }
 
+// A JSON file whose only address cannot be used is reported as such, even when another file of the same
+// zip already added a model: the check is about what this file added, not what the result holds.
+// The .env a bundle ships with: a key, an address and no model name (it is picked when importing).
+func TestZipEnvWithoutModelNameIsNeedsModel(t *testing.T) {
+	z := zipOf(t, map[string]string{
+		"a.js":       pluginSrc("aaa"),
+		"models.env": "# the model\nOPENAI_API_KEY=sk-bundle-secret\nOPENAI_BASE_URL=http://127.0.0.1:18952/v1\n",
+	})
+	r, err := Recognize(z, "bundle.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Models) != 1 || r.Models[0].Model != "" || r.Models[0].Key != "sk-bundle-secret" || r.Models[0].BaseURL != "http://127.0.0.1:18952/v1" {
+		t.Fatalf("models %+v", r.Models)
+	}
+	if len(r.Skipped) != 0 {
+		t.Fatalf("skipped %+v", r.Skipped)
+	}
+}
+
+func TestZipLooseJSONWithAnUnusableAddressIsSkipped(t *testing.T) {
+	z := zipOf(t, map[string]string{
+		".env":        "DEEPSEEK_API_KEY=sk-deepseek-secret\n",
+		"models.json": `{"base_url": "ftp://example.com", "api_key": "sk-x", "model": "m-1"}`,
+	})
+	r, err := Recognize(z, "bundle.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Models) != 1 || r.Models[0].BaseURL != "https://api.deepseek.com" {
+		t.Fatalf("models %+v", r.Models)
+	}
+	if len(r.Skipped) != 1 || r.Skipped[0].Name != "models.json" || !strings.Contains(r.Skipped[0].Message, "ftp") {
+		t.Fatalf("models.json should be skipped once, with the address as the reason, skipped %+v", r.Skipped)
+	}
+}
+
 func TestRecognizeZipEntryNamesCannotEscape(t *testing.T) {
 	// the recognizer has no file system access at all (pure function); names are display only
 	r, err := Recognize(zipOf(t, map[string]string{
@@ -1098,5 +1135,34 @@ func TestZipBombStopsAtTheByteBudget(t *testing.T) {
 	// it stops around the 16th entry: reading 64 MB of zeros takes far longer than the first 16
 	if took > 2*time.Second {
 		t.Fatalf("the archive was inflated whole (%v)", took)
+	}
+}
+
+// A model named after its service (EXAMPLE_MODEL next to EXAMPLE_BASE_URL / EXAMPLE_API_KEY) is that
+// service's model: without it the service comes out 待选 and the user has to name it. The name is no
+// convention of any SDK, so it only counts alongside that service — a stray one alone is still no service.
+func TestEnvModelNamedForItsService(t *testing.T) {
+	for name, tc := range map[string]struct{ text, wantModel, wantBase string }{
+		"key, address, model (loopback, no key)": {text: "EXAMPLE_API_KEY=\nEXAMPLE_BASE_URL=http://127.0.0.1:11434/v1\nEXAMPLE_MODEL=m-1\n", wantModel: "m-1", wantBase: "http://127.0.0.1:11434/v1"},
+	} {
+		r, err := Recognize([]byte(tc.text), ".env")
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(r.Models) != 1 || r.Models[0].Model != tc.wantModel || r.Models[0].BaseURL != tc.wantBase {
+			t.Fatalf("%s: %+v", name, r.Models)
+		}
+	}
+	// alone, a XXX_MODEL is no service
+	if r, err := Recognize([]byte("EXAMPLE_MODEL=m-1\n"), "x.txt"); err == nil && (len(r.Models) != 0) {
+		t.Fatalf("a bare model name made a service: %+v", r.Models)
+	}
+	// the generic OPENAI_MODEL still works, and a service's own name wins over another prefix's
+	r, err := Recognize([]byte("OPENAI_API_KEY=k\nOPENAI_BASE_URL=https://api.example.com/v1\nOPENAI_MODEL=a\nDEEPSEEK_MODEL=b\n"), ".env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Models) != 1 || r.Models[0].Model != "a" {
+		t.Fatalf("models %+v", r.Models)
 	}
 }

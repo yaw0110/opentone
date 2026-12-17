@@ -368,10 +368,16 @@ func TestIdempotencyAfterTimeoutNoSecondCommand(t *testing.T) {
 		}
 	}()
 	args := map[string]any{"name": "x", "song_refs": []any{ref}, "idempotency_key": "slow"}
-	// First call: the window holds its command past the tool's timeout.
+	// First call: the window holds its command past the tool's timeout. It is expected to
+	// end with ui_timeout; if it has not returned by the time this test does, it must still
+	// not reach t after the test is done (testing.T panics once its test has returned).
+	first := make(chan struct{})
 	go func() {
+		defer close(first)
+		defer func() { _ = recover() }()
 		_, _, _ = mcpCallWindow(t, s, "create_playlist", args)
 	}()
+	t.Cleanup(func() { <-first })
 	select {
 	case <-waiting:
 	case <-time.After(2 * time.Second):
@@ -382,6 +388,7 @@ func TestIdempotencyAfterTimeoutNoSecondCommand(t *testing.T) {
 	done := make(chan struct{}, 1)
 	var text string
 	go func() {
+		defer func() { _ = recover() }()
 		text, _, _ = mcpCallWindow(t, s, "create_playlist", args)
 		done <- struct{}{}
 	}()
@@ -450,7 +457,12 @@ func TestIdempotencyRetryAfterWindowWhileCommandWaits(t *testing.T) {
 		}
 	}()
 	args := map[string]any{"name": "x", "song_refs": []any{ref}, "idempotency_key": "waited"}
-	go func() { _, _, _ = mcpCallWindow(t, s, "create_playlist", args) }()
+	callsDone := make(chan struct{}, 2)
+	go func() {
+		defer func() { _ = recover(); callsDone <- struct{}{} }()
+		_, _, _ = mcpCallWindow(t, s, "create_playlist", args)
+	}()
+	t.Cleanup(func() { <-callsDone; <-callsDone }) // both calls have returned: neither reaches t after the test
 	var id string
 	select {
 	case id = <-got:
@@ -464,8 +476,9 @@ func TestIdempotencyRetryAfterWindowWhileCommandWaits(t *testing.T) {
 		retErr bool
 	)
 	go func() {
+		defer close(done)
+		defer func() { _ = recover(); callsDone <- struct{}{} }()
 		text, retErr, _ = mcpCallWindow(t, s, "create_playlist", args)
-		close(done)
 	}()
 	select {
 	case <-got:

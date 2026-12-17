@@ -242,9 +242,11 @@ function onFocusOut(id: number, e: FocusEvent) {
 <style scoped>
 .toasts {
   position: fixed;
+  /* Above dialogs' scrim, below an open menu: a toast in the corner must not take the press that
+     closes one (the menu and its items sit at 50). */
+  z-index: 45;
   right: calc(16px + var(--safe-right));
   bottom: calc(var(--player-zone) + var(--tab-h) + 16px);
-  z-index: 60;
   display: flex;
   flex-direction: column;
   gap: 6px;

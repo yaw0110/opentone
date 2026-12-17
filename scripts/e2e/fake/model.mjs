@@ -9,6 +9,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let reqCount = 0;
 let retryFails = 0;
 let audioHeaders = {}; // 音源插件 e2e：最近一次 /plugin-audio 请求的头
+let lastListAuth = null; // 导入套件：最近一次 GET /v1/models 收到的 Authorization
 const WAV = silentWav(); // 「重试任务」：连续两次 503 之后成功
 
 function refsFrom(msgs) {
@@ -141,7 +142,14 @@ function plan(msgs, body) {
 }
 
 http.createServer((req, res) => {
-  if (req.method === "GET" && req.url.endsWith("/models")) { res.end(JSON.stringify({ data: [{ id: "fake" }] })); return; }
+  if (req.method === "GET" && /^\/v1\/models/.test(req.url)) {
+    // 导入套件：列模型名（POST /api/agent/models 用到）——记下请求带的 Authorization，套件据此确认用的是导入的 Key
+    lastListAuth = req.headers.authorization || null;
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ data: [{ id: "fake" }, { id: "fake-mini" }] }));
+    return;
+  }
+  if (req.method === "GET" && req.url === "/models-last-auth") { res.end(JSON.stringify({ authorization: lastListAuth })); return; }
   if (req.method === "GET" && req.url.startsWith("/plugin-audio/")) {
     audioHeaders = { ...req.headers, path: req.url };
     log("plugin audio", req.url, "token", req.headers["x-e2e-token"]);
@@ -163,3 +171,4 @@ http.createServer((req, res) => {
     await stream(res, p);
   });
 }).listen(PORT, "127.0.0.1", () => log("fake model on", PORT));
+

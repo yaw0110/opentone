@@ -297,11 +297,36 @@ func (s *Server) setupModels(list []setup.Model) []setupModel {
 	cfg := s.agent.Config().Get()
 	out := make([]setupModel, 0, len(list))
 	for i, m := range list {
+		// a service whose input had no model name is chosen in the confirmation: once one is picked there,
+		// it is the saved service with that address AND that model that gets updated, and nothing here
+		// can know the name yet. Any other service is its model itself.
+		dup := ""
+		if m.Model != "" {
+			dup = savedService(cfg, m.BaseURL, m.Model).ID
+		}
 		out = append(out, setupModel{Index: i, Name: m.Name, BaseURL: m.BaseURL, Host: m.Host, Model: m.Model,
 			HasKey: m.Key != "", ContextWindow: m.ContextWindow, NeedsModel: m.Model == "",
-			DuplicateOf: savedService(cfg, m.BaseURL, m.Model).ID, Local: isLocalURL(m.BaseURL)})
+			DuplicateOf: dup, Local: isLocalURL(m.BaseURL)})
 	}
 	return out
+}
+
+// ModelDuplicate is the saved service the import of staged service index would update once its model is
+// model (the name typed in the confirmation for one that came without), else "": the confirmation marks
+// it 「将更新已有服务」 as soon as a name is chosen.
+func (s *Server) ModelDuplicate(stageID string, index int, model string) (string, bool) {
+	st, ok := s.setupStages.Peek(stageID)
+	if !ok || index < 0 || index >= len(st.Models) {
+		return "", false
+	}
+	name := strings.TrimSpace(model)
+	if name == "" {
+		name = st.Models[index].Model
+	}
+	if name == "" {
+		return "", true
+	}
+	return savedService(s.agent.Config().Get(), st.Models[index].BaseURL, name).ID, true
 }
 
 // savedService finds a saved service with this address and model (the import updates it), else a zero
@@ -519,9 +544,30 @@ func (s *Server) handleSetupApply(w http.ResponseWriter, r *http.Request) {
 			okModels++
 		}
 	}
-	log.Printf("setup: imported %d/%d plugins, %d/%d models by %s", okPlugins, len(view.Plugins), okModels,
-		len(view.Models), actorOf(r))
+	// every failure's reason, so a report of "one item failed" can be followed up from the log; the
+	// messages are the interface's own words (no addresses with credentials, never a key)
+	log.Printf("setup: imported %d/%d plugins, %d/%d models by %s%s", okPlugins, len(view.Plugins), okModels,
+		len(view.Models), actorOf(r), failureReasons(view))
 	writeJSON(w, http.StatusOK, view)
+}
+
+// failureReasons is the "; name: reason" tail of the import log line, empty when nothing failed.
+func failureReasons(view setupApplyView) string {
+	var parts []string
+	for i, p := range view.Plugins {
+		if !p.Ok {
+			parts = append(parts, fmt.Sprintf("plugin #%d: %s", i+1, p.Message))
+		}
+	}
+	for _, m := range view.Models {
+		if !m.Ok {
+			parts = append(parts, fmt.Sprintf("model #%d: %s", m.Index+1, m.Message))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "; " + strings.Join(parts, "; ")
 }
 
 func dedupe(in []string) []string {

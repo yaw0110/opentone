@@ -1,17 +1,23 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/yaw0110/opentone/sidecar/internal/agent"
 	"github.com/yaw0110/opentone/sidecar/internal/agent/provider"
+	"github.com/yaw0110/opentone/sidecar/internal/logsink"
+	"github.com/yaw0110/opentone/sidecar/internal/netguard"
+	"github.com/yaw0110/opentone/sidecar/internal/setup"
 	"github.com/yaw0110/opentone/sidecar/internal/tools"
 )
 
@@ -29,6 +35,7 @@ func (s *Server) agentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/agent/config", s.auth(s.handleAgentConfigGet))
 	mux.HandleFunc("PUT /api/agent/config", s.auth(s.handleAgentConfigPut))
 	mux.HandleFunc("POST /api/agent/config/test", s.auth(s.handleAgentConfigTest))
+	mux.HandleFunc("POST /api/agent/models", s.auth(s.handleAgentModels))
 	mux.HandleFunc("POST /api/agent/services", s.auth(s.handleAgentServiceCreate))
 	mux.HandleFunc("PUT /api/agent/services/{id}", s.auth(s.handleAgentServiceUpdate))
 	mux.HandleFunc("DELETE /api/agent/services/{id}", s.auth(s.handleAgentServiceDelete))
@@ -214,12 +221,16 @@ func (s *Server) handleAgentConfigPut(w http.ResponseWriter, r *http.Request) {
 // POST /api/agent/config/test tests the stored settings, or the body's fields
 // layered over them (so the form can be tested before saving). serviceId layers them over
 // that saved service instead of the active one; new layers them over nothing, so a new
-// service is never tested with another service's saved key.
+// service is never tested with another service's saved key. stageId + index tests one service
+// of a staged import (the setup confirmation) with the key it brought: the key stays in the
+// sidecar, the response only says whether the service answered.
 func (s *Server) handleAgentConfigTest(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		agentConfigPatch
 		ServiceID string `json:"serviceId"`
 		New       bool   `json:"new"`
+		StageID   string `json:"stageId"` // a staged import (POST /api/setup/inspect)
+		Index     int    `json:"index"`   // ...and the service in it
 	}
 	if !readAgentBody(r, &body) {
 		badBody(w)
@@ -228,6 +239,13 @@ func (s *Server) handleAgentConfigTest(w http.ResponseWriter, r *http.Request) {
 	p := body.agentConfigPatch
 	base := s.agent.Config().Get()
 	switch {
+	case body.StageID != "":
+		m, ok := s.stagedModel(body.StageID, body.Index)
+		if !ok {
+			writeAgentErr(w, http.StatusBadRequest, tools.CodeInvalidArgs, "这次导入的检查结果已过期或已经用过，请重新检查后再导入", "")
+			return
+		}
+		base.BaseURL, base.APIKey, base.Model, base.ContextWindow = m.BaseURL, m.Key, m.Model, m.ContextWindow
 	case body.New:
 		base.BaseURL, base.APIKey, base.Model, base.ContextWindow = "", "", "", 0
 	case body.ServiceID != "":
@@ -239,6 +257,13 @@ func (s *Server) handleAgentConfigTest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	cfg, _ := p.apply(base)
+	if body.StageID != "" {
+		// a staged service whose input had no model name is tested with the name typed in the
+		// confirmation; with none there is nothing to ask for
+		if p.Model != nil && strings.TrimSpace(*p.Model) != "" {
+			cfg.Model = strings.TrimSpace(*p.Model)
+		}
+	}
 	if !agent.SecureBaseURL(cfg.BaseURL) {
 		writeJSON(w, http.StatusOK, agentErr{Error: tools.ToolError{Code: tools.CodeInvalidArgs, Message: textNeedHTTPS, Hint: hintNeedHTTPS}})
 		return
@@ -252,6 +277,202 @@ func (s *Server) handleAgentConfigTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// stagedModel is one model service of a staged import (without using the import up).
+func (s *Server) stagedModel(stageID string, index int) (setup.Model, bool) {
+	st, ok := s.setupStages.Peek(stageID)
+	if !ok || index < 0 || index >= len(st.Models) {
+		return setup.Model{}, false
+	}
+	return st.Models[index], true
+}
+
+// agentModelsTimeout is how long POST /api/agent/models waits for the service's list (a var so a test
+// can shorten it). The request itself is small; a slow service should not hold the confirmation.
+var agentModelsTimeout = 10 * time.Second
+
+// agentModelsMax bounds how many names are handed back: a picker, not a full catalogue.
+const agentModelsMax = 500
+
+// POST /api/agent/models: the model names one service lists (GET {baseURL}/models), for the two places
+// that need a name they do not have — the import confirmation (a service that came without a model
+// name) and the model form (R6). The key comes from a staged import, a saved service or the body, is
+// used here and nowhere else, and never appears in the response or the log.
+//
+// Answers 200 with {"ok":true,"models":[…]}, or {"ok":false,"error":{code,message,hint}} when the
+// service refused or did not answer with a readable list: the caller falls back to typing the name.
+func (s *Server) handleAgentModels(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		BaseURL   string `json:"baseURL"`
+		APIKey    string `json:"apiKey"`
+		ServiceID string `json:"serviceId"`
+		StageID   string `json:"stageId"` // a staged import (POST /api/setup/inspect)
+		Index     int    `json:"index"`   // ...and the service in it
+		Model     string `json:"model"`   // with stageId: the name picked for a service that came without one
+	}
+	if !readAgentBody(r, &body) {
+		badBody(w)
+		return
+	}
+	base, key := strings.TrimSpace(body.BaseURL), strings.TrimSpace(body.APIKey)
+	switch {
+	case body.StageID != "":
+		m, ok := s.stagedModel(body.StageID, body.Index)
+		if !ok {
+			writeAgentErr(w, http.StatusBadRequest, tools.CodeInvalidArgs, "这次导入的检查结果已过期或已经用过，请重新检查后再导入", "")
+			return
+		}
+		prev := base
+		base, key = m.BaseURL, m.Key
+		if prev != "" {
+			base = prev // an address typed in place of the staged one
+		}
+	case body.ServiceID != "":
+		svc, ok := s.agent.Config().Get().Service(body.ServiceID)
+		if !ok {
+			writeAgentErr(w, http.StatusBadRequest, tools.CodeInvalidArgs, "没有这个服务", "")
+			return
+		}
+		base, key = svc.BaseURL, svc.APIKey
+		if body.BaseURL != "" {
+			base = strings.TrimSpace(body.BaseURL)
+		}
+		if body.APIKey != "" {
+			key = strings.TrimSpace(body.APIKey)
+		}
+	}
+	if base == "" {
+		writeAgentErr(w, http.StatusBadRequest, tools.CodeInvalidArgs, "请先给出接口地址或已保存的服务", "取了模型名才知道这个服务有哪些模型：给 baseURL、serviceId 或一次导入的 stageId")
+		return
+	}
+	if !agent.SecureBaseURL(base) {
+		writeAgentErr(w, http.StatusBadRequest, tools.CodeInvalidArgs, textNeedHTTPS, hintNeedHTTPS)
+		return
+	}
+	names, err := listModelNames(r.Context(), base, key)
+	if err != nil {
+		var me *provider.Error
+		if !errors.As(err, &me) {
+			me = &provider.Error{Code: provider.CodeUnreachable, Message: "连不上模型服务", Hint: "请检查接口地址和网络"}
+		}
+		writeJSON(w, http.StatusOK, agentErr{Error: tools.ToolError{Code: me.Code, Message: me.Message, Hint: me.Hint}})
+		return
+	}
+	out := map[string]any{"ok": true, "models": names}
+	// the import confirmation needs one more thing once a name is picked there: whether the service it
+	// would save updates one already saved (the copy brought no name, so the inspect could not tell)
+	if body.StageID != "" && strings.TrimSpace(body.Model) != "" {
+		if dup, ok := s.ModelDuplicate(body.StageID, body.Index, body.Model); ok && dup != "" {
+			out["duplicateOf"] = dup
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// listModelNames asks {baseURL}/models for the names the service lists. Shapes seen in the wild (all
+// OpenAI-compatible): {"data":[{"id":…}]}, {"models":[{"name":…}|{"id":…}|"…"]}, or a bare array.
+func listModelNames(ctx context.Context, base, key string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, agentModelsTimeout)
+	defer cancel()
+	target := strings.TrimRight(base, "/") + "/models"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return nil, &provider.Error{Code: provider.CodeUnreachable, Message: "接口地址无效", Hint: "请填写完整地址，例如 https://api.deepseek.com"}
+	}
+	req.Header.Set("Accept", "application/json")
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	// a key goes with this request: the outgoing rules that apply to a plugin's request apply here
+	// (https only — checked above — never this machine or the LAN)
+	resp, err := netguard.Client(agentModelsTimeout).Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			log.Printf("agent models: list timed out")
+			return nil, &provider.Error{Code: provider.CodeUnreachable, Message: "模型服务没有回应", Hint: "请稍后重试，或直接填模型名"}
+		}
+		// the error string holds the address, which may carry a key in its query
+		log.Printf("agent models: list: %s", logsink.Redact(strings.ReplaceAll(err.Error(), target, serviceName(base))))
+		return nil, &provider.Error{Code: provider.CodeUnreachable, Message: "连不上模型服务", Hint: "请检查接口地址和网络"}
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if resp.StatusCode/100 != 2 {
+		log.Printf("agent models: list: status %d: %s", resp.StatusCode, logsink.Redact(oneLineForLog(raw)))
+		return nil, provider.ErrFor(resp.StatusCode, string(raw))
+	}
+	names := modelNamesFrom(raw)
+	if len(names) == 0 {
+		log.Printf("agent models: list: no names in %d bytes", len(raw))
+		return nil, &provider.Error{Code: provider.CodeBadResponse, Message: "这个服务没有列出模型", Hint: "请直接填模型名"}
+	}
+	return names, nil
+}
+
+// modelNamesFrom reads the names out of a /models answer (unique, in the service's order, at most
+// agentModelsMax).
+func modelNamesFrom(raw []byte) []string {
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return nil
+	}
+	var items []any
+	switch t := v.(type) {
+	case []any:
+		items = t
+	case map[string]any:
+		for _, k := range []string{"data", "models"} {
+			if list, ok := t[k].([]any); ok {
+				items = list
+				break
+			}
+		}
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, it := range items {
+		var name string
+		switch e := it.(type) {
+		case string:
+			name = e
+		case map[string]any:
+			for _, k := range []string{"id", "name", "model"} {
+				if s, ok := e[k].(string); ok && s != "" {
+					name = s
+					break
+				}
+			}
+		}
+		name = strings.TrimSpace(name)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+		if len(out) == agentModelsMax {
+			break
+		}
+	}
+	return out
+}
+
+// serviceName is an address with nothing but the scheme, host and path (the log never needs more).
+func serviceName(base string) string {
+	u, err := url.Parse(base)
+	if err != nil {
+		return "?"
+	}
+	return u.Scheme + "://" + u.Host + u.Path
+}
+
+// oneLineForLog keeps an upstream body to one bounded line (it is never sent to the client).
+func oneLineForLog(b []byte) string {
+	s := strings.Join(strings.Fields(string(b)), " ")
+	if len(s) > 300 {
+		s = s[:300] + "…"
+	}
+	return s
 }
 
 // ---------- saved services ----------

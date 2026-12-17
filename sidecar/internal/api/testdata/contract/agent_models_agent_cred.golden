@@ -1,0 +1,11 @@
+POST /api/agent/models
+request-body:
+{
+  "baseURL": "https://api.deepseek.com"
+}
+
+---
+status: 401
+content-type: text/plain; charset=utf-8
+---
+unauthorized

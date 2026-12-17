@@ -315,11 +315,12 @@ func (r *Result) readZip(raw []byte, origin, links Options) error {
 				}
 				continue
 			}
-			added, err := r.readModelText(text, name)
+			modelsBefore := len(r.Models)
+			added, err := r.readModelText(text, name, modelsBefore)
 			if err != nil {
 				r.skip(name, err.Error())
 			} else if !added && looksJSON(text) {
-				added, err = r.readLooseJSON(text, name) // anything that holds JSON, whatever its name
+				added, err = r.readLooseJSON(text, name, modelsBefore) // anything that holds JSON, whatever its name
 				if err != nil {
 					r.skip(name, err.Error())
 				}
@@ -410,6 +411,7 @@ func (*zipNoDirectory) Error() string {
 
 // readText recognises one text (a file of its own, pasted, or downloaded from a link).
 func (r *Result) readText(text, name string, o Options) error {
+	modelsBefore := len(r.Models)
 	switch {
 	case strings.Contains(text, headerLine):
 		r.splitPlugins(text, name, o.Origin, o.SourceURL, "")
@@ -423,7 +425,9 @@ func (r *Result) readText(text, name string, o Options) error {
 			return nil
 		}
 	}
-	added, err := r.readModelText(text, name)
+	// this text's own models: a model another file of the same zip already added must not make an
+	// address-only JSON here look recognised
+	added, err := r.readModelText(text, name, modelsBefore)
 	if err != nil {
 		return err
 	}

@@ -73,6 +73,22 @@ func (g *StageRegistry) Take(id string) (*Staged, bool) {
 	return st, true
 }
 
+// Peek returns a staged import without using it up (the confirmation's 「测试」 reads one of its
+// services, and the user still confirms or cancels afterwards). An expired one is dropped.
+func (g *StageRegistry) Peek(id string) (*Staged, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	st, ok := g.stages[id]
+	if !ok {
+		return nil, false
+	}
+	if time.Now().After(st.ExpiresAt) {
+		delete(g.stages, id)
+		return nil, false
+	}
+	return st, true
+}
+
 // Sweep drops everything that expired (with its keys) and returns how many went. The sidecar calls it
 // on a timer; every Put and Len does the same.
 func (g *StageRegistry) Sweep() int {

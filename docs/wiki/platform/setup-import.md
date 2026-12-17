@@ -1,6 +1,6 @@
 ---
 title: 设置导入（识别、检查、确认）
-summary: 一个文件或一段文本怎么认成音源插件与模型服务（沿用 MusicFree 清单、W3C SRI、LiteLLM、.env 等公开约定），两个只认主令牌的接口 POST /api/setup/inspect 与 /api/setup/apply，暂存与上限，以及 Key 不出 sidecar 的规则。
+summary: 一个文件或一段文本怎么认成音源插件与模型服务（沿用 MusicFree 清单、W3C SRI、LiteLLM、.env 等公开约定），两个只认主令牌的接口 POST /api/setup/inspect 与 /api/setup/apply，暂存与上限；界面上的可复用导入控件、全应用唯一的导入确认框与结果，以及 Key 不出 sidecar 的规则。
 code:
   - sidecar/internal/setup/setup.go
   - sidecar/internal/setup/models.go
@@ -9,15 +9,22 @@ code:
   - sidecar/internal/plugin/manager.go
   - sidecar/internal/agent/config.go
   - sidecar/internal/agent/catalog/catalog.go
+  - app/src/api.ts
+  - app/src/stores/setup.ts
+  - app/src/ui/setupImport.ts
+  - app/src/ui/SetupImportDialog.vue
+  - app/src/ui/SetupImportControl.vue
+  - app/src/components/settings/PluginSection.vue
+  - app/src/components/NoSources.vue
 related: [platform/plugins.md, agent/model-services.md, platform/api-conventions.md, platform/logging-security.md]
-updated: 2026-12-16
+updated: 2026-12-17
 ---
 
 # 设置导入（识别、检查、确认）
 
 ## 是什么 / 用户看到什么
 
-用户把别人给的一个文件（`.js`、`.json`、`.zip`、`.toml`、`.env`、`.txt`）或一段文本交给应用，应用自己认出里面是什么——音源插件、插件清单、模型服务——然后**一个确认框逐项列出**，用户勾选后一次装好。没有这个文件的用户照常逐个添加。规格（对外承诺的形状与规则）在 `docs/PLUGIN-SPEC.md` §7.6；这页讲实现。
+用户把别人给的一个文件（`.js`、`.json`、`.zip`、`.toml`、`.yaml`、`.env`、`.txt`）或一段文本、一个 https 链接交给应用，应用自己认出里面是什么——音源插件、插件清单、模型服务——然后**一个确认框逐项列出**，用户勾选后一次装好，结果逐项写明成功或失败的原因。没有这个文件的用户照常逐个添加。规格（对外承诺的形状与规则）在 `docs/PLUGIN-SPEC.md` §7.6；这页讲实现，界面部分在「界面」一节（O1b）。
 
 两个接口：
 
@@ -52,6 +59,7 @@ updated: 2026-12-16
 12. 响应里**永远没有 Key**，只有 `hasKey`；`duplicateOf` 给出地址与模型名都相同的已存服务的 id（地址比较忽略末尾斜杠与大小写），确认框据此标「将更新已有服务」。
 13. `apply` 逐项执行、互不影响：插件经 `Manager.Install(stageId, actor)` 装（操作人取请求的 actor，界面即 `user`；装好默认启用走 `enableNewPlatform`），模型经现有的 `checkService` 校验后 `Config.SaveService` 保存。已存服务被更新时**导入没带 Key 就保留旧 Key**；不带 `activate` 时只有原本没有任何在用服务才把第一个设为在用。
 14. 插件的 `settingsToFill` 列出仍然空着、也没有默认值的设置项（要填 Cookie、client id 的插件），界面提示去「设置 → 音源」填。
+14a. **确认框里可选的「测试」与「从服务取模型名」用的是这次导入带来的 Key**：`POST /api/agent/config/test` 与 `POST /api/agent/models` 认 `{stageId, index}`（`Server.stagedModel` 读暂存，不取走，所以之后照样能 `apply`），Key 只用一次、不出 sidecar。见 [model-services.md](../agent/model-services.md)。
 15. 装完发**一次** `plugins` 事件（`action: imported`），窗口刷新一次列表。
 16. 日志只记「导入了几个插件、几个模型、谁确认的」（`setup: imported 3/3 plugins, 1/1 models by user`），不记地址里的凭证与 Key，请求体从不记录；日志出口的 `logsink.Redact` 兜底。
 
@@ -76,6 +84,7 @@ sequenceDiagram
   S->>A: checkService + SaveService × M
   S-->>W: {plugins[{id, ok, message, settingsToFill}], models[{index, ok, id}]}
   S-->>W: 事件 plugins {action: imported}
+  W->>W: 结果：toast 一句 + 设置页列出失败原因与还要填的设置项
 ```
 
 ## 代码地图
@@ -92,6 +101,13 @@ sequenceDiagram
 | 链接加进来之后的识别 | `sidecar/internal/api/setup.go` | `Server.recognizeWithLinks`、`Server.readZipLink` |
 | 保存模型服务 | `sidecar/internal/agent/config.go` | `Config.SaveService`、`Config.Activate`、`agent.Service` |
 | 服务商与地址 | `sidecar/internal/agent/catalog/catalog.go` | `ByEnv`、`ProviderFor`、`ContextWindow` |
+| 前端接口与形状 | `app/src/api.ts` | `inspectSetup`、`applySetup`、`listStageModels`、`SetupInspectResult`、`SetupApplyRequest`、`SetupResult` |
+| 一次导入的流程 | `app/src/stores/setup.ts` | `useSetupStore`、`useSetupStore.inspectFile`、`useSetupStore.inspectText`、`useSetupStore.inspectURL`、`useSetupStore.listModels`、`MAX_IMPORT_BYTES` |
+| 确认框的状态（纯函数，有单测） | `app/src/ui/setupImport.ts` | `askSetupImport`、`setupImportRequest`、`importTitle`、`initialPicks`、`togglePick`、`selectedCount`、`selectedModels`、`isBlocked`、`setupSummary` |
+| 确认框与结果 | `app/src/ui/SetupImportDialog.vue` | 勾选框、设为当前使用、没认出的项 |
+| 导入控件（选文件 / 粘贴文本 / 从链接） | `app/src/ui/SetupImportControl.vue` | `IMPORT_ACCEPT`、`settle` |
+| 入口 | `app/src/components/settings/PluginSection.vue`、`app/src/components/NoSources.vue` | `add`、`addKey`、`openImportFromHash`、`onImportClose` |
+| 确认框里的「测试」与「从服务取模型名」 | `sidecar/internal/api/agent_http.go` | `Server.handleAgentConfigTest`、`Server.handleAgentModels`、`Server.stagedModel`、`listModelNames`、`modelNamesFrom` |
 
 ## 数据
 
@@ -109,9 +125,29 @@ sequenceDiagram
 - **每批一次事件**：界面刷新一次列表，避免 32 次重载。
 - 出处：D-51（暂存）、D-52（`ParseHeader` 在多插件文件里读到第一段）。
 
+## 界面（O1b / R4）
+
+一个控件、一个确认框，全应用只有这两个。
+
+- **导入控件**（`app/src/ui/SetupImportControl.vue`）：三个入口「选择文件 / 粘贴文本 / 从链接」。选文件用 `<input type="file">`（`accept` = `.js,.json,.zip,.toml,.yaml,.yml,.env,.txt`；手机上就是系统文件选择器），**一次一个文件**（多选了就说「音源可以合在一个 .js 里，也可以都放进一个 .zip」），**按二进制读**，一律以 `{data: base64, filename}` 交给 `POST /api/setup/inspect`——是不是 zip 由 sidecar 认，前端只拦 16 MB（`MAX_IMPORT_BYTES`，与 `setup.MaxInputBytes` 一致）。粘贴文本以 `{text}`、链接以 `{url}`（只收 https，http 被 sidecar 拒并给出原因）。控件下面一行列出认得的格式，认不出时原因就显示在控件里。
+- **入口**：
+  - 设置 → 音源 →「添加音源」菜单：从文件 / 粘贴文本 / 从链接，选中哪一个就打开同一个控件的那一路（从文件直接弹文件选择器）。单个插件只是「N=1 的一次导入」：不再走旧的 `PluginInstallDialog`（它只剩 AI 安装与外部 agent 请求安装在用）。
+  - 还没有音源（`app/src/components/NoSources.vue`，搜索 / 榜单 / 歌单广场的空状态）：按钮「导入音源」**就地展开控件**，不再只是跳到设置页；旁边一个不显眼的链接「或者去设置里管理音源」去 `#/settings#plugin-import`，设置页看到这个 hash 会打开「添加音源」菜单（`PluginSection.vue` 的 `openImportFromHash`）。
+- **确认框**（`app/src/ui/SetupImportDialog.vue`，挂在 `App.vue`，单例请求 `app/src/ui/setupImport.ts:askSetupImport`，模式同 `app/src/ui/pluginInstall.ts`）：标题「导入 N 个音源、M 个模型」，为 0 的部分不写。
+  - 音源每行：勾选框、名称、版本、新装 / 升级 a → b / 降级 / 重新安装、功能、要访问的网站（升级时新增的标「新增」）、**需要填写的设置项**；「更多」展开作者、说明、来源（本机文件 / 链接 / 清单第几项）、将访问的网站与校验码。
+  - 模型服务每行：勾选框、名称（主机）、模型名、「带 Key / 不带 Key」（本机服务写「不需要 Key」）、「将更新已有服务」、单选「设为当前使用」、可选的「测试」，以及「更多」里的接口地址与上下文。**输入里没有模型名时（`needsModel`）**：一个输入框（`datalist`，选中或手填都行）加「从服务取模型名」（`POST /api/agent/models`，用这次导入的 Key 问服务）；取到就按服务给的名单给候选，取不到（服务不列、连不上、超时）就说原因并让人手填。**没填名字不能勾、也不计入按钮的数字**；填上名字自动勾上，清空又取消。
+  - 默认勾选：除了**降级**和**没有模型名**的模型服务，全部勾上；按钮「导入所选（N）」，一项都没勾时不能点。
+  - 没认出的项折叠列出原因；保留第三方代码警示；手机上（`base.css` 的 `.dialog`）是底部面板，列表滚动、按钮常驻底部。
+- **结果**：全部成功给一条 toast（「已导入 3 个音源、1 个模型，模型已经在用」——只有现在真的在用才这么写）；有失败时 toast 是错误色且不自动消失，设置页的「音源」一节同时列出每项失败的原因，**成功的已经生效**。导入的插件若还有空着、没有默认值的设置项（要 Cookie、client id 的），设置页在这一节顶部提示「刚导入的「X」（Cookie）还要填写设置才能用：点它的「⋯ → 设置」填」。
+- 导入后刷新：`plugins` 事件与 `useSetupStore` 自己的刷新都会重读插件列表、`/api/platforms` 与平台开关，窗口只刷一次。
+- **导入这条路径本身不切界面模式**：配好模型就切到 Agent 是 O1d 的 R9，在向导/导入之外加；R4 只管装音源、存模型、给出结果。
+
 ## 改动时注意
 
 - 加一种模型服务的形态：在 `models.go` 里加一个 `read*` 函数和 `readModelText` 里的一个分支，并补表驱动测试；新形态若带 Key，Key 只能进 `setup.Model.Key`（JSON 里是 `-`）。
-- 改响应形状要更新契约快照（`internal/api/contract_test.go` 的 `setup_*` 用例）与确认框。
+- 改响应形状要更新契约快照（`internal/api/contract_test.go` 的 `setup_*` 用例）与确认框（`app/src/api.ts` 的形状、`app/src/ui/setupImport.ts` 的纯函数、`app/src/ui/SetupImportDialog.vue`）。
+- 加一个导入入口：只放 `SetupImportControl`，流程走 `useSetupStore`——不要在入口里自己调 `inspectSetup` / `applySetup`，否则会出现第二个确认框。
+- `POST /api/agent/models` 现在支持 `{stageId, index}`（导入确认框）、`{serviceId}` 与 `{baseURL, apiKey}`（模型表单，O1c 用）；O1c 的表单接这一条时只加调用方，接口不用改。
+- **e2e 里「从链接」**：e2e 不联网，只验 http 被拒与取不到时说得出原因；取回清单与 zip 的成功路径由 Go 测试覆盖（`internal/api` 的 setup 测试用 httptest）。不为测试在 sidecar 里加替身。
 - 不要在 `setup` 包里读文件、发请求或 `log.Printf`：Key 会经过这里。
 - `docs/PLUGIN-SPEC.md` §7.6 是对外承诺，先改那里再改这里。

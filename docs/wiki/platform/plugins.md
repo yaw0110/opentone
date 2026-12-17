@@ -119,8 +119,9 @@ sequenceDiagram
 
 ## 界面
 
-- **设置 →「音源」**（`app/src/components/settings/PluginSection.vue`，排在「平台」之前，桌面与手机同一个组件）：已装插件一行一个——名称、版本、`加载失败` / `未运行` / `待填写`（有没填的 `password` 设置项）标记、作者与能力、启用开关、`⋯` 菜单（设置 / 详情 / 重新加载 / 卸载）；右上「添加音源」菜单：从文件（隐藏的 `<input type="file">`，读成文本）/ 从链接（只收 https）。卸载用底部确认条（`askConfirm`）。不支持把文件拖进窗口：Tauri 的原生拖放会吞掉网页的拖放事件。
-- **安装确认框**（`app/src/ui/PluginInstallDialog.vue`，挂在 `App.vue`，单例请求 `app/src/ui/pluginInstall.ts:askPluginInstall`）：手动安装与 AI 安装共用。标题按 `kind` 写「安装音源 / 升级 a → b / 降级 / 重新安装」，内容是版本、作者、主页、说明、来源（本机文件 / 链接 / AI 提交的代码）、**将访问的网站**（升级时新增的标「新增」；没有 `@hosts` 写「不联网」）、提供的功能、需要填写的设置项、校验码前 12 位与第三方警示。AI 安装多一行「助手 / 外部 agent 请求安装」和 60 秒倒计时（窗口命令 `plugin.install`，`app/src/stores/agent.ts:confirmPluginInstall`）。手机上是底部面板。
+- **设置 →「音源」**（`app/src/components/settings/PluginSection.vue`，排在「平台」之前，桌面与手机同一个组件）：已装插件一行一个——名称、版本、`加载失败` / `未运行` / `待填写`（有没填的 `password` 设置项）标记、作者与能力、启用开关、`⋯` 菜单（设置 / 详情 / 重新加载 / 卸载）；右上「添加音源」菜单：从文件 / 粘贴文本 / 从链接，三个都打开**同一个导入控件**（[setup-import.md](setup-import.md)「界面」）——单个插件就是「N=1 的一次导入」，确认框是导入确认框（标题「导入 1 个音源」），不是插件一个的旧对话框。「从文件」直接弹文件选择器。导入完成后这一节顶部列出失败原因与还要填的设置项。卸载用底部确认条（`askConfirm`）。不支持把文件拖进窗口：Tauri 的原生拖放会吞掉网页的拖放事件。
+- **还没有音源**（`app/src/components/NoSources.vue`）：搜索、榜单、歌单广场在没有任何平台时显示，按钮「导入音源」就地展开导入控件。
+- **安装确认框**（`app/src/ui/PluginInstallDialog.vue`，挂在 `App.vue`，单例请求 `app/src/ui/pluginInstall.ts:askPluginInstall`）：**只剩 AI 安装与外部 agent 请求安装**在用（窗口命令 `plugin.install`，有倒计时）。手动装插件走导入确认框（`app/src/ui/SetupImportDialog.vue`，见 [setup-import.md](setup-import.md)）。标题按 `kind` 写「安装音源 / 升级 a → b / 降级 / 重新安装」，内容是版本、作者、主页、说明、来源（本机文件 / 链接 / AI 提交的代码）、**将访问的网站**（升级时新增的标「新增」；没有 `@hosts` 写「不联网」）、提供的功能、需要填写的设置项、校验码前 12 位与第三方警示。AI 安装多一行「助手 / 外部 agent 请求安装」和 60 秒倒计时（窗口命令 `plugin.install`，`app/src/stores/agent.ts:confirmPluginInstall`）。手机上是底部面板。
 - **设置框**（`app/src/components/settings/PluginSettingsDialog.vue`）：按声明渲染 text / password / select / switch；`password` 已填时只显示「已填写」与「更换 / 清空」，不回显。
 - **平台列表**里插件平台带「插件 版本」标记（`/api/platforms` 的 `plugin`、`version`）。
 - **自动刷新**：sidecar 的 `plugins` 事件（`app/src/utils/agentChannel.ts:connectAgent` 的第二个参数）让窗口重读插件列表、`/api/platforms` 与平台开关（`app/src/stores/plugins.ts` 的 `refresh` → 设置 store 的 `init`）；手动操作后也走同一个 `refresh`。

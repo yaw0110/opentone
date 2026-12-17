@@ -20,13 +20,13 @@ import (
 
 // readModelText adds the services found in one text and reports whether it recognised the shape. A
 // non-nil error is a readable reason the shape was recognised but nothing in it can be used.
-func (r *Result) readModelText(text, name string) (bool, error) {
+func (r *Result) readModelText(text, name string, modelsBefore int) (bool, error) {
 	text = strings.TrimPrefix(text, "\uFEFF")
 	switch {
 	case isAgentToml(text):
 		return r.readAgentToml(text, name)
 	case looksJSON(text):
-		return r.readLooseJSON(text, name)
+		return r.readLooseJSON(text, name, modelsBefore)
 	case looksYAMLList(text):
 		return r.readLiteLLM(text, name)
 	case looksEnv(text):
@@ -157,6 +157,22 @@ func (r *Result) readEnv(text, name string) (bool, error) {
 			if model == "" {
 				model = v
 			}
+		case strings.HasSuffix(k, "_MODEL") || k == "MODEL_ID":
+			// the model of the service whose key or address shares its prefix (DEEPSEEK_MODEL,
+			// EXAMPLE_MODEL): not a convention of any SDK, recognised and used only alongside that
+			// service — a stray XXX_MODEL alone is still no service
+			named[strings.TrimSuffix(k, "_MODEL")] = "model:" + v
+		}
+	}
+	// a model named for the same service the key (or failing that the address) is named for
+	if model == "" && keyName != "" {
+		if v, ok := named[keyPrefix(keyName)]; ok && strings.HasPrefix(v, "model:") {
+			model = strings.TrimPrefix(v, "model:")
+		}
+	}
+	if model == "" && baseName != "" {
+		if v, ok := named[strings.TrimSuffix(baseName, "_BASE_URL")]; ok && strings.HasPrefix(v, "model:") {
+			model = strings.TrimPrefix(v, "model:")
 		}
 	}
 	// the address that goes with the key: the XX_BASE_URL of its own name first, then the catalog's
@@ -421,7 +437,7 @@ func (r *Result) readAgentToml(text, name string) (bool, error) {
 // readLooseJSON reads {"base_url":…,"api_key":…,"model":…}, an array of those, or
 // {"providers":{name:{baseUrl, apiKey, models:[…]}}}. Field names are matched in any case, with or
 // without underscores (baseURL / baseUrl / base_url / api_base / apiBase …).
-func (r *Result) readLooseJSON(text, name string) (bool, error) {
+func (r *Result) readLooseJSON(text, name string, modelsBefore int) (bool, error) {
 	var v any
 	if err := jsonUnmarshal([]byte(text), &v); err != nil {
 		return false, nil
@@ -461,7 +477,14 @@ func (r *Result) readLooseJSON(text, name string) (bool, error) {
 		}
 		r.addModel(m)
 	}
-	if len(r.Models) == 0 {
+	if len(r.Models) == modelsBefore {
+		// nothing in it can be used. When the entries themselves said why (each one was skipped with
+		// its own reason, under this file's name), that reason is the report; this is only the fallback.
+		for _, sk := range r.Skipped {
+			if sk.Name == nameOr(name) {
+				return true, nil
+			}
+		}
 		return true, badf("%s 里有接口地址但都不能用", nameOr(name))
 	}
 	return true, nil

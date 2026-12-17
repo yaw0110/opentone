@@ -288,6 +288,12 @@ func TestContractSnapshots(t *testing.T) {
 		{name: "setup_apply_unknown_stage", method: "POST", path: "/api/setup/apply", body: map[string]any{"stageId": "nope"}},
 		{name: "setup_apply_missing_stage", method: "POST", path: "/api/setup/apply", body: map[string]any{}},
 		{name: "setup_agent_cred", method: "POST", path: "/api/setup/inspect", token: "agent", body: map[string]any{"text": "DEEPSEEK_API_KEY=sk-x"}},
+		// O1b: the confirmation's model-name picker. Its refusals are the shapes; the listing itself needs
+		// a service that answers (agent_models_test.go).
+		{name: "agent_models_nothing", method: "POST", path: "/api/agent/models", body: map[string]any{}},
+		{name: "agent_models_http", method: "POST", path: "/api/agent/models", body: map[string]any{"baseURL": "http://example.com/v1", "apiKey": "sk-contract"}},
+		{name: "agent_models_no_service", method: "POST", path: "/api/agent/models", body: map[string]any{"serviceId": "nope"}},
+		{name: "agent_models_agent_cred", method: "POST", path: "/api/agent/models", token: "agent", body: map[string]any{"baseURL": "https://api.deepseek.com"}},
 	}
 
 	for _, tc := range cases {
