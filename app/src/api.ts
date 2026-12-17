@@ -406,18 +406,114 @@ export function putPluginSettings(id: string, values: Record<string, string | nu
   return put<{ settings: PluginSettingView[] }>(`/api/plugins/${encodeURIComponent(id)}/settings`, { values });
 }
 
-/** The readable reason of a refused plugin (400 invalid_plugin / 404 not_found), else a generic sentence. */
+/**
+ * The readable reason of a refused request — a plugin (400 invalid_plugin / 404 not_found), an import
+ * (400 with {"ok":false,"error":{"message":…}}) — else a generic sentence.
+ */
 export function pluginFailure(err: unknown): string {
   if (err instanceof ApiError) {
     try {
-      const b = JSON.parse(err.body) as { message?: unknown };
-      if (typeof b.message === "string" && b.message) return b.message;
+      const b = JSON.parse(err.body) as { message?: unknown; error?: { message?: unknown; hint?: unknown } };
+      const m = b.error && typeof b.error === "object" ? b.error.message : b.message;
+      if (typeof m === "string" && m) {
+        const hint = b.error && typeof b.error.hint === "string" ? b.error.hint : "";
+        return hint ? `${m}（${hint}）` : m;
+      }
     } catch {
       /* not JSON */
     }
     return err.status === 0 ? "连不上本机服务" : `出错了（HTTP ${err.status}）`;
   }
   return "出错了";
+}
+
+// ---- 设置导入 (POST /api/setup/inspect | apply; docs/wiki/platform/setup-import.md) ----
+
+/** One checked plugin of an import: the plugin check's preview, plus where it came from. */
+export interface SetupPlugin extends PluginPreview {
+  /** the zip entry or 「文件名 第 N 段」 it was in, for messages. */
+  source: string;
+  /** the manifest entry's SRI value, when it had one, and whether it matched. */
+  integrity?: string;
+  integrityOk?: boolean;
+  declaredName?: string;
+}
+
+/** One model service of an import. The key stays in the sidecar: only hasKey says one came along. */
+export interface SetupModel {
+  index: number;
+  name: string;
+  baseURL: string;
+  host: string;
+  model: string;
+  hasKey: boolean;
+  contextWindow: number;
+  /** the input had no model name: one has to be picked before it can be imported. */
+  needsModel: boolean;
+  /** a saved service with the same address and model: the import updates it. */
+  duplicateOf?: string;
+  /** on this machine (Ollama, LM Studio): no key needed. */
+  local: boolean;
+}
+
+/** Something the input held that is not used, and why. */
+export interface SetupSkipped {
+  name: string;
+  message: string;
+}
+
+export interface SetupInspectResult {
+  stageId: string;
+  expiresAt: number;
+  /** the manifest's desc, the zip's file name, else "". */
+  name: string;
+  plugins: SetupPlugin[];
+  models: SetupModel[];
+  skipped: SetupSkipped[];
+}
+
+export interface SetupApplyRequest {
+  stageId: string;
+  /** stage ids of the ticked plugin checks. */
+  plugins: string[];
+  /** the ticked services; `model` is the name picked for one that came without one. */
+  models: { index: number; model?: string }[];
+  /** the index to put in use; left out = only when nothing was in use (a negative index is refused). */
+  activate?: number;
+}
+
+export interface SetupResult {
+  plugins: { id?: string; name?: string; ok: boolean; message?: string; settingsToFill?: string[] }[];
+  models: { index: number; id?: string; ok: boolean; message?: string }[];
+}
+
+export function inspectSetup(body: { text: string; filename?: string } | { data: string; filename: string } | { url: string }) {
+  return post<SetupInspectResult>("/api/setup/inspect", body);
+}
+
+/** Installs and saves exactly what was ticked; each item on its own. The staged import is used up. */
+export function applySetup(body: SetupApplyRequest) {
+  return post<SetupResult>("/api/setup/apply", body);
+}
+
+/** What POST /api/agent/models answers: the names the service lists, and why when it could not. */
+export interface StageModelsResult {
+  models: string[];
+  /**
+   * For a staged import with a name picked (`model`): the saved service that name would update, when it
+   * is one already saved (the confirmation marks it 「将更新已有服务」).
+   */
+  duplicateOf?: string;
+  error?: { code?: string; message?: string; hint?: string };
+}
+
+/**
+ * The model names one staged import's service lists (GET {baseURL}/models with the key the import
+ * brought — the key never leaves the sidecar). Not there yet: O1c adds POST /api/agent/models; until
+ * then the confirmation lets the user type the name (R4, docs/wiki/platform/setup-import.md).
+ */
+export function listStageModels(body: { stageId: string; index: number; model?: string }) {
+  return post<StageModelsResult>("/api/agent/models", body);
 }
 
 export function rankWeights() {
@@ -842,6 +938,11 @@ export function putAgentConfig(body: AgentBody) {
 
 /** Tests the body layered over a saved service (`serviceId`), over nothing (`new: true`), or over the active one. */
 export function testAgentConfig(body: AgentBody) {
+  return post<{ ok: boolean; error?: { code: string; message: string; hint?: string } }>("/api/agent/config/test", body);
+}
+
+/** Test one service of a staged import (the setup confirmation) with the key it brought: the key never leaves the sidecar. */
+export function testStagedService(body: { stageId: string; index: number; model?: string }) {
   return post<{ ok: boolean; error?: { code: string; message: string; hint?: string } }>("/api/agent/config/test", body);
 }
 

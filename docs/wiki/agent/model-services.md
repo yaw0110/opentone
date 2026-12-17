@@ -14,7 +14,7 @@ code:
   - app/src/components/agent/SetupGuide.vue
   - app/src/utils/agentConfigForm.ts
 related: [agent/architecture.md, agent/turn-lifecycle.md, agent/context-cache.md, agent/records-traceability.md, platform/logging-security.md, platform/api-conventions.md]
-updated: 2026-12-16
+updated: 2026-12-17
 ---
 
 # 模型服务
@@ -43,9 +43,12 @@ updated: 2026-12-16
 | `GET /api/agent/config` | `{baseURL, model, approval, hasKey, contextWindow, active, services[{id, baseURL, model, hasKey, contextWindow}]}`，**没有 apiKey** |
 | `PUT /api/agent/config` | 改当前服务 / 审批档 / 窗口（缺省字段保持不变；`apiKey: ""` 清除 Key） |
 | `POST /api/agent/services`、`PUT …/{id}`、`DELETE …/{id}`、`POST …/{id}/activate` | 保存、编辑、删除、切换；编辑时 `apiKey` 空表示**保持已存的 Key**，`clearKey: true` 才清除 |
-| `POST /api/agent/config/test` | 测试连接；可带表单里还没保存的字段叠在当前服务上，`serviceId` 叠在某个已存服务上，`new: true` **不借用任何已存的 Key**（新服务不会拿别的服务的 Key 去测） |
+| `POST /api/agent/config/test` | 测试连接；可带表单里还没保存的字段叠在当前服务上，`serviceId` 叠在某个已存服务上，`new: true` **不借用任何已存的 Key**（新服务不会拿别的服务的 Key 去测）；`stageId` + `index` 测一次导入（`POST /api/setup/inspect` 的暂存）里的服务，用它带来的 Key，**不消耗这次导入**，响应里没有 Key |
+| `POST /api/agent/models` | 列出某个服务能用的模型名（`GET {baseURL}/models`）。请求三选一：`{baseURL, apiKey}`、`{serviceId}`（用已存的 Key）、`{stageId, index}`（用导入暂存里的 Key）；地址规则同上。超时 10 秒（`agentModelsTimeout`），最多回 500 个（`agentModelsMax`）。成功 `{ok: true, models: [...]}`，服务拒绝或没列出可读的名单时 `{ok: false, error: {code, message, hint}}`（码同下面的错误分类）；只认主令牌 |
 
 测试用 `Runtime.Test`：不带工具、发一句“只回复两个字母：ok”，超时 45 秒；结果总是 HTTP 200，成功 `{ok: true}`，失败是 `{ok: false, error: {code, message, hint}}`。
+
+列模型名的请求带着 Key，所以它和插件发请求守同一套出口规则（`netguard.Client`：不许本机与内网；非 https 只许回环的本机模型），并走 `netguard` 的连接（连到的地方必须是检查过的那个地址）。`/models` 的几种写法都认：`{"data":[{"id"}]}`（OpenAI 兼容）、`{"models":[{"name"}|{"id"}|"名字"]}`、裸数组；名字去重、保持服务给的顺序。列名字用的是那把 Key，所以它和测试接口一样只认主令牌，**响应与日志里都没有 Key**（上游的错误正文只进日志、截断成一行，不回传）。
 
 ### 客户端 `provider.Client`
 

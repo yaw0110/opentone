@@ -1,0 +1,16 @@
+POST /api/agent/models
+request-body:
+{}
+
+---
+status: 400
+content-type: application/json; charset=utf-8
+---
+{
+  "error": {
+    "code": "invalid_args",
+    "hint": "取了模型名才知道这个服务有哪些模型：给 baseURL、serviceId 或一次导入的 stageId",
+    "message": "请先给出接口地址或已保存的服务"
+  },
+  "ok": false
+}

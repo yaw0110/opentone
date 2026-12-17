@@ -1,0 +1,19 @@
+POST /api/agent/models
+request-body:
+{
+  "apiKey": "sk-contract",
+  "baseURL": "http://example.com/v1"
+}
+
+---
+status: 400
+content-type: application/json; charset=utf-8
+---
+{
+  "error": {
+    "code": "invalid_args",
+    "hint": "http 只用于本机模型（127.0.0.1、localhost、::1，例如 Ollama）",
+    "message": "请使用 https 地址"
+  },
+  "ok": false
+}

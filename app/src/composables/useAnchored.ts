@@ -80,6 +80,9 @@ export function useAnchored(anchor: Ref<HTMLElement | null | undefined>, box: Re
   const onDown = (e: PointerEvent) => {
     const t = e.target as Node | null;
     if (t && (box.value?.contains(t) || anchor.value?.contains(t))) return;
+    // A press that opens another popover is that one's opening, not a press outside this one: both
+    // would open on the same press and this one's rule would close the other at once.
+    if (t instanceof Element && t.closest("[aria-haspopup]")) return;
     close();
   };
   const onKey = (e: KeyboardEvent) => {

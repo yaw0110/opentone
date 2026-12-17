@@ -1,4 +1,6 @@
 // 音源插件（P2）：设置里导入、确认框、设置项、搜索与播放、停用、AI 安装必弹确认框、卸载、手机宽度。
+// 手动安装（从文件 / 粘贴文本 / 从链接）从 O1b 起走设置导入的控件与确认框（SetupImportDialog，标题「导入 1 个音源」；
+// 这里只验它能装上，导入本身的细节在 setup 套件）；AI 安装仍用 PluginInstallDialog。
 // 测试插件只有假数据（fake/plugins.mjs）；音频来自本机假服务器，所以 sidecar 带 --plugin-allow-loopback（run.sh 的 S_LOOP）。
 import { launch, runner, setMode, URL0, api, FAKE_PORT, finish, sleep, overflowsX } from "../lib/harness.mjs";
 import { say, waitText } from "../lib/agent-ui.mjs";
@@ -28,6 +30,8 @@ async function chooseFile(text, name = "e2edemo.js") {
   await (await chooser).setFiles({ name, mimeType: "text/javascript", buffer: Buffer.from(text) });
 }
 const installDialog = (title) => p.getByRole("dialog", { name: title });
+/** 手动导入的确认框（导入控件 → 设置导入的确认框）：一个插件就是「导入 1 个音源」。 */
+const importDialog = () => p.getByRole("dialog", { name: "导入 1 个音源" });
 async function search(q) {
   await p.goto(URL0 + "#/search");
   const box = p.getByRole("textbox", { name: "搜索歌名、歌手、歌单…" });
@@ -46,47 +50,54 @@ await T("P00", "一个音源都没有：搜索、榜单、歌单广场都引导�
     await sleep(1500);
     const main = await p.locator("main").innerText();
     check(/还没有音源/.test(main) && /不自带音乐平台/.test(main), `${name}：应提示还没有音源：` + main.replace(/\n/g, " ").slice(0, 160));
-    check(await p.getByRole("link", { name: "去导入音源" }).isVisible(), `${name}：应有「去导入音源」`);
+    check(await p.getByRole("button", { name: "导入音源" }).isVisible(), `${name}：应有「导入音源」（就地打开导入控件）`);
+    check(await p.getByRole("link", { name: "或者去设置里管理音源" }).isVisible(), `${name}：应有去设置页的入口`);
     await shot("no-sources-" + name);
   }
-  await p.getByRole("link", { name: "去导入音源" }).click();
+  await p.getByRole("link", { name: "或者去设置里管理音源" }).click();
   await section().waitFor({ timeout: 10000 });
-  check(/#\/settings/.test(p.url()), "「去导入音源」应打开设置：" + p.url());
+  check(/#\/settings/.test(p.url()), "去设置的链接应打开设置：" + p.url());
 });
 
-await T("P01", "设置里有「音源」一节，排在「平台」之前；没装时是空的，添加菜单有两项", async ({ check, shot }) => {
+await T("P01", "设置里有「音源」一节，排在「平台」之前；没装时是空的，添加菜单有三项（都走同一个导入控件）", async ({ check, shot }) => {
   await settingsPage();
   const heads = await p.locator("main section h2").allInnerTexts();
   check(heads.indexOf("音源") >= 0 && heads.indexOf("音源") < heads.indexOf("平台"), "「音源」应在「平台」之前：" + heads.join(","));
   check(/还没有音源插件/.test(await section().innerText()), "空列表应提示还没有音源插件");
-  await section().getByRole("button", { name: "添加音源" }).click();
+  // P00 came here through 「或者去设置里管理音源」 (#plugin-import), which opens the menu on arrival: open it only if it is closed
+  const ab = section().getByRole("button", { name: "添加音源" });
+  if ((await ab.getAttribute("aria-expanded")) !== "true") await ab.click();
+  await p.getByRole("menuitem").first().waitFor({ timeout: 5000 }).catch(() => {});
   const items = await p.getByRole("menuitem").allInnerTexts();
-  check(items.join(",") === "从文件,从链接", "添加菜单：" + items.join(","));
+  check(items.join(",") === "从文件,粘贴文本,从链接", "添加菜单：" + items.join(","));
   await shot("empty");
   await p.keyboard.press("Escape");
   await sleep(300);
 });
 
-await T("P02", "从文件导入：确认框写明网站、功能、设置项与第三方警示；取消不装，安装后出现在列表", async ({ check, shot }) => {
+await T("P02", "从文件导入：确认框写明名称、版本、设置项与第三方警示；取消不装，导入后出现在列表", async ({ check, shot }) => {
   await settingsPage();
   await chooseFile(SRC);
-  const dlg = installDialog(`安装音源「${NAME}」`);
+  const dlg = importDialog();
   await dlg.waitFor({ timeout: 10000 });
   const t = await dlg.innerText();
-  check(/1\.0\.0/.test(t) && /OpenTone e2e/.test(t), "应有版本与作者：" + t.replace(/\n/g, " ").slice(0, 200));
-  check(/将访问的网站[\s\S]*不联网/.test(t), "没声明 @hosts 的插件应写「不联网」");
-  check(/搜索、播放与下载、歌词/.test(t), "功能应列出 搜索、播放与下载、歌词");
-  check(/Token（凭证）/.test(t), "应列出要填的设置项，凭证标明");
-  check(/本机文件/.test(t), "来源：本机文件");
+  check(t.includes(NAME) && /1\.0\.0/.test(t), "应有名称与版本：" + t.replace(/\n/g, " ").slice(0, 200));
+  check(/不联网/.test(t), "没声明 @hosts 的插件应写「不联网」");
+  check(/需要填写：Token/.test(t), "应列出要填的设置项：" + t.replace(/\n/g, " ").slice(0, 300));
   check(/第三方代码，OpenTone 不提供也不审核/.test(t), "应有第三方警示");
-  check(!/秒内不操作/.test(t), "手动安装没有倒计时");
-  await sleep(700); // let the fade-in finish before the picture
+  check(!/秒内不操作/.test(t), "手动导入没有倒计时");
+  check((await importDialog().getByRole("button", { name: /^导入所选（1）$/ }).count()) === 1, "一行、按钮「导入所选（1）」");
+  await dlg.getByRole("button", { name: "更多" }).first().click();
+  await sleep(200);
+  const more = await dlg.innerText();
+  check(/OpenTone e2e/.test(more) && /本机文件/.test(more) && /校验码/.test(more), "「更多」里有作者、来源（本机文件）与校验码：" + more.replace(/\n/g, " ").slice(0, 300));
+  await sleep(500); // let the fade-in finish before the picture
   await shot("confirm");
   await dlg.getByRole("button", { name: "取消" }).click();
   await sleep(500);
   check((await plugins()).length === 0, "取消后不应安装");
   await chooseFile(SRC);
-  await installDialog(`安装音源「${NAME}」`).getByRole("button", { name: "安装", exact: true }).click();
+  await importDialog().getByRole("button", { name: /^导入所选（1）$/ }).click();
   await sleep(1200);
   const list = await plugins();
   check(list.length === 1 && list[0].id === "e2edemo" && list[0].enabled && list[0].running && list[0].createdBy === "user", "应已安装并启用：" + JSON.stringify(list.map((x) => [x.id, x.enabled, x.running, x.createdBy])));
@@ -96,11 +107,11 @@ await T("P02", "从文件导入：确认框写明网站、功能、设置项与�
   // a link must be https
   await section().getByRole("button", { name: "添加音源" }).click();
   await p.getByRole("menuitem", { name: "从链接" }).click();
-  await section().getByRole("textbox", { name: "插件链接" }).fill(`http://127.0.0.1:${FAKE_PORT}/x.js`);
-  await section().getByRole("button", { name: "检查" }).click();
+  await section().getByRole("textbox", { name: "配置文件的链接" }).fill(`http://127.0.0.1:${FAKE_PORT}/x.js`);
+  await section().getByRole("button", { name: "识别" }).click();
   await sleep(800);
   check(/https/.test(await section().locator('[role="alert"]').innerText().catch(() => "")), "http 链接应被拒绝并提示 https");
-  await section().getByRole("button", { name: "取消" }).click();
+  await section().locator("button", { hasText: "收起" }).click();
 });
 
 await T("P03", "平台列表里插件带「插件 版本」标记，并默认启用", async ({ check }) => {
@@ -234,14 +245,14 @@ await T("P09", "手机宽度：「音源」一节不溢出，从文件导入的�
   await section().waitFor();
   check(!(await overflowsX(p)), "设置页不应横向溢出");
   await chooseFile(SRC);
-  const dlg = installDialog(`安装音源「${NAME}」`);
+  const dlg = importDialog();
   await dlg.waitFor({ timeout: 10000 });
   await sleep(600); // the pop animation starts at scale(0.98)
   const box = await dlg.boundingBox();
   check(box && Math.abs(box.y + box.height - 860) < 4 && box.width >= 396, "确认框应贴底、满宽：" + JSON.stringify(box));
   check(!(await overflowsX(p)), "确认框打开时不应横向溢出");
   await shot("phone-confirm");
-  await dlg.getByRole("button", { name: "安装", exact: true }).click();
+  await dlg.getByRole("button", { name: /^导入所选（1）$/ }).click();
   await sleep(1200);
   check((await plugins()).length === 1, "手机上也能装上");
   check(!(await overflowsX(p)), "列表不应横向溢出");

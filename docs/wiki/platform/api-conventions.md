@@ -18,7 +18,7 @@ code:
   - sidecar/internal/sse/hub.go
   - app/src/api.ts
 related: [00-overview.md, platform/architecture.md, platform/logging-security.md, platform/testing.md, agent/tools.md]
-updated: 2026-12-16
+updated: 2026-12-17
 ---
 
 # HTTP 接口约定
@@ -45,7 +45,8 @@ sidecar 在 `127.0.0.1:<随机端口>` 上提供一个本地 HTTP 接口，前�
 5. **`/mcp` 不是浏览器接口**：带 `Origin` 头的请求一律 403，CORS 中间件对它**不回应预检**（`withCORS` 里 `/mcp` 直接放行到下游），所以网页不可能跨域调它。
 6. **来源 `source`**：工具接口的调用者分 `app`、`mcp`、`cli`。带 `Origin` 的请求（浏览器）只能是 `app`，否则 403 `source_denied`（`sidecar/internal/api/tools_http.go:toolSource`）。
 
-6a. **设置导入只给界面**（O1a）：`POST /api/setup/inspect` 与 `POST /api/setup/apply`（`sidecar/internal/api/setup.go:Server.setupRoutes`）只认主令牌，也不做成 agent 工具：改了模型服务或拿到 Key 就等于拿到了用户的账号，模型与外部 agent 都不许。两个接口的响应永远不含 Key（只有 `hasKey`），请求体从不记日志。见 [setup-import.md](setup-import.md)。
+6a. **设置导入只给界面**（O1a）：`POST /api/setup/inspect` 与 `POST /api/setup/apply`（`sidecar/internal/api/setup.go:Server.setupRoutes`）只认主令牌，也不做成 agent 工具：改了模型服务或拿到 Key 就等于拿到了用户的账号，模型与外部 agent 都不许。两个接口的响应永远不含 Key（只有 `hasKey`），请求体从不记日志。见 [setup-import.md](setup-import.md)。同理，**会用 Key 的辅助接口只认主令牌**：`POST /api/agent/config/test`，以及列模型名的 `POST /api/agent/models`（它拿 Key 去问服务，响应与日志都不含 Key，见 [model-services.md](../agent/model-services.md)）。
+6b. **隐藏参数只给测试**：`--plugin-allow-loopback`（插件能访问回环）只在 e2e 里打开，出厂的 sidecar 不带；启用时日志里有一行说明。不为测试在接口里加字段或路由。
 
 ### CORS
 
