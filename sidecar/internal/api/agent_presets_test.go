@@ -2,8 +2,8 @@ package api
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -77,18 +77,18 @@ func TestAgentPresetModelsInOrder(t *testing.T) {
 	}
 }
 
-// detect asks the detector the server was started with, and an empty answer is an empty list.
+// detect asks the detector the server was started with, and an empty answer is an empty list. The
+// service is answered by a transport instead of a listener: the test then needs no port.
 func TestAgentDetect(t *testing.T) {
 	e := newSetupEnv(t)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	base := "http://127.0.0.1:9/v1"
+	e.srv.SetDiscover(&discover.Detector{Base: base, HTTP: &http.Client{Transport: detectTransport(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Path != "/v1/models" {
-			http.NotFound(w, r)
-			return
+			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(""))}, nil
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]string{{"id": "qwen3:8b"}}})
-	}))
-	defer srv.Close()
-	e.srv.SetDiscover(discover.New(srv.URL + "/v1"))
+		body, _ := json.Marshal(map[string]any{"data": []map[string]string{{"id": "qwen3:8b"}}})
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
+	})}})
 	code, m, raw := e.do(t, "GET", "/api/agent/detect", nil)
 	if code != 200 {
 		t.Fatalf("%d %s", code, raw)
@@ -98,7 +98,7 @@ func TestAgentDetect(t *testing.T) {
 		t.Fatalf("found %v", found)
 	}
 	f := found[0].(map[string]any)
-	if f["baseURL"] != srv.URL+"/v1" || f["name"] == "" || f["id"] == "" {
+	if f["baseURL"] != base || f["name"] == "" || f["id"] == "" {
 		t.Errorf("%v", f)
 	}
 	if ids, _ := f["models"].([]any); len(ids) != 1 || ids[0] != "qwen3:8b" {
@@ -133,3 +133,7 @@ func TestAgentModelFormIsAppOnly(t *testing.T) {
 		}
 	}
 }
+
+type detectTransport func(*http.Request) (*http.Response, error)
+
+func (f detectTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
