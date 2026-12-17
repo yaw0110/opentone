@@ -35,7 +35,44 @@ type Provider struct {
 	Env    []string         `json:"env"`
 	Doc    string           `json:"doc"`
 	Local  bool             `json:"local,omitempty"` // runs on this machine (Ollama, LM Studio): no key needed
-	Models map[string]Model `json:"models"`
+	Models map[string]Model `json:"models,omitempty"`
+}
+
+// Preset is a provider as the model form's card shows it, with its models in id order (the snapshot
+// keeps them as a map, which is one model per key but no order).
+type Preset struct {
+	Provider
+	Models []ProviderModel `json:"models"`
+}
+
+// NewPreset is one service with its models in id order (the snapshot keeps them as a map).
+func NewPreset(p Provider) Preset {
+	ids := make([]string, 0, len(p.Models))
+	for id := range p.Models {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	list := make([]ProviderModel, len(ids))
+	for i, id := range ids {
+		list[i] = ProviderModel{ID: id, Model: p.Models[id]}
+	}
+	return Preset{Provider: p, Models: list}
+}
+
+// AllSorted is every service by id (a map has no order; 「更多」 lists them in one).
+func AllSorted(all map[string]Provider) []Provider {
+	out := make([]Provider, 0, len(all))
+	for _, p := range all {
+		out = append(out, p)
+	}
+	slices.SortFunc(out, func(a, b Provider) int { return strings.Compare(a.ID, b.ID) })
+	return out
+}
+
+// ProviderModel is one model of a preset together with its id.
+type ProviderModel struct {
+	ID string `json:"id"`
+	Model
 }
 
 // Title is the name to show: the catalog's own name, else the id in title case. The snapshot drops a
@@ -83,6 +120,11 @@ func (m Model) Title() string {
 	}
 	return m.ID
 }
+
+// Tools reports whether the assistant can use the model: false only when the catalog says it cannot
+// call tools (the model form greys such a model and says why). A model the catalog does not know, or
+// knows nothing about, is offered.
+func (m Model) Tools() bool { return m.ToolCall == nil || *m.ToolCall }
 
 // Limit is the model's size limits in tokens (only the context window is kept).
 type Limit struct {
@@ -136,6 +178,25 @@ func Get(id string) (Provider, bool) {
 	}
 	p, ok := s.Providers[id]
 	return p, ok
+}
+
+// Presets is the model form's provider cards: the services named by TopPinned, in that order, with
+// their models in id order. A pinned id the snapshot does not have is left out. The key is never part
+// of it: a preset is only a template (address, environment variable names, document link, models).
+func Presets() []Preset {
+	s, err := load()
+	if err != nil {
+		return nil
+	}
+	out := make([]Preset, 0, len(TopPinned))
+	for _, id := range TopPinned {
+		p, ok := s.Providers[id]
+		if !ok {
+			continue
+		}
+		out = append(out, NewPreset(p))
+	}
+	return out
 }
 
 // Source is where the snapshot came from (models.dev) and when.

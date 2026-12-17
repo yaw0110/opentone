@@ -71,3 +71,43 @@ func TestStageExpiryDropsKeys(t *testing.T) {
 		t.Fatalf("len %d keys %d", g.Len(), g.KeyCount())
 	}
 }
+
+// Peek is the read that does not use an import up (POST /api/agent/models asks a service's models with
+// the key the import staged); Take is still the confirmation, and an expired import answers neither
+// and keeps no key in memory.
+func TestStagePeekDoesNotUseUp(t *testing.T) {
+	g := NewStageRegistry()
+	id := g.Put(&Staged{Name: "x", Models: []Model{{BaseURL: "https://api.example.com/v1", Model: "m", Key: "sk-stage"}}})
+	st, ok := g.Peek(id)
+	if !ok || len(st.Models) != 1 || st.Models[0].Key != "sk-stage" {
+		t.Fatalf("get: %+v %v", st, ok)
+	}
+	if _, ok := g.Peek(id); !ok {
+		t.Fatal("the second read used the import up")
+	}
+	if g.Len() != 1 {
+		t.Fatalf("reads changed the table: len %d", g.Len())
+	}
+	if _, ok := g.Take(id); !ok {
+		t.Fatal("take after reads")
+	}
+	if _, ok := g.Peek(id); ok {
+		t.Fatal("a used import is still readable")
+	}
+	if _, ok := g.Peek("nope"); ok {
+		t.Fatal("an unknown id was readable")
+	}
+
+	old := StageTTL
+	StageTTL = 10 * time.Millisecond
+	t.Cleanup(func() { StageTTL = old })
+	expired := g.Put(&Staged{Models: []Model{{Key: "sk-expired"}}})
+	time.Sleep(20 * time.Millisecond)
+	if _, ok := g.Peek(expired); ok {
+		t.Fatal("an expired import is readable")
+	}
+	// the read drops it, key and all: nothing waits for the sweep timer
+	if n := g.KeyCount(); n != 0 {
+		t.Fatalf("an expired key stayed in memory: %d", n)
+	}
+}

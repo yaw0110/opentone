@@ -57,6 +57,11 @@ func TestSnapshotSize(t *testing.T) {
 	if len(snapshot) > 1<<20 {
 		t.Fatalf("catalog.json is %d bytes", len(snapshot))
 	}
+	// GET /api/agent/presets sends all of it, models included: 1 MB of JSON is more than a phone
+	// should hold for a form that shows nine cards.
+	if len(snapshot) > 512<<10 {
+		t.Errorf("catalog.json is %d bytes, more than the 512 KB the form is meant to carry", len(snapshot))
+	}
 }
 
 func TestByEnv(t *testing.T) {
@@ -244,5 +249,82 @@ func TestDomesticAddresses(t *testing.T) {
 	}
 	if p, ok := Get("perplexity"); ok {
 		t.Errorf("perplexity is offered: %s", p.API)
+	}
+}
+
+// Presets is the model form's pinned cards: the services named by TopPinned, in that order, each a
+// template (address, env names, document link) with its models in id order - never a key, which the
+// snapshot does not contain at all. Every pinned service is in the snapshot: a card that disappears
+// because the snapshot changed its id is a bug, not a shorter list.
+func TestPresetsPinnedOrderAndModels(t *testing.T) {
+	for _, id := range TopPinned {
+		if _, ok := Get(id); !ok {
+			t.Errorf("pinned %q is not in the snapshot", id)
+		}
+	}
+	got := Presets()
+	if len(got) == 0 || len(got) != len(TopPinned) {
+		t.Fatalf("%d presets, want %d pinned", len(got), len(TopPinned))
+	}
+	for i, p := range got {
+		if p.ID != TopPinned[i] {
+			t.Errorf("%d: %s, want %s", i, p.ID, TopPinned[i])
+		}
+		if p.Title() == "" {
+			t.Errorf("%s: no name", p.ID)
+		}
+		if !strings.HasPrefix(p.API, "http") {
+			t.Errorf("%s: no address %q", p.ID, p.API)
+		}
+		if p.Doc == "" {
+			t.Errorf("%s: no document link (the form links 「去申请 Key」 to it)", p.ID)
+		}
+		if p.Local && len(p.Env) != 0 {
+			t.Errorf("%s: a local service takes no key, env %v", p.ID, p.Env)
+		}
+		if !p.Local && len(p.Env) == 0 {
+			t.Errorf("%s: no environment variable name", p.ID)
+		}
+		// Ollama's models are whatever the user pulled: the catalog lists none for it (the form asks the
+		// local service, GET /api/agent/detect).
+		if len(p.Models) == 0 && p.ID != "ollama" {
+			t.Errorf("%s: no models", p.ID)
+		}
+		for j, m := range p.Models {
+			if j > 0 && p.Models[j-1].ID >= m.ID {
+				t.Errorf("%s: models not in id order at %d (%q then %q)", p.ID, j, p.Models[j-1].ID, m.ID)
+				break
+			}
+			if m.ID == "" || m.ID != m.Model.ID {
+				t.Errorf("%s: model id %q / %q", p.ID, m.ID, m.Model.ID)
+			}
+		}
+		if p.Models != nil && len(p.Models) > 0 {
+			// the snapshot's own map still answers Get: a preset only adds the order
+			if g, ok := Get(p.ID); !ok || g.Models[p.Models[0].ID].ID == "" {
+				t.Errorf("%s: Get does not describe the same provider", p.ID)
+			}
+		}
+	}
+	// a pinned id the snapshot lacks is left out, not padded with an empty entry
+	for _, id := range []string{"deepseek", "alibaba", "moonshotai", "zhipuai", "siliconflow", "openrouter", "openai", "ollama", "lmstudio"} {
+		found := false
+		for _, p := range got {
+			found = found || p.ID == id
+		}
+		if !found {
+			t.Errorf("%s missing from the presets", id)
+		}
+	}
+}
+
+// Tools is the catalog's tool_call: only an explicit false says the assistant cannot use the model.
+func TestModelTools(t *testing.T) {
+	no, yes := false, true
+	if (Model{ID: "x", ToolCall: &no}).Tools() {
+		t.Error("tool_call false: Tools")
+	}
+	if !(Model{ID: "x", ToolCall: &yes}).Tools() || !(Model{ID: "x"}).Tools() {
+		t.Error("unknown or true must be offered")
 	}
 }

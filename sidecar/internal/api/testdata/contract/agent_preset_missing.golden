@@ -1,0 +1,13 @@
+GET /api/agent/presets/nope
+---
+status: 404
+content-type: application/json; charset=utf-8
+---
+{
+  "error": {
+    "code": "not_found",
+    "hint": "从列表里选一个",
+    "message": "没有这个服务商"
+  },
+  "ok": false
+}

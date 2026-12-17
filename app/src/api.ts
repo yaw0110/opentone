@@ -508,11 +508,19 @@ export interface StageModelsResult {
 }
 
 /**
- * The model names one staged import's service lists (GET {baseURL}/models with the key the import
- * brought — the key never leaves the sidecar). Not there yet: O1c adds POST /api/agent/models; until
- * then the confirmation lets the user type the name (R4, docs/wiki/platform/setup-import.md).
+ * The model names one service lists (GET {baseURL}/models), given as a staged import (the
+ * confirmation, R4), a saved service, or the model form's address and key (R5). The key never leaves
+ * the sidecar. A service that refused answers with `error`; the form then falls back to the catalogue
+ * or to typing the name.
  */
-export function listStageModels(body: { stageId: string; index: number; model?: string }) {
+export function listStageModels(body: {
+  baseURL?: string;
+  apiKey?: string;
+  serviceId?: string;
+  stageId?: string;
+  index?: number;
+  model?: string;
+}) {
   return post<StageModelsResult>("/api/agent/models", body);
 }
 
@@ -960,6 +968,62 @@ export function deleteAgentService(id: string) {
 
 export function activateAgentService(id: string) {
   return post<AgentConfigView>(`/api/agent/services/${encodeURIComponent(id)}/activate`);
+}
+
+/** One provider card of the model form: a template (address, key page, environment variable names), no models. */
+export interface AgentPreset {
+  id: string;
+  name?: string;
+  api: string;
+  env: string[];
+  doc: string;
+  /** Runs on this machine (Ollama, LM Studio): no key, no 「去申请 Key」. */
+  local?: boolean;
+}
+
+/** GET /api/agent/presets: the pinned cards in the sidecar's order, then every other service. */
+export interface AgentPresetsView {
+  pinned: AgentPreset[];
+  providers: AgentPreset[];
+  source: string;
+  fetched: string;
+}
+
+/** One model of a preset; `tool_call: false` is one the assistant cannot use. */
+export interface AgentPresetModel {
+  id: string;
+  name?: string;
+  tool_call?: boolean;
+  limit?: { context?: number };
+}
+
+export interface AgentPresetDetail extends AgentPreset {
+  models?: AgentPresetModel[];
+}
+
+/** A local model service that answered (GET /api/agent/detect). */
+export interface AgentDetected {
+  id: string;
+  name: string;
+  baseURL: string;
+  models: string[];
+}
+
+export interface AgentDetectResult {
+  found: AgentDetected[];
+}
+
+export function getAgentPresets() {
+  return get<AgentPresetsView>("/api/agent/presets");
+}
+
+export function getAgentPreset(id: string) {
+  return get<AgentPresetDetail>(`/api/agent/presets/${encodeURIComponent(id)}`);
+}
+
+/** What runs on this machine (Ollama 11434, LM Studio 1234, ~800 ms). Called when the form opens, never polled. */
+export function detectAgentModels() {
+  return get<AgentDetectResult>("/api/agent/detect");
 }
 
 export function listAgentSessions() {

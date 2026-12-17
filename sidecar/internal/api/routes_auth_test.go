@@ -69,6 +69,8 @@ func TestRoutesRejectMissingToken(t *testing.T) {
 		{"POST", "/api/setup/inspect"}, {"POST", "/api/setup/apply"},
 		// listing a service's model names uses its key on the app's behalf: the app's token only
 		{"POST", "/api/agent/models"},
+		// the model form's catalogue and local detection are the app's alone too (O1c)
+		{"GET", "/api/agent/presets"}, {"GET", "/api/agent/presets/deepseek"}, {"GET", "/api/agent/detect"},
 	} {
 		if rr := doReq(t, h, c.method, c.path, "", nil); rr.Code != http.StatusUnauthorized {
 			t.Errorf("%s %s without token: %d", c.method, c.path, rr.Code)

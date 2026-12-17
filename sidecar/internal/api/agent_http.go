@@ -16,7 +16,6 @@ import (
 	"github.com/yaw0110/opentone/sidecar/internal/agent"
 	"github.com/yaw0110/opentone/sidecar/internal/agent/provider"
 	"github.com/yaw0110/opentone/sidecar/internal/logsink"
-	"github.com/yaw0110/opentone/sidecar/internal/netguard"
 	"github.com/yaw0110/opentone/sidecar/internal/setup"
 	"github.com/yaw0110/opentone/sidecar/internal/tools"
 )
@@ -370,6 +369,9 @@ func (s *Server) handleAgentModels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// modelListClient asks a model service for its list: no redirects, the caller's context sets the time.
+var modelListClient = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
 // listModelNames asks {baseURL}/models for the names the service lists. Shapes seen in the wild (all
 // OpenAI-compatible): {"data":[{"id":…}]}, {"models":[{"name":…}|{"id":…}|"…"]}, or a bare array.
 func listModelNames(ctx context.Context, base, key string) ([]string, error) {
@@ -384,9 +386,10 @@ func listModelNames(ctx context.Context, base, key string) ([]string, error) {
 	if key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
-	// a key goes with this request: the outgoing rules that apply to a plugin's request apply here
-	// (https only — checked above — never this machine or the LAN)
-	resp, err := netguard.Client(agentModelsTimeout).Do(req)
+	// the same address the assistant itself sends this key to (checkService: https anywhere, http only to
+	// this machine — local Ollama / LM Studio), so the plugins' outgoing rules (never this machine) do not
+	// apply. A redirect is not followed: the key goes nowhere but the address the user gave.
+	resp, err := modelListClient.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			log.Printf("agent models: list timed out")

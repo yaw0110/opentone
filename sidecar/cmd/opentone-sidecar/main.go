@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 
+	"github.com/yaw0110/opentone/sidecar/internal/agent/discover"
 	"github.com/yaw0110/opentone/sidecar/internal/api"
 	"github.com/yaw0110/opentone/sidecar/internal/boot"
 	"github.com/yaw0110/opentone/sidecar/internal/cli"
@@ -26,19 +27,34 @@ func main() {
 	dataDir := flag.String("data", "", "cache/data directory")
 	// Hidden: lets 音源插件 and the cover proxy reach loopback (fake upstreams in tests and e2e).
 	allowLoopback := flag.Bool("plugin-allow-loopback", false, "testing only")
+	// Hidden: where GET /api/agent/detect looks for Ollama / LM Studio (the e2e runs a fake local model
+	// on another port). Behaviour only: no route, field or tool tells the app.
+	detectOllama := flag.String("agent-detect-ollama", "", "testing only")
+	detectLM := flag.String("agent-detect-lmstudio", "", "testing only")
 	flag.Parse()
 	if *allowLoopback {
 		netguard.SetAllowLoopback(true)
 		log.Printf("plugin-allow-loopback: loopback reachable by plugins (testing only)")
 	}
+	var detector *discover.Detector
+	if *detectOllama != "" || *detectLM != "" {
+		detector = discover.NewOverrides(*detectOllama, *detectLM)
+		if d := detector.OllamaOverride; d != "" {
+			log.Printf("agent-detect-ollama: Ollama looked for at %s (testing only)", d)
+		}
+		if d := detector.LMOverride; d != "" {
+			log.Printf("agent-detect-lmstudio: LM Studio looked for at %s (testing only)", d)
+		}
+	}
 
 	api.WatchStdin()
 
 	ready, err := boot.Start(boot.Options{
-		Port:    *port,
-		Token:   *token,
-		Config:  *cfgPath,
-		DataDir: *dataDir,
+		Port:     *port,
+		Token:    *token,
+		Config:   *cfgPath,
+		DataDir:  *dataDir,
+		Detector: detector,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "init: %v\n", err)
