@@ -76,7 +76,7 @@ updated: 2026-12-18（O1d：随包 Jamendo，origin=builtin）
 
 | 接口 | 作用 |
 |---|---|
-| `GET /api/plugins` | `{plugins: [Info], builtin: [Builtin]}`：已装插件的元数据、能力、域名、启用 / 在运行、加载错误、设置项声明与是否已填、谁装的；`builtin` 是随包音源（`id`、`name`、`version`、`settings`），未安装也返回，界面据此显示「装上 / 更新 Jamendo」 |
+| `GET /api/plugins` | `{plugins: [Info], builtin: [Builtin]}`：已装插件的元数据、能力、域名、启用 / 在运行、加载错误、设置项声明与是否已填、谁装的；`builtin` 是随包音源（`id`、`name`、`version`），未安装也返回，界面据此显示「装上 / 更新 Jamendo」 |
 | `POST /api/plugins/inspect` `{text, origin?}` 或 `{url}` | 预览 + `stageId`；不合格 400 `{error: "invalid_plugin", message}`，`message` 可直接给用户看 |
 | `POST /api/plugins` `{stageId}` | 安装（`created_by` / `updated_by` 取请求的 actor，界面手动装是 `user`） |
 | `PUT /api/plugins/{id}` `{enabled}` | 启用 / 停用 |
