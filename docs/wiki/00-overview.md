@@ -21,9 +21,9 @@ updated: 2026-12-14（0.6.0）
 
 ## 是什么 / 用户看到什么
 
-OpenTone 是一个**本机运行的多平台音乐应用**：同时搜索用户导入的多个音源（JS 音源插件；主程序不自带任何音乐平台），播放、下载、转码导出，管理自己的歌单和播放队列。某个音源不能播的歌，会按规则找别的音源的同一首歌来替换（换源）。应用里还有一个**音乐 agent**：用户用自然语言让它找歌、建歌单、播放、下载；外部 agent（Claude Code、Codex 等）也能通过 MCP 或命令行控制同一个应用。
+OpenTone 是一个**本机运行的多平台音乐应用**：同时搜索用户导入的多个音源（JS 音源插件；主程序不自带任何商业音乐平台），播放、下载、转码导出，管理自己的歌单和播放队列。某个音源不能播的歌，会按规则找别的音源的同一首歌来替换（换源）。应用里还有一个**音乐 agent**：用户用自然语言让它找歌、建歌单、播放、下载；外部 agent（Claude Code、Codex 等）也能通过 MCP 或命令行控制同一个应用。
 
-当前版本 1.0.1（GPL-3.0，1.0.0 为开源首发）。界面有 跟随系统 / 暖白 / 墨黑 三种主题，手机是左侧抽屉导航（[platform/phone-shell.md](platform/phone-shell.md)）；没有授权与付费，装上就能用全部功能；主程序不带在线音乐平台，音源是用户导入的插件（[platform/plugins.md](platform/plugins.md)），唯一内置的音源是本地音乐（[business/local-library.md](business/local-library.md)）。
+当前版本 1.0.1（GPL-3.0，1.0.0 为开源首发）。界面有 跟随系统 / 暖白 / 墨黑 三种主题，手机是左侧抽屉导航（[platform/phone-shell.md](platform/phone-shell.md)）；没有授权与付费，装上就能用全部功能；主程序不内置任何商业音乐平台，音源是用户导入的插件（[platform/plugins.md](platform/plugins.md)），随包另附一个开源免费的 Jamendo（CC 音乐）音源（不自动安装）；内置的音源还有本地音乐（[business/local-library.md](business/local-library.md)）。
 
 ## 总体架构
 
