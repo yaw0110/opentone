@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-const App = "1.0.1"
+const App = "1.1.0"
 
 // MCP Apps (SEP-1865) UI extension: the initialize capability a host declares to render our
 // song-list card, and the per-session header the stdio bridge adds to /mcp after reading it.
