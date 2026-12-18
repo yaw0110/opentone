@@ -366,7 +366,7 @@ openHostApp.unknownApp ... prefixedToolName=mcp__opentone__present_songs
 - 窗口命令的 `op` 超时必须小于 `mcpbridge.HTTPTimeout`（100 秒）；新增需要用户确认的 op 时一并检查。
 - 给应用独有的工具设 `Sources`，外部来源的清单与数量就不会变；契约快照里只有 `sidecar/internal/api/testdata/contract/tools_list_app.golden`（应用内清单）随之变化，别的 `tools_*` 快照出现 diff 说明改到了外部来源能看到的东西。
 - 新增工具后外部 agent 的数量断言：`TestMCPProtocol`、`TestToolsListVisibility`。
-- 幂等键有测试：`sidecar/internal/tools/idem_test.go`（同 key 只跑一次、不同 key、过期、非法 key、并发、失败也算第一次结果、运行中的首次调用跨过窗口）、`sidecar/internal/api/idempotency_test.go`（走 `/mcp` 到窗口回执的整条路、超时后重试用同一 key 不再下发命令、用户越过窗口才点、应用内对话自己给 key 且清单里没有这个参数）；e2e `scripts/e2e/suites/idem.mjs`（真 stdio 桥：同 key 两次，库里只有一个歌单）。
+- 幂等键有测试：`sidecar/internal/tools/idem_test.go`（同 key 只跑一次、不同 key、过期、非法 key、并发、失败也算第一次结果（用户拒绝与没有窗口除外，D-54）、运行中的首次调用跨过窗口）、`sidecar/internal/api/idempotency_test.go`（走 `/mcp` 到窗口回执的整条路、超时后重试用同一 key 不再下发命令、用户越过窗口才点、应用内对话自己给 key 且清单里没有这个参数）；e2e `scripts/e2e/suites/idem.mjs`（真 stdio 桥：同 key 两次，库里只有一个歌单）。
 - 新增工具时**必须**在 `mcp_output.go` 的 `outputSchemas` 里加一条 `outputSchema`，并给它一个 `Example` 调用：`TestOutputSchemasCoverEveryTool` 会拒绝没有 schema 的工具，`TestOutputSchemasMatchResults` 会拿真实返回逐键比对。改了某个工具的返回字段，同步改 schema，否则就是测试红了之后再说。
 - 加了 `outputSchema`/`_meta` 之后，`tools/list` 与失败的 `tools/call` 都变大了：一个工具的 schema 是几十行文本，仍远小于描述。
 - 错误码只能加不能改名；新增 `fix.action` 时同时更新 `internal/tools/errors.go` 的常量、本页「工具出错时的形状」与 `docs/TOOLS.md`「错误码」。

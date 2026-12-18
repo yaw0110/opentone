@@ -585,3 +585,31 @@ func TestIdemSchema(t *testing.T) {
 func emptySchemaOf() map[string]any {
 	return map[string]any{"type": "object", "additionalProperties": false}
 }
+
+// A call the user declined in the window (or that had no window) did nothing: the
+// same request asked again runs again — the user may have changed their mind —
+// instead of getting the stored "declined" back (found by e2e plugins P07: the
+// assistant's second "install it" in the same conversation never showed the dialog).
+func TestReplaysForgetWhatDidNotRun(t *testing.T) {
+	for _, code := range []string{CodeRejected, CodeUIOffline} {
+		r := NewReplays(nil)
+		runs := 0
+		fn := func() (any, *ToolError) { runs++; return nil, New(code, "no", "") }
+		ok := func() *ToolError { return nil }
+		r.Do(SourceApp, "install_plugin", "k1", "fp", ok, fn)
+		r.Do(SourceApp, "install_plugin", "k1", "fp", ok, fn)
+		if runs != 2 {
+			t.Fatalf("%s: a declined call was replayed instead of asked again (runs=%d)", code, runs)
+		}
+	}
+	// any other failure is still the answer for a repeat: it may have done its side effect
+	r := NewReplays(nil)
+	runs := 0
+	fn := func() (any, *ToolError) { runs++; return nil, New(CodeUITimeout, "late", "") }
+	ok := func() *ToolError { return nil }
+	r.Do(SourceApp, "play", "k2", "fp", ok, fn)
+	r.Do(SourceApp, "play", "k2", "fp", ok, fn)
+	if runs != 1 {
+		t.Fatalf("a timed-out call ran twice (runs=%d)", runs)
+	}
+}

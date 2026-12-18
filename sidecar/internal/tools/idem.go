@@ -19,7 +19,9 @@ import (
 //
 // Only the first outcome is stored — failures included: the first call may well
 // have run its side effect before failing, and running it again is exactly what
-// this is meant to stop. A caller that wants a real retry uses a new key.
+// this is meant to stop. A caller that wants a real retry uses a new key. The
+// exception is an outcome where nothing ran — the user declined in the window or
+// there was no window (notRun): it is not kept, so asking again asks the user again.
 //
 // A key also remembers a fingerprint of the arguments it was first used with. The
 // same key with different arguments is not a retry but a mistake (a model copying
@@ -133,9 +135,29 @@ func (r *Replays) Do(src Source, tool, key, fp string, keyCheck func() *ToolErro
 	c.res, c.err = res, err
 	c.at = r.now()
 	close(c.done)
+	if notRun(err) && r.calls[k] == c {
+		// The user said no in the window, or there was no window: nothing ran, so
+		// there is nothing to protect from running twice. Forgetting it lets the
+		// user change their mind — asking again asks again — instead of every later
+		// identical request in the conversation being answered "declined" for
+		// KeyWindow. Calls already waiting on this one still share its outcome.
+		delete(r.calls, k)
+		for i, o := range r.order {
+			if o == k {
+				r.order = append(r.order[:i], r.order[i+1:]...)
+				break
+			}
+		}
+	}
 	r.mu.Unlock()
 	c.inflight.Store(false)
 	return res, err
+}
+
+// notRun is an outcome where the tool certainly did not do its side effect: the
+// user declined in the window (rejected) or no window was there to run it.
+func notRun(err *ToolError) bool {
+	return err != nil && (err.Code == CodeRejected || err.Code == CodeUIOffline)
 }
 
 // InFlight reports whether the call filed under (source, tool, key) is still

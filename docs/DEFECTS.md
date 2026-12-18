@@ -878,3 +878,18 @@ D-07 到 D-10 的复现方式相同：把下面列出的新测试原样放到旧
 **采用** 方案 1。锁的粒度是「一次安装」（含读改写），与导入、上传等已有的读-改-写路径一致。
 
 **留痕** `sidecar/internal/api/plugins.go`（`handlePluginInstall`、`enableNewPlatform` 的注释）、`sidecar/internal/api/tool_plugins.go`（`toolInstallPlugin`）；`TestPluginInstallTakesTheConfigLock`、`TestSetupApplyTakesTheConfigLock`；`docs/wiki/platform/setup-import.md` 规则 13。
+
+## D-54 用户在窗口里拒绝过一次，10 分钟内同一对话里再要求同样的操作就不再问、直接说「没有确认」
+
+**现象** 助手的写类工具带幂等键（D-50），应用内对话的 key 由运行时按「会话 + 工具 + 参数」生成，第一次的结果（失败也算）保留 10 分钟。用户在安装确认框里点了「取消」（或删除歌单、大批量下载被拒），回头又说「还是装吧」，同样的调用直接拿到第一次的 `rejected`，确认框不再出现。e2e `plugins` 套件的 P07（第二次「安装测试插件」等不到确认框）与依赖它的 P08 因此一直失败。
+
+**复现** `sidecar/internal/tools/idem_test.go`「TestReplaysForgetWhatDidNotRun」：同一 key 两次调用，第一次返回 `rejected` / `ui_offline`，修复前第二次不执行（runs=1）。
+
+**方案**
+1. 「确定没执行」的结果不记：用户在窗口里拒绝（`rejected`）或根本没有窗口（`ui_offline`）时，从幂等表里删掉这个 key；其它失败照旧记，防止可能已生效的操作被重做。
+2. 应用内对话的 key 改成每回合不同：就失去了 D-50 要防的「窗口超时后模型重试同一操作」。
+3. 窗口拒绝时由前端回执一个专门的码：改动面更大，效果同 1。
+
+**采用** 方案 1。已经在等这次调用的并发请求仍然拿到同一个结果。
+
+**留痕** `sidecar/internal/tools/idem.go`（`notRun`、`Replays.Do`）；`TestReplaysForgetWhatDidNotRun`；`docs/wiki/agent/tools.md`「幂等键」；e2e `plugins` P07/P08 恢复通过。
