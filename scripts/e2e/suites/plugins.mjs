@@ -49,7 +49,7 @@ await T("P00", "一个音源都没有：搜索、榜单、歌单广场都引导�
     await p.goto(URL0 + hash);
     await sleep(1500);
     const main = await p.locator("main").innerText();
-    check(/还没有音源/.test(main) && /不自带音乐平台/.test(main), `${name}：应提示还没有音源：` + main.replace(/\n/g, " ").slice(0, 160));
+    check(/还没有音源/.test(main) && /不自带商业音乐平台/.test(main), `${name}：应提示还没有音源：` + main.replace(/\n/g, " ").slice(0, 160));
     check(await p.getByRole("button", { name: "导入音源" }).isVisible(), `${name}：应有「导入音源」（就地打开导入控件）`);
     check(await p.getByRole("link", { name: "或者去设置里管理音源" }).isVisible(), `${name}：应有去设置页的入口`);
     await shot("no-sources-" + name);

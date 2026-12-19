@@ -55,7 +55,7 @@ EOF
 mkfifo "$WORK/stdin.fifo"
 exec 3<>"$WORK/stdin.fifo"
 HOME="$WORK/home" "$BIN" --port 0 --token replay-token \
-  --config "$WORK/config.toml" --data "$WORK/data" \
+  --config "$WORK/config.toml" --data "$WORK/data" --no-default-sources \
   < "$WORK/stdin.fifo" > "$WORK/server.out" 2> "$WORK/server.log" 3>&- &
 SIDECAR_PID=$!
 

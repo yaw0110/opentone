@@ -3,8 +3,9 @@ import { computed, ref, watch } from "vue";
 import {
   getAgentConfig,
   getConfig,
-  installMCP,
+  installAllMCP,
   mcpClients as fetchMCPClients,
+  type MCPBulkResult,
   type MCPClientsResult,
 } from "../api";
 import SetupGuide from "../components/agent/SetupGuide.vue";
@@ -12,11 +13,10 @@ import { useLocalStore } from "../stores/local";
 import { usePluginsStore } from "../stores/plugins";
 import { useSetupStore } from "../stores/setup";
 import { useWelcomeStore } from "../stores/welcome";
-import { mcpAllowDownload, mcpInstallText, mcpReconnectText } from "../utils/mcpSetup";
+import { mcpAllowDownload, mcpBulkIntro, mcpBulkStatusText, mcpDisabledNote, mcpPendingClients, mcpReconnectText } from "../utils/mcpSetup";
 import { versionOlder } from "../utils/pluginView";
 import { useDialogFocus } from "../composables/useDialogFocus";
 import Icon from "./Icon.vue";
-import { askMCPSetup, mcpSetupRequest } from "./mcpSetup";
 import SetupImportControl from "./SetupImportControl.vue";
 import { setupImportRequest } from "./setupImport";
 
@@ -36,7 +36,7 @@ useDialogFocus(
   () => welcome.open,
   box,
   () => welcome.close(),
-  () => !setupImportRequest.value && !mcpSetupRequest.value,
+  () => !setupImportRequest.value,
 );
 
 const importDone = ref(false);
@@ -47,22 +47,41 @@ const jamendoDone = ref(false);
 const localErr = ref("");
 const jamendoErr = ref("");
 const mcpErr = ref("");
-const mcpMsg = ref("");
-const mcpBusy = ref("");
 const mcp = ref<MCPClientsResult | null>(null);
 const mcpDownload = ref(false);
+const bulkResults = ref<MCPBulkResult[]>([]);
+const bulkBusy = ref(false);
+/** The one ask was answered here: keep the section and its results visible as 已完成. */
+const bulkRan = ref(false);
 
 const jamendo = computed(() => plugins.list.find((p) => p.id === "jamendo-cc"));
 const bundled = computed(() => plugins.builtin.find((b) => b.id === "jamendo-cc"));
 /** The bundled one is newer than the installed one: offer an update instead of an install. */
 const jamendoOld = computed(() => !!jamendo.value && !!bundled.value && versionOlder(jamendo.value.version, bundled.value.version));
-const showJamendo = computed(() => !!bundled.value && (jamendoDone.value || !jamendo.value || jamendoOld.value));
+/** Installed and current: the first start put it there (or the user did, here or in the settings). */
+const jamendoReady = computed(() => !!jamendo.value && !jamendoOld.value);
 
 const home = computed(() => local.status.homeMusic ?? "");
 const homeAdded = computed(() => !!home.value && local.status.folders.includes(home.value));
 
-/** Only clients this build can write, and that are actually on this machine. */
-const clients = computed(() => (mcp.value?.clients ?? []).filter((c) => c.installed && c.writable));
+/** Clients this build can write that are actually on this machine. */
+const bulkAll = computed(() => (mcp.value?.clients ?? []).filter((c) => c.installed && c.writable));
+/** Installed, writable, not connected yet: these are what the one ask is about. */
+const bulkPending = computed(() => mcpPendingClients(mcp.value?.clients ?? []));
+/** Nothing is left to write: the section stays as a finished item. */
+const bulkDone = computed(() => bulkRan.value && bulkPending.value.length === 0);
+const bulkVisible = computed(() => bulkPending.value.length > 0 || bulkDone.value);
+const bulkIntro = computed(() => mcpBulkIntro(mcp.value?.enabled === true, mcpDownload.value));
+
+function resultFor(id: MCPBulkResult["client"]) {
+  return bulkResults.value.find((r) => r.client === id);
+}
+
+/** What to do in the client after the write, and WorkBuddy's own enable switch when it is off. */
+function resultHint(r: MCPBulkResult): string {
+  const text = mcpReconnectText(r.name, r.client);
+  return r.disabled ? text + " " + mcpDisabledNote(r.client, r.name) : text;
+}
 
 watch(
   () => setup.last,
@@ -79,7 +98,7 @@ watch(
 async function init() {
   importDone.value = false;
   jamendoDone.value = false;
-  localErr.value = jamendoErr.value = mcpErr.value = mcpMsg.value = "";
+  localErr.value = jamendoErr.value = mcpErr.value = "";
   modelKey.value++;
   await Promise.all([
     plugins.load().catch(() => {}),
@@ -116,20 +135,25 @@ async function installJamendo() {
   }
 }
 
-/** 一键接入: the same confirmation as 设置 → 外部 agent; it opens the master switch only when it is off. */
-async function connect(c: MCPClientsResult["clients"][number]) {
+/**
+ * 全部接入: this section is the one ask, so the button writes immediately. The sidecar writes each
+ * installed client on its own (a failure does not stop the others) and opens the master switch only
+ * when at least one write succeeded; downloads stay as they are.
+ */
+async function connectAll() {
   const masterOn = mcp.value?.enabled === true;
-  if (!(await askMCPSetup({ id: c.id, name: c.name, path: c.path, masterOn, allowDownload: mcpDownload.value }))) return;
-  mcpBusy.value = c.id;
+  bulkBusy.value = true;
   mcpErr.value = "";
   try {
-    const res = await installMCP(c.id, { openMaster: !masterOn });
-    mcpMsg.value = mcpInstallText(res) + " " + mcpReconnectText(c.name, c.id);
+    const res = await installAllMCP({ openMaster: !masterOn });
+    bulkResults.value = res.results;
+    bulkRan.value = true;
+    mcpErr.value = res.masterError ?? "";
     await loadMCP();
   } catch (e) {
     mcpErr.value = e instanceof Error ? e.message : "写入失败";
   } finally {
-    mcpBusy.value = "";
+    bulkBusy.value = false;
   }
 }
 
@@ -147,7 +171,9 @@ watch(() => welcome.open, (on) => { if (on) void init(); }, { immediate: true })
           </header>
 
           <div class="w-body">
-            <p class="muted intro">OpenTone 不自带商业音乐平台和模型，需要你自己接上。</p>
+            <p class="muted intro">
+              {{ jamendoReady ? "OpenTone 自带 Jamendo 的 CC 音乐，现在就能搜索和播放。" : "" }}想听别的音源、本机的歌，或者用助手，在下面接上；每一项都可以以后再配。
+            </p>
 
             <section class="item" :class="{ done: importDone }">
               <div class="sec-head">
@@ -172,13 +198,15 @@ watch(() => welcome.open, (on) => { if (on) void init(); }, { immediate: true })
               <p v-if="localErr" class="tag danger err">{{ localErr }}</p>
             </section>
 
-            <section v-if="showJamendo" class="item" :class="{ done: jamendoDone }">
+            <section v-if="bundled" class="item" :class="{ done: jamendoReady }">
               <div class="sec-head">
                 <h3>在线音乐</h3>
                 <span v-if="jamendoDone" class="tag ok">已完成</span>
+                <span v-else-if="jamendoReady" class="tag ok">已自带</span>
               </div>
-              <p class="muted">Jamendo 是 CC 授权的音乐库，随 OpenTone 附带，不会自动安装。</p>
-              <button v-if="!jamendoDone" type="button" class="btn primary" :disabled="setup.busy" @click="installJamendo">
+              <p v-if="jamendoReady" class="muted">Jamendo（CC 授权的音乐库）已经装好并启用，不想要可以在 设置 → 音源 里停用或卸载。</p>
+              <p v-else class="muted">Jamendo 是 CC 授权的音乐库，随 OpenTone 附带。</p>
+              <button v-if="!jamendoReady" type="button" class="btn primary" :disabled="setup.busy" @click="installJamendo">
                 <Icon name="plus" :size="14" />{{ jamendoOld ? "更新 Jamendo" : "装上 Jamendo（CC 音乐）" }}
               </button>
               <p v-if="jamendoErr" class="tag danger err">{{ jamendoErr }}</p>
@@ -193,20 +221,31 @@ watch(() => welcome.open, (on) => { if (on) void init(); }, { immediate: true })
               <SetupGuide :key="modelKey" compact @done="modelDone = true" />
             </section>
 
-            <section v-if="clients.length" class="item">
-              <div class="sec-head"><h3>已经在用别的 AI 客户端？</h3></div>
-              <p class="muted">接入后，它能搜索、播放和改歌单；不能下载。总开关原来关着的话，确认后一并打开。</p>
-              <div v-for="c in clients" :key="c.id" class="client">
-                <div class="client-name">
-                  <strong>{{ c.name }}</strong>
-                  <span class="faint">{{ c.path }}</span>
-                </div>
-                <span v-if="c.written" class="tag ok">已接入</span>
-                <button v-else type="button" class="btn sm" :disabled="mcpBusy === c.id" @click="connect(c)">
-                  {{ mcpBusy === c.id ? "写入中…" : "一键接入" }}
-                </button>
+            <section v-if="bulkVisible" class="item" :class="{ done: bulkDone }">
+              <div class="sec-head">
+                <h3>已经在用别的 AI 客户端？</h3>
+                <span v-if="bulkDone" class="tag ok">已完成</span>
               </div>
-              <p v-if="mcpMsg" class="faint">{{ mcpMsg }}</p>
+              <template v-if="!bulkDone">
+                <p class="muted">{{ bulkIntro }}</p>
+                <div v-for="c in bulkPending" :key="c.id" class="client">
+                  <div class="client-name">
+                    <strong>{{ c.name }}</strong>
+                    <span class="faint">{{ c.path }}</span>
+                  </div>
+                  <span v-if="resultFor(c.id)?.error" class="tag danger">未接入</span>
+                  <span v-else-if="resultFor(c.id)" class="tag ok">已接入</span>
+                </div>
+                <button type="button" class="btn primary" :disabled="bulkBusy" @click="connectAll">
+                  {{ bulkBusy ? "写入中…" : "全部接入" }}
+                </button>
+              </template>
+              <p v-else class="muted">检测到的 {{ bulkAll.length }} 个客户端都已接入。</p>
+              <div v-if="bulkResults.length" class="bulk-results">
+                <p v-for="r in bulkResults" :key="r.client" class="muted">
+                  <strong>{{ r.name }}</strong>：{{ mcpBulkStatusText(r) }}<template v-if="!r.error">。{{ resultHint(r) }}</template>
+                </p>
+              </div>
               <p v-if="mcpErr" class="tag danger err">{{ mcpErr }}</p>
             </section>
           </div>
@@ -298,6 +337,9 @@ watch(() => welcome.open, (on) => { if (on) void init(); }, { immediate: true })
 }
 .client-name .faint {
   overflow-wrap: anywhere;
+}
+.bulk-results {
+  margin-top: 10px;
 }
 .w-foot {
   display: flex;

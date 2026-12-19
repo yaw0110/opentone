@@ -123,6 +123,7 @@ func TestAgentCredentialMatrix(t *testing.T) {
 		{"GET", "/api/mcp/status", ""},
 		{"POST", "/api/mcp/install", `{"client":"workbuddy"}`},
 		{"POST", "/api/mcp/install", `{"client":"claude-desktop","openMaster":true}`},
+		{"POST", "/api/mcp/install-all", `{"openMaster":true}`},
 		{"GET", "/api/mcp/clients", ""},
 		{"GET", "/api/events", ""},
 		{"POST", "/api/tools/songs", `{"song_refs":[]}`},

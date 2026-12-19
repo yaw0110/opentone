@@ -20,7 +20,7 @@ updated: 2026-12-16
 - **sidecar**：本机 Go 服务，全部业务所在（平台适配、播放代理、下载、存储、agent 运行时）。只监听 `127.0.0.1`，用主口令（`X-Token`）鉴权。桌面由 Tauri 壳拉起为子进程，手机是进程内的 Go 库。见 [business/startup.md](business/startup.md)。
 - **壳 / Tauri 壳**：`app/src-tauri` 的 Rust 薄壳：拉起并守护 sidecar、把地址和口令交给界面、提供系统能力（选目录、通知、在 Finder 显示）。
 - **主口令 / token**：sidecar 每次启动随机生成的口令，只在内存里，重启即失效；界面凭它访问全部 `/api/*`。区别于**受限凭证**（见下）。
-- **平台 / 音源**：音乐来源。OpenTone 不自带平台，每个音源都是用户导入的**音源插件**；清单、能力（`caps`）以 sidecar 的注册表为准（`/api/platforms`）。见 [platform/providers.md](platform/providers.md)、[platform/plugins.md](platform/plugins.md)。
+- **平台 / 音源**：音乐来源。OpenTone 只随包自带一个 Jamendo（首次启动自动装上），其它音源都是用户导入的**音源插件**；清单、能力（`caps`）以 sidecar 的注册表为准（`/api/platforms`）。见 [platform/providers.md](platform/providers.md)、[platform/plugins.md](platform/plugins.md)。
 - **启用平台 / 平台优先级**：用户在搜索框下或设置页勾选的平台，以及它们的先后顺序（`config.toml` 的 `platforms`、`platformOrder`）。搜索排序、换源候选的次序都按它。见 [business/settings-data.md](business/settings-data.md)。
 - **App 模式 / Agent 模式**：界面的两种布局；Agent 模式是独立的全窗口助手界面，右侧有**音乐区**。存 kv `ui_mode`。
 - **音乐区**：Agent 模式右侧的面板（代码标识符仍叫 workspace），标签：正在播放 / 歌单 / 榜单 / 下载 / 待确认；助手改动会在这里回显并可撤销。见 [agent/ui-integration.md](agent/ui-integration.md)。

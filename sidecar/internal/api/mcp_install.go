@@ -83,6 +83,70 @@ func (s *Server) handleMCPInstall(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// bulkInstallResult is one client of POST /api/mcp/install-all: either the write result or why it
+// failed. A failure never stops the others.
+type bulkInstallResult struct {
+	Client   string `json:"client"`
+	Name     string `json:"name"`
+	Path     string `json:"path"`
+	Status   string `json:"status,omitempty"`
+	Backup   string `json:"backup,omitempty"`
+	Disabled bool   `json:"disabled,omitempty"`
+	Error    string `json:"error,omitempty"`
+}
+
+// handleMCPInstallAll writes the opentone entry into every installed writable client at once (the
+// first-start guide asks once and then calls this). Each client is independent; the master switch
+// opens only when at least one write succeeded. The answer is always 200 with per-client results:
+// the caller must show both the successes and the failures, not replace them with one error.
+func (s *Server) handleMCPInstallAll(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method", http.StatusMethodNotAllowed)
+		return
+	}
+	var body struct {
+		OpenMaster bool `json:"openMaster"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		http.Error(w, "请求不是合法的 JSON", http.StatusBadRequest)
+		return
+	}
+	results := []bulkInstallResult{}
+	wrote := false
+	for _, st := range clientsetup.States() {
+		if !st.Installed {
+			continue
+		}
+		out := bulkInstallResult{Client: st.ID, Name: st.Name, Path: st.Path}
+		target, ok := clientsetup.Lookup(st.ID)
+		if !ok || st.Path == "" {
+			out.Error = "找不到这个客户端的配置文件"
+			results = append(results, out)
+			continue
+		}
+		res, err := target.Install(mcpCommand(), s.mcpArgs(), st.Path)
+		if err != nil {
+			out.Error = err.Error()
+			results = append(results, out)
+			continue
+		}
+		wrote = true
+		out.Status, out.Backup, out.Disabled = res.Status, res.Backup, res.Disabled
+		results = append(results, out)
+	}
+	out := map[string]any{"results": results}
+	if body.OpenMaster && wrote {
+		enabled, err := s.enableMCPMaster()
+		if err != nil {
+			log.Printf("mcp install-all: open master switch: %v (clients written, master switch still off)", err)
+			out["masterError"] = "客户端已接入，但外部 agent 总开关没能打开（config.toml 写入失败），请在设置里再打开一次。"
+		} else {
+			out["mcpEnabled"] = enabled
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 // handleMCPClients reports, for every client this build can write, whether it
 // looks installed (its config directory exists) and whether its config already
 // has an opentone entry. Read-only; app-only like the install.

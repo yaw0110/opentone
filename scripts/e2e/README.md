@@ -36,6 +36,7 @@ ONLY='B0[1-3]' scripts/e2e/run.sh --browser chromium agent   # 只跑 app/agent/
 
 每个「套件 × 内核」各起一套**全新**环境：`<工作目录>/run/<套件>-<内核>/{cfg,data,dl,shots,home,*.log}`，起 sidecar（普通 `go build`，编到 `<工作目录>/bin`）、vite（dev，1420）、假模型，跑完全部杀掉。
 **sidecar 子进程的 `HOME`、`USERPROFILE`、`APPDATA`、`XDG_CONFIG_HOME` 都指向 `<工作目录>/run/<套件>-<内核>/home`**（启动前建好；只给 sidecar，vite、假模型与套件脚本仍用真实 `HOME`）。原因是设置页的「写入 ~/.workbuddy/mcp.json」（`POST /api/mcp/install`）与 `clientsetup.WorkBuddyPath()` 走 `os.UserHomeDir()`：e2e 里点一下写入就会改真实的 `~/.workbuddy/mcp.json`。隔离后写的是工作目录里的 `home/.workbuddy/mcp.json`，`app` 套件直接读这个文件断言；下载目录等本来就由 `--config`/`--data` 指定，不依赖 `HOME`。
+除 `welcome` 外，每个套件的 sidecar 都带隐藏参数 `--no-default-sources`（`suite_cfg` 里 `S_SEED=0`）：真实应用首次启动会自动装上随包的 Jamendo，而这些套件要从零开始断言音源数量。只有 `welcome` 套件设 `S_SEED=1`，用真实的首次启动行为检查「已自带 Jamendo」与手动装卸。
 全默认集合两个内核约 20 分钟（大部分是套件里的等待，env 启停每次约 10 秒）。
 
 - 实时输出在终端，同时存 `<工作目录>/logs/<套件>-<内核>.log`；汇总存 `<工作目录>/last-summary.tsv`；截图在 `run/<套件>-<内核>/shots/`。
@@ -65,6 +66,7 @@ ONLY='B0[1-3]' scripts/e2e/run.sh --browser chromium agent   # 只跑 app/agent/
 | `plugins` | 要（安装测试插件） | P2 音源插件：设置里「音源」一节、从文件导入与安装确认框（网站、功能、设置项、第三方警示）、取消不装、http 链接被拒、平台列表的「插件」标记与默认启用、设置项（密码只回「已填写」）、搜索与播放插件的歌且上游收到插件的请求头、停用后不出现、审批「自动」下 AI 安装仍弹确认框（取消不装、确认才装、`created_by` 是会话）、卸载、手机宽度底部面板。测试插件只有假数据（`fake/plugins.mjs`），音频是假服务器的静音 WAV，sidecar 带隐藏参数 `--plugin-allow-loopback` |
 | `setup` | 不要（从零开始：一个音源都没有，只有一个假模型服务） | O1b 设置导入：还没有音源的空状态直接打开导入控件、设置页「添加音源」三项都走同一个控件、选一个 zip（清单 + 3 个假插件 + 带模型的 `.env`）→ 确认框列出 3+1、逐项勾选计数 → 取消不装 → 导入后 3 个音源启用与模型在用（`测试` 连得上）→ 同一服务再导入一次只更新、旧 Key 保留 → Key 不出现在日志与接口 → 再导入一遍标「重新安装」、合并文件、从链接（http 被拒、取不到时说得出原因）、`.env` 只有地址和 Key 时模型名未填不能勾、「从服务取模型名」用的是导入的 Key、没认出时说人话、手机宽度确认框是底部面板。环境带回环放行（清单里的插件从本机假服务器下载） |
 | `models` | 不要（从零开始：没有 agent.toml；假模型服务当「本机 Ollama」） | O1c 模型表单：新建服务显示 sidecar 目录里的服务商卡片（与 `/api/agent/presets` 的置顶名单一致）、选中填好地址且焦点到 Key、有「去申请 Key」；本机探测经隐藏参数 `--agent-detect-ollama` 指到假服务（不是 11434），显示「本机有 Ollama，2 个模型」→「使用」先测试连接再保存为服务并在用、不带 Key，保存后表单退场。接口与页面都没有测试专用入口 |
+| `welcome` | 不要（全新环境，`S_SEED=1`：首次启动自动装 Jamendo） | O1d 首次启动引导 W00-W07：出现条件与内容、开头一句、导入 zip 一次配完并进 Agent 模式、跳过/重开、已有数据不出现、本机音乐、随包 Jamendo（W00 已自带 / W02 经接口卸掉后手动装：取消不装、确认装上、不弹设置框）、本机模型「使用」、外部客户端（隔离 HOME 预置 Claude Desktop 与 Cursor 两份别的配置；不点时字节不变，点一次「全部接入」后两份都多 `opentone`、原有条目与未知键保留、总开关开、下载仍关、不弹确认框）、手机宽度。这个套件不搜索、不开榜单，sidecar 不访问 jamendo.com |
 | `shots` | 真模型（`OT_KEY` 等） | **不是测试**：README 截图。生产构建的前端 + 真 sidecar + 真音源插件（`SHOTS_PLUGINS`，例如 Jamendo）+ 真模型，在隔离的临时数据里截浅色 / 深色桌面、Agent 对话（找歌 → 审批 → 撤销）和手机宽度，存到 `E2E_SHOTS_OUT`（默认 `<工作目录>/shots-adhoc/readme`）；`SCENES=agent,search` 只重拍几幕。需点名，没有 `OT_KEY` 时 SKIP。每张图都要自己看一遍再提交（真模型每次说法不同；设置页不要整页截，会露出临时目录路径） |
 | `prod` | 要（卡片任务） | 生产构建：构建后的前端逐页打开、搜索、榜单追加队列、Agent 卡片，无脚本错误、无失败的 sidecar 请求。需点名运行，见下 |
 
@@ -158,7 +160,7 @@ E2E_SIDECAR_BIN=<包里的 sidecar> scripts/e2e/run.sh prod   # 同时对着发�
 3. **WebKit 必测**：D-42 里预检失败 WebKit 抛 `Fetch API cannot load … access control checks`，Chromium 只是静默失败；「Chromium 过了」不代表过了。
 4. **先等回合开始，再等回合结束**（`waitIdle`）：发出消息后立刻查「停止」按钮在不在，会误以为已结束。
 5. **步骤组默认折叠**：断言写在步骤里的文字要先点开，或直接查库里的 `agent_messages`。
-6. **测试音源**：OpenTone 不自带平台。除 `plugins` 外，每套环境起来后 `run.sh` 用 `fake/seed-sources.mjs` 装上 8 个假的目录音源（`fake/plugins.mjs:catalogPlugin`，id `e2ea`…`e2eh`，搜索 / 榜单 / 歌单 / 专辑按关键词确定地生成，音频是假服务器上的静音 WAV，所以 sidecar 带 `--plugin-allow-loopback`）。整个 e2e 不联网。`plugins` 套件从零开始，P00 检查一个音源都没有时的「去导入音源」空状态。
+6. **测试音源**：除 `welcome` 外，e2e 的 sidecar 都带 `--no-default-sources`（不装随包 Jamendo），等于从零开始。除 `plugins` 外，每套环境起来后 `run.sh` 用 `fake/seed-sources.mjs` 装上 8 个假的目录音源（`fake/plugins.mjs:catalogPlugin`，id `e2ea`…`e2eh`，搜索 / 榜单 / 歌单 / 专辑按关键词确定地生成，音频是假服务器上的静音 WAV，所以 sidecar 带 `--plugin-allow-loopback`）。整个 e2e 不联网。`plugins` 套件从零开始，P00 检查一个音源都没有时的「去导入音源」空状态。
 7. **假模型的 `fails` 计数是进程内的**：`重试任务` 只在每套环境里从头计，所以每个「套件 × 内核」要全新起；别手工复用环境。
 8. **选择器用角色与可访问名**：界面改名（如「工作区」→「音乐区」、`menuitem` → `menuitemcheckbox`）会立刻让对应用例失败，这时改脚本，不是产品坏了。
 9. `sqlite3` 命令行是必需的：`h1b`、`h1d`、`h1f` 直接查测试库。

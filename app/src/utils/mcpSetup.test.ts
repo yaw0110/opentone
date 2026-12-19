@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { claudeCodeLine, cliLinkCommand, cliToolsCommand, codexToml, formatLastClient, isMCPSetupId, mcpAllowDownload, mcpClients, mcpDisabledNote, mcpDownloadNote, mcpInstallText, mcpReconnectText, mcpServersJSON, mcpSetupConfirmText, mcpSetupDownloadText, mcpSetupSnippet, mcpSnippet, workbuddyDisabledNote, workbuddyEntryDisabled, workbuddyInstallText, workbuddyNote, workbuddySnippet } from "./mcpSetup";
+import { claudeCodeLine, cliLinkCommand, cliToolsCommand, codexToml, formatLastClient, isMCPSetupId, mcpAllowDownload, mcpBulkIntro, mcpBulkStatusText, mcpClients, mcpDisabledNote, mcpDownloadNote, mcpInstallText, mcpPendingClients, mcpReconnectText, mcpServersJSON, mcpSetupConfirmText, mcpSetupDownloadText, mcpSetupSnippet, mcpSnippet, workbuddyDisabledNote, workbuddyEntryDisabled, workbuddyInstallText, workbuddyNote, workbuddySnippet } from "./mcpSetup";
+import type { MCPClientState } from "./mcpSetup";
 
 const spaced = "/Users/a/My Apps/opentone-sidecar";
 const cfg = "/tmp/my config/config.toml";
@@ -103,6 +104,46 @@ describe("mcp client config", () => {
       formatLastClient({ name: "Claude Code", version: "2.1.x", at: "2026-12-11T01:55:00Z" }, now),
     ).toBe("最近连接：Claude Code 2.1.x · 5 分钟前");
     expect(formatLastClient(null, now)).toBe("尚未连接");
+  });
+});
+
+describe("the guide's one ask", () => {
+  const client = (id: MCPClientState["id"], installed: boolean, written: boolean): MCPClientState => ({
+    id,
+    name: id,
+    path: `/${id}.json`,
+    installed,
+    written,
+    writable: true,
+  });
+
+  it("only offers the clients that are installed, writable and not connected yet", () => {
+    expect(mcpPendingClients([])).toEqual([]);
+    const list = [client("claude-desktop", true, false), client("cursor", true, true), client("workbuddy", false, false)];
+    expect(mcpPendingClients(list).map((c) => c.id)).toEqual(["claude-desktop"]);
+    expect(mcpPendingClients([{ ...client("cursor", true, false), writable: false }])).toEqual([]);
+  });
+
+  it("says what is written, what the clients may do, and when the switch opens", () => {
+    const on = mcpBulkIntro(true, false);
+    expect(on).toContain("配置文件里加一条 opentone");
+    expect(on).toContain("搜索、播放和改歌单");
+    expect(on).toContain("不能下载");
+    expect(on).not.toContain("总开关");
+    const off = mcpBulkIntro(false, false);
+    expect(off).toContain("总开关现在是关的");
+    expect(off).toContain("一并打开");
+    // Download already allowed: never promise 不能下载 and never touch the switch.
+    expect(mcpBulkIntro(true, true)).toContain("也能发起下载");
+    expect(mcpBulkIntro(true, true)).toContain("保持不动");
+    expect(mcpBulkIntro(true, true)).not.toContain("不能下载");
+  });
+
+  it("reports each client as written, current, or failed", () => {
+    expect(mcpBulkStatusText({ status: "added" })).toBe("已接入");
+    expect(mcpBulkStatusText({ status: "created" })).toBe("已接入");
+    expect(mcpBulkStatusText({ status: "unchanged" })).toBe("内容已是最新");
+    expect(mcpBulkStatusText({ error: "不是合法的 JSON 对象" })).toBe("没接入：不是合法的 JSON 对象");
   });
 });
 

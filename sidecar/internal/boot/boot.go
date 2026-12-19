@@ -26,6 +26,9 @@ type Options struct {
 	// Detector finds the local model services (GET /api/agent/detect); nil asks the two fixed
 	// addresses. Only the desktop sidecar's testing switches set it.
 	Detector *discover.Detector
+	// NoDefaultSources skips installing the bundled source on a first start (api.Options.SeedDefaults).
+	// Only the desktop sidecar's testing switch sets it.
+	NoDefaultSources bool
 }
 
 type Ready struct {
@@ -105,6 +108,8 @@ func Start(opts Options) (*Ready, error) {
 		DataDir:  opts.DataDir,
 		DBPath:   dbPath,
 		Detector: opts.Detector,
+		// the app itself (desktop sidecar, phone library) always seeds; api tests build api.New directly
+		SeedDefaults: !opts.NoDefaultSources,
 	})
 	if err != nil {
 		restoreRoot()

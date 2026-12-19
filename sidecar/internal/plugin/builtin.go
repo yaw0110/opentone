@@ -6,8 +6,8 @@ import (
 	"sync"
 )
 
-// Builtin is one 音源 plugged into the app itself (R10): carried in the binary, never installed until
-// the user confirms it, and still an ordinary plugin after that.
+// Builtin is one 音源 plugged into the app itself (R10): carried in the binary, installed and enabled
+// by the first start (once), and still an ordinary plugin the user can switch off or uninstall.
 type Builtin struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`

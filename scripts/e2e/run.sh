@@ -41,7 +41,7 @@ desc() {
     h1f)   echo "H1f 读往期会话工具（真模型：需要 OT_KEY / OT_UPSTREAM / OT_MODEL，否则 SKIP）" ;;
     idem)  echo "幂等键（D-50）：外部来源带同一个 idempotency_key 调 create_playlist 两次，库里只有一个歌单；不同 key 各建一个" ;;
     models) echo "模型表单（O1c）：服务商卡片来自目录、选中填地址与焦点到 Key、本机模型探测（隐藏参数指到假服务）一键使用并保存（M01）" ;;
-    welcome) echo "首次启动引导（O1d）：出现条件与内容、zip 一次配完并进 Agent 模式、跳过/重开、已有数据不出现、本机音乐、随包 Jamendo、本机模型一键使用、外部客户端一键接入、手机宽度（W00-W07）" ;;
+    welcome) echo "首次启动引导（O1d）：出现条件与内容、zip 一次配完并进 Agent 模式、跳过/重开、已有数据不出现、本机音乐、自带与手动装 Jamendo、本机模型一键使用、外部客户端一键全部接入、手机宽度（W00-W07）" ;;
     setup) echo "设置导入（O1b）：空状态直接打开导入控件、设置页「添加音源」三项走同一个控件、确认框列出 zip 里的 3+1 并逐项勾选、取消不装、导入后音源启用与模型在用、同一服务再次导入只更新、合并文件、从链接（http 被拒、取不到时给出原因）、needsModel 未选不能勾、取模型名、Key 不外露、手机宽度（S00-S12）" ;;
     feeds) echo "订阅音源：设置「订阅」一节、非 https 被拒、确认框、订阅来的插件只在内存里（不落盘、无停用/卸载）、搜索、刷新、新增网站要重新确认、取消订阅、手机宽度（F00-F08）" ;;
     plugins) echo "音源插件：从文件导入与确认框、设置项、搜索与播放（假数据插件）、停用、AI 安装必弹确认框、卸载、手机宽度（P01-P09）" ;;
@@ -125,9 +125,10 @@ build_prod() {
 
 # ---------- 套件配置 ----------
 # S_MODEL: none（不用模型）| fake（假模型）| real（真模型，经 keyproxy）
-# S_SOURCES: 1 = 起环境后装上假的目录音源（fake/plugins.mjs 的 CATALOG；OpenTone 不自带平台，没有音源就搜不到歌）
+# S_SOURCES: 1 = 起环境后装上假的目录音源（fake/plugins.mjs 的 CATALOG；除 welcome 外 sidecar 不带随包 Jamendo，没有音源就搜不到歌）
+# S_SEED: 1 = 首次启动自动装上随包的 Jamendo（只有 welcome 套件要）；0 = 传 --no-default-sources，其余套件从零开始
 suite_cfg() {
-  S_MODEL=fake; S_APPROVAL=ask; S_FRONT=dev; S_SHARE=0; S_LOOP=0; S_SOURCES=1; S_DETECT=0
+  S_MODEL=fake; S_APPROVAL=ask; S_FRONT=dev; S_SHARE=0; S_LOOP=0; S_SOURCES=1; S_DETECT=0; S_SEED=0
   case $1 in
     plugins) S_APPROVAL=auto; S_SOURCES=0 ;;
     feeds) S_MODEL=none; S_SOURCES=0 ;;      # 从零开始；订阅服务器是套件自己起的 http 服务（回环）
@@ -137,7 +138,7 @@ suite_cfg() {
     idem) S_MODEL=none ;;
     setup) S_MODEL=fake; S_SOURCES=0 ;;   # 从零开始：没有音源；假模型给导入的 .env 里的地址，也记下列模型名用的 Key
     models) S_MODEL=none; S_SOURCES=0; S_DETECT=1 ;;   # 没有 agent.toml；假本机模型给 GET /api/agent/detect
-    welcome) S_MODEL=none; S_SOURCES=0; S_DETECT=1 ;;  # 全新环境；假本机模型既给探测也给导入的 .env 地址
+    welcome) S_MODEL=none; S_SOURCES=0; S_DETECT=1; S_SEED=1 ;;  # 全新环境（随包 Jamendo 照常自动装上）；假本机模型既给探测也给导入的 .env 地址
     h1f) S_MODEL=real; S_APPROVAL=auto; S_SHARE=1 ;;
     shots) S_MODEL=real; S_APPROVAL=ask; S_SHARE=1; S_SOURCES=0; S_FRONT=prod ;;   # 真音源、真模型，不用假数据
     prod) S_FRONT=prod ;;
@@ -176,7 +177,7 @@ start_env() { # 套件 标签
   # Every place a client config is looked up (clientsetup) points into $W/home: Claude
   # Desktop's path reads APPDATA on Windows / XDG_CONFIG_HOME on Linux.
   env HOME="$W/home" USERPROFILE="$W/home" APPDATA="$W/home/AppData/Roaming" XDG_CONFIG_HOME="$W/home/.config" \
-    "$SIDECAR_BIN" --port "$API_PORT" --token "$TOKEN" --config "$W/cfg/config.toml" --data "$W/data" $([ "$S_LOOP" = 1 ] && echo --plugin-allow-loopback) $([ "$S_DETECT" = 1 ] && echo --agent-detect-ollama http://127.0.0.1:$FAKE_PORT/v1) \
+    "$SIDECAR_BIN" --port "$API_PORT" --token "$TOKEN" --config "$W/cfg/config.toml" --data "$W/data" $([ "$S_LOOP" = 1 ] && echo --plugin-allow-loopback) $([ "$S_DETECT" = 1 ] && echo --agent-detect-ollama http://127.0.0.1:$FAKE_PORT/v1) $([ "$S_SEED" = 1 ] || echo --no-default-sources) \
     < "$W/stdin.fifo" > "$W/sidecar.log" 2>&1 3>&- &
   PIDS="$PIDS $!"
   # 假服务器（fake/model.mjs）同时给假模型和测试音源的音频：用假模型或装了测试音源时都要起

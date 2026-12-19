@@ -293,7 +293,7 @@ ot.http.get(url, opts) / ot.http.post(url, opts)   // 简写
 - **清单**：`desc`、`name`、`version` 只用于显示，以插件文件自己头部声明的为准。`url` 只许 https（由主程序按 §7.3 的下载规则取），zip 里的清单可以用**包内相对路径**指向包里的 `.js`。清单不含模型、不含 Key。
 - **上限**：输入 ≤ 16 MB；zip 条目 ≤ 64 个、单个解压后 ≤ 1 MB、总解压 ≤ 16 MB；插件 ≤ 32 个、模型服务 ≤ 32 个。非 UTF-8 文本拒绝。
 - **Key**：`.env` 或 YAML 里带 Key 的 zip 等于把 Key 给了拿到文件的人。Key 只进 sidecar 的暂存（内存，10 分钟，用过即删），确认框只显示「带 Key」，接口与日志里没有 Key。
-- **随包音源**：`POST /api/setup/inspect` 还接受 `{"builtin":"jamendo-cc"}`（第四个输入形态，与 `text` / `data` / `url` 互斥），来源是 sidecar 里 `go:embed` 的那份 `sidecar/internal/plugin/examples/jamendo-cc.js`；确认框里的来源写「随 OpenTone 附带」，`origin` 为 `builtin`，其余流程与普通导入完全相同（含确认、启用、事件）。未知的 id 返回 400。**不自动安装**，只在用户点「装上 Jamendo」时走这一条。随包版本的 `clientId` 设置项带默认值 `38d7ab83`（Jamendo 公开的公用 id，可能被限流），用户可以换成自己申请的；429 或鉴权失败时报错里给出「可换成自己的 client_id（设置 → 音源 → Jamendo → 设置）」与 `developer.jamendo.com`。
+- **随包音源**：`POST /api/setup/inspect` 还接受 `{"builtin":"jamendo-cc"}`（第四个输入形态，与 `text` / `data` / `url` 互斥），来源是 sidecar 里 `go:embed` 的那份 `sidecar/internal/plugin/examples/jamendo-cc.js`；确认框里的来源写「随 OpenTone 附带」，`origin` 为 `builtin`，其余流程与普通导入完全相同（含确认、启用、事件）。未知的 id 返回 400。首次启动时 sidecar 用同一套 inspect → install 自动装上并启用（只做一次，卸载后不会装回；见 `docs/wiki/business/startup.md`）；设置与引导里的「装上 Jamendo」也走这一条。随包版本的 `clientId` 设置项带默认值 `38d7ab83`（Jamendo 公开的公用 id，可能被限流），用户可以换成自己申请的；429 或鉴权失败时报错里给出「可换成自己的 client_id（设置 → 音源 → Jamendo → 设置）」与 `developer.jamendo.com`。
 - **接口**（只给界面，不是给 AI 的工具）：`POST /api/setup/inspect` 识别并逐个检查，返回 `{stageId, name, plugins[], models[], skipped[]}`；`POST /api/setup/apply` 只应用勾选的项，逐项给结果。插件仍是一次确认覆盖一批：确认框里逐个列出、可逐项取消。
 
 ## 8. 测试与验收
@@ -330,4 +330,4 @@ ot.http.get(url, opts) / ot.http.post(url, opts)   // 简写
 **文档**：
 - wiki 新增 `platform/plugins.md`（实现与规则）；
 - `docs/PLUGIN-API.md`：给插件作者的开发指南，开源时公开，只讲接口，**不附任何商业平台的插件**；
-- 示例插件只用假数据，或开放授权的接口；`jamendo-cc.js`（CC 授权音乐）随安装包附带、不自动安装，源码只在 `sidecar/internal/plugin/examples/` 一份。
+- 示例插件只用假数据，或开放授权的接口；`jamendo-cc.js`（CC 授权音乐）随安装包附带、首次启动自动安装并启用（只做一次），源码只在 `sidecar/internal/plugin/examples/` 一份。
