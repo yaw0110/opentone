@@ -78,6 +78,9 @@ func (s *Server) pluginRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/plugins/{id}/reload", s.auth(s.handlePluginReload))
 	mux.HandleFunc("GET /api/plugins/{id}/settings", s.auth(s.handlePluginSettingsGet))
 	mux.HandleFunc("PUT /api/plugins/{id}/settings", s.auth(s.handlePluginSettingsPut))
+	// a plugin with several 音源 keeps each source's settings separately (docs/PLUGIN-SPEC.md §7.3)
+	mux.HandleFunc("GET /api/plugins/{id}/sources/{sid}/settings", s.auth(s.handlePluginSourceSettingsGet))
+	mux.HandleFunc("PUT /api/plugins/{id}/sources/{sid}/settings", s.auth(s.handlePluginSourceSettingsPut))
 }
 
 // pluginError writes a plugin manager error: readable reasons are 400, unknown ids 404.
@@ -183,14 +186,28 @@ func (s *Server) handlePluginReload(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handlePluginSettingsGet(w http.ResponseWriter, r *http.Request) {
 	views, err := s.plugins.Settings(r.PathValue("id"))
-	if err != nil {
-		pluginError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"settings": views})
+	writeSettings(w, views, err)
+}
+
+func (s *Server) handlePluginSourceSettingsGet(w http.ResponseWriter, r *http.Request) {
+	views, err := s.plugins.SourceSettings(r.PathValue("id"), r.PathValue("sid"))
+	writeSettings(w, views, err)
 }
 
 func (s *Server) handlePluginSettingsPut(w http.ResponseWriter, r *http.Request) {
+	s.putSettings(w, r, func(values map[string]*string) ([]plugin.SettingView, error) {
+		return s.plugins.PutSettings(r.PathValue("id"), values)
+	})
+}
+
+func (s *Server) handlePluginSourceSettingsPut(w http.ResponseWriter, r *http.Request) {
+	s.putSettings(w, r, func(values map[string]*string) ([]plugin.SettingView, error) {
+		return s.plugins.PutSourceSettings(r.PathValue("id"), r.PathValue("sid"), values)
+	})
+}
+
+// putSettings reads {values} and writes what the setter returns.
+func (s *Server) putSettings(w http.ResponseWriter, r *http.Request, set func(map[string]*string) ([]plugin.SettingView, error)) {
 	var body struct {
 		Values map[string]*string `json:"values"`
 	}
@@ -198,7 +215,11 @@ func (s *Server) handlePluginSettingsPut(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad_request", "message": "请求格式不对"})
 		return
 	}
-	views, err := s.plugins.PutSettings(r.PathValue("id"), body.Values)
+	views, err := set(body.Values)
+	writeSettings(w, views, err)
+}
+
+func writeSettings(w http.ResponseWriter, views []plugin.SettingView, err error) {
 	if err != nil {
 		pluginError(w, err)
 		return

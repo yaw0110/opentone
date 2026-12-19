@@ -163,6 +163,27 @@ func TestRecognizeMergedPlugins(t *testing.T) {
 	}
 }
 
+// A merged file may mix @api 1 plugins and an @api 2 one that carries several sources.
+func TestRecognizeMergedPluginsWithOneThatHasSources(t *testing.T) {
+	pack := "// ==OpenTonePlugin==\n// @id          pack\n// @name        包\n// @version     1.0.0\n// @api         2\n// ==/OpenTonePlugin==\n" +
+		"// ==OpenToneSource==\n// @id          alpha\n// @name        甲\n// @hosts       a.example\n// ==/OpenToneSource==\n" + searchBody + "\n" +
+		"// ==OpenToneSource==\n// @id          beta\n// @name        乙\n// @hosts       b.example\n// ==/OpenToneSource==\n" + searchBody + "\n"
+	r, err := Recognize([]byte(pluginSrc("aaa")+pack), "all.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Plugins) != 2 || len(r.Skipped) != 0 {
+		t.Fatalf("%v / %s", pluginIDs(r), skippedText(r))
+	}
+	got := r.Plugins[1]
+	if got.ID != "pack" || len(got.Sources) != 2 || got.Sources[0].ID != "alpha" || got.Sources[1].Hosts[0] != "b.example" {
+		t.Fatalf("sources %+v", got.Sources)
+	}
+	if len(got.Hosts) != 2 || got.Hosts[0] != "a.example" || got.Hosts[1] != "b.example" {
+		t.Fatalf("hosts union %v", got.Hosts)
+	}
+}
+
 // One broken segment of a merged file does not take the others with it.
 func TestMergedPluginsOneBrokenSegment(t *testing.T) {
 	bad := "// ==OpenTonePlugin==\n// @id Bad-Id\n// @name 坏\n// @version 1.0.0\n// @api 1\n// ==/OpenTonePlugin==\n" + searchBody + "\n"

@@ -396,6 +396,9 @@ type setupResultPlugin struct {
 	// SettingsToFill lists the declared settings still empty (a cookie, a client id …): the user has
 	// to fill them in 设置 → 音源 for the plugin to work fully.
 	SettingsToFill []string `json:"settingsToFill,omitempty"`
+	// Sources is what the plugin provides, each with its own settings and state (a plugin may bring
+	// several 音源).
+	Sources []plugin.SourceInfo `json:"sources,omitempty"`
 }
 
 type setupResultModel struct {
@@ -450,7 +453,7 @@ func (s *Server) handleSetupApply(w http.ResponseWriter, r *http.Request) {
 			view.Plugins = append(view.Plugins, setupResultPlugin{Ok: false, Message: errMessage(err)})
 			continue
 		}
-		res := setupResultPlugin{ID: info.ID, Name: info.Name, Ok: true}
+		res := setupResultPlugin{ID: info.ID, Name: info.Name, Ok: true, Sources: info.Sources}
 		for _, sv := range info.Settings {
 			if !sv.Set && sv.Default == "" {
 				res.SettingsToFill = append(res.SettingsToFill, sv.Label)

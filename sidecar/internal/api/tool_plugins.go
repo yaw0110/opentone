@@ -21,15 +21,15 @@ func (s *Server) pluginTools() []tools.Tool {
 	id := strProp("插件 id，来自 list_plugins")
 	return []tools.Tool{
 		{Risk: tools.RiskRead, Name: "list_plugins",
-			Description: "列出已安装的音源插件：id、名称、版本、能力、会访问的网站、是否启用 / 在运行、加载错误、设置项是否已填（不含值）。插件 id 就是平台 id，可用于 search_songs 的 platforms。",
+			Description: "列出已安装的音源插件：id、名称、版本、它提供的音源（每个音源有自己的 id、名称、能力、会访问的网站、是否在运行、设置项是否已填），以及插件整体是否启用、加载错误。一个插件提供一个或多个音源；歌曲里的平台 id 是音源 id，不是插件 id。",
 			Schema:      emptySchema(),
 			Call:        s.toolListPlugins},
 		{Risk: tools.RiskRead, Name: "inspect_plugin", OpenWorld: true,
-			Description: "检查一个音源插件但不安装：解析注释头、在沙箱里试加载，返回它的 id、版本、能力、会访问的网站、设置项，以及与已装版本相比是安装 / 升级 / 重装 / 降级；不合格时返回可读的原因。写插件时先用它自查。插件接口见 OpenTone 的 PLUGIN-API 文档。",
+			Description: "检查一个音源插件但不安装：解析注释头、在沙箱里逐个音源试加载，返回插件的 id、版本、它带的音源（各自的 id、能力、会访问的网站、设置项），以及与已装版本相比是安装 / 升级 / 重装 / 降级、升级会新增或移除哪些音源、会接管哪些已单独安装的音源；不合格时返回可读的原因。写插件时先用它自查。插件接口见 OpenTone 的 PLUGIN-API 文档。",
 			Schema:      objSchema(nil, codeOrURL),
 			Call:        s.toolInspectPlugin},
 		{Risk: tools.RiskWrite, Idempotent: true, Name: "install_plugin", OpenWorld: true,
-			Description: "安装或升级音源插件。检查通过后，一定会在 OpenTone 窗口里弹出安装确认框（列出插件会访问的网站），用户点「安装」才会装，70 秒不操作视为拒绝；窗口没开时失败。装好后默认启用。需要登录凭证的插件，请提醒用户自己在「设置 → 音源」里填写，不要索要或传递凭证。",
+			Description: "安装或升级音源插件（一个插件可以带多个音源，安装、升级、卸载都按插件）。检查通过后，一定会在 OpenTone 窗口里弹出安装确认框（逐个列出音源与它们会访问的网站），用户点「安装」才会装，70 秒不操作视为拒绝；窗口没开时失败。装好后各音源默认启用。需要登录凭证的音源，请提醒用户自己在「设置 → 音源」里填写，不要索要或传递凭证。",
 			Schema:      objSchema(nil, codeOrURL),
 			Summary: func(a map[string]any) string {
 				if u := argString(a, "url"); u != "" {
@@ -61,12 +61,9 @@ func (s *Server) pluginTools() []tools.Tool {
 
 // pluginForModel is what tools return about one plugin (no sha256 noise, no setting values).
 func pluginForModel(in plugin.Info) map[string]any {
-	settings := make([]map[string]any, 0, len(in.Settings))
-	for _, v := range in.Settings {
-		settings = append(settings, map[string]any{"key": v.Key, "label": v.Label, "type": v.Type, "filled": v.Set})
-	}
 	out := map[string]any{"id": in.ID, "name": in.Name, "version": in.Version, "enabled": in.Enabled,
-		"running": in.Running, "hosts": in.Hosts, "settings": settings}
+		"running": in.Running, "hosts": in.Hosts, "settings": settingModels(in.Settings)}
+	out["sources"] = sourceModels(in.Sources)
 	if in.Caps != nil {
 		out["caps"] = *in.Caps
 	}
@@ -80,14 +77,69 @@ func pluginForModel(in plugin.Info) map[string]any {
 }
 
 func previewForModel(pv *plugin.Preview) map[string]any {
-	settings := make([]map[string]any, 0, len(pv.Settings))
-	for _, d := range pv.Settings {
-		settings = append(settings, map[string]any{"key": d.Key, "label": d.Label, "type": d.Type})
-	}
 	out := map[string]any{"id": pv.ID, "name": pv.Name, "version": pv.Version, "kind": pv.Kind, "caps": pv.Caps,
-		"hosts": pv.Hosts, "new_hosts": pv.NewHosts, "settings": settings, "size": pv.Size}
+		"hosts": pv.Hosts, "new_hosts": pv.NewHosts, "settings": declModels(pv.Settings), "size": pv.Size}
 	if pv.OldVersion != "" {
 		out["old_version"] = pv.OldVersion
+	}
+	sources := make([]map[string]any, 0, len(pv.Sources))
+	for _, s := range pv.Sources {
+		sources = append(sources, map[string]any{"id": s.ID, "name": s.Name, "hosts": s.Hosts,
+			"new_hosts": s.NewHosts, "caps": s.Caps, "settings": declModels(s.Settings)})
+	}
+	out["sources"] = sources
+	out["added_sources"] = refModels(pv.AddedSources)
+	out["removed_sources"] = refModels(pv.RemovedSources)
+	out["takeover"] = refModels(pv.Takeover)
+	return out
+}
+
+// declModels is declared settings as the model sees them (never a value).
+func declModels(ds []plugin.SettingDecl) []map[string]any {
+	out := make([]map[string]any, 0, len(ds))
+	for _, d := range ds {
+		out = append(out, map[string]any{"key": d.Key, "label": d.Label, "type": d.Type})
+	}
+	return out
+}
+
+// settingModels is the same for declared settings with their filled flag.
+func settingModels(vs []plugin.SettingView) []map[string]any {
+	out := make([]map[string]any, 0, len(vs))
+	for _, v := range vs {
+		out = append(out, map[string]any{"key": v.Key, "label": v.Label, "type": v.Type, "filled": v.Set})
+	}
+	return out
+}
+
+// sourceModels is what the model sees of each 音源 of an installed plugin.
+func sourceModels(ss []plugin.SourceInfo) []map[string]any {
+	out := make([]map[string]any, 0, len(ss))
+	for _, s := range ss {
+		m := map[string]any{"id": s.ID, "name": s.Name, "hosts": s.Hosts, "running": s.Running,
+			"settings": settingModels(s.Settings)}
+		if s.Caps != nil {
+			m["caps"] = *s.Caps
+		}
+		if s.Description != "" {
+			m["description"] = s.Description
+		}
+		if s.Error != "" {
+			m["error"] = s.Error
+		}
+		if s.Stuck > 0 {
+			m["stuck"] = s.Stuck
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// refModels names sources or plugins in an install preview.
+func refModels(rs []plugin.SourceRef) []map[string]any {
+	out := make([]map[string]any, 0, len(rs))
+	for _, r := range rs {
+		out = append(out, map[string]any{"id": r.ID, "name": r.Name})
 	}
 	return out
 }
