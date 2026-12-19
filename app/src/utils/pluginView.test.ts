@@ -1,5 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { capLabels, feedHostRows, feedPluginStatus, feedStateLine, feedTitle, hostRows, installTitle, installVerb, isFeedPlugin, originLabel, requester, settingsLine, shortSha, versionOlder } from "./pluginView";
+import {
+  capLabels,
+  changeLines,
+  feedHostRows,
+  feedPluginStatus,
+  feedStateLine,
+  feedTitle,
+  hostRows,
+  installTitle,
+  installVerb,
+  isFeedPlugin,
+  missingSettings,
+  originLabel,
+  previewSourceLines,
+  requester,
+  settingsLine,
+  shortSha,
+  sourceLines,
+  versionOlder,
+} from "./pluginView";
 
 describe("plugin view words", () => {
   it("names capabilities in a fixed order", () => {
@@ -80,5 +99,62 @@ describe("subscription words", () => {
     expect(isFeedPlugin({ origin: "feed", feed: "f1" })).toBe(true);
     expect(isFeedPlugin({ origin: "url" })).toBe(false);
     expect(originLabel("feed")).toContain("订阅");
+  });
+});
+
+describe("the sources of a plugin", () => {
+  const one = {
+    id: "alpha",
+    name: "甲音源",
+    hosts: ["api.alpha.example"],
+    caps: { search: true, url: true, toplist: false, lyrics: false, download: false },
+    running: true,
+    settings: [
+      { key: "cookie", label: "Cookie", type: "password" as const, set: false },
+      { key: "region", label: "地区", type: "text" as const, set: true },
+    ],
+  };
+
+  it("turns each source into a row with its abilities and the settings still empty", () => {
+    const rows = sourceLines({ sources: [one, { ...one, id: "beta", name: "乙", running: false, error: "第 2 行出错" }] });
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ id: "alpha", name: "甲音源", caps: ["搜索", "播放与下载"], hosts: ["api.alpha.example"], running: true });
+    expect(rows[0].missing).toEqual(["Cookie"]);
+    expect(rows[1]).toMatchObject({ id: "beta", running: false, error: "第 2 行出错" });
+    expect(missingSettings({ sources: [one] })).toEqual(["Cookie"]);
+  });
+
+  it("an older payload without sources reads as none", () => {
+    expect(sourceLines({})).toEqual([]);
+    expect(missingSettings({})).toEqual([]);
+  });
+
+  it("marks a source's new sites the way the install kind says", () => {
+    const preview = {
+      kind: "upgrade" as const,
+      sources: [{ ...one, newHosts: ["cdn.alpha.example"], settings: one.settings }],
+    };
+    expect(previewSourceLines(preview)[0].hosts).toEqual([{ host: "api.alpha.example", isNew: false }]);
+    const withNew = { ...preview, sources: [{ ...one, hosts: ["api.alpha.example", "cdn.alpha.example"], newHosts: ["cdn.alpha.example"] }] };
+    expect(previewSourceLines(withNew)[0].hosts).toEqual([
+      { host: "api.alpha.example", isNew: false },
+      { host: "cdn.alpha.example", isNew: true },
+    ]);
+    expect(previewSourceLines({ kind: "install", sources: withNew.sources })[0].hosts.every((h) => !h.isNew)).toBe(true);
+  });
+
+  it("names what an upgrade adds or drops and what an install takes over", () => {
+    const ref = (id: string, name: string) => ({ id, name });
+    expect(
+      changeLines({
+        kind: "upgrade",
+        addedSources: [ref("gamma", "丙")],
+        removedSources: [ref("beta", "乙")],
+        takeover: [ref("solo", "单音源插件")],
+      }),
+    ).toEqual(["新增音源：丙", "移除音源：乙（它们的设置与存储会清掉）", "会接管已单独安装的：单音源插件（它们的设置保留）"]);
+    // a first install adds nothing: every source is new
+    expect(changeLines({ kind: "install", addedSources: [ref("alpha", "甲")] })).toEqual([]);
+    expect(changeLines({ kind: "reinstall" })).toEqual([]);
   });
 });

@@ -2,7 +2,16 @@
  * How 音源插件 read in the interface: capability names, install titles, who asked, where from.
  * Pure, so the install confirmation and the settings list say the same words.
  */
-import type { FeedPluginResult, FeedStatus, PlatformCaps, PluginInstallKind, PluginPreview, PluginSettingDecl } from "../api";
+import type {
+  FeedPluginResult,
+  FeedStatus,
+  PlatformCaps,
+  PluginInstallKind,
+  PluginPreview,
+  PluginSettingDecl,
+  PluginSourceInfo,
+  PluginSourceRef,
+} from "../api";
 
 const CAP_LABELS: [keyof PlatformCaps, string][] = [
   ["search", "搜索"],
@@ -118,4 +127,68 @@ export function feedPluginStatus(p: Pick<FeedPluginResult, "status">): string {
 /** A plugin a subscription provides: in memory only, so it has no switch and cannot be uninstalled. */
 export function isFeedPlugin(p: { origin: string; feed?: string }): boolean {
   return p.origin === "feed" || !!p.feed;
+}
+
+// ---- several 音源 in one plugin (PLUGIN-SPEC §2) ----
+
+/** One line of the plugin card: a source of an installed plugin. */
+export interface PluginSourceLine {
+  id: string;
+  name: string;
+  caps: string[];
+  hosts: string[];
+  error?: string;
+  running: boolean;
+  settings: PluginSettingDecl[];
+  /** Settings that still have no value (a password not filled in yet). */
+  missing: string[];
+}
+
+/** The sources of an installed plugin, in file order; an @api 1 plugin has exactly one. */
+export function sourceLines(p: { sources?: PluginSourceInfo[] }): PluginSourceLine[] {
+  return (p.sources ?? []).map((s) => ({
+    id: s.id,
+    name: s.name,
+    caps: capLabels(s.caps),
+    hosts: s.hosts,
+    error: s.error,
+    running: s.running,
+    settings: s.settings,
+    missing: s.settings.filter((x) => x.type === "password" && !x.set).map((x) => x.label),
+  }));
+}
+
+/** The settings still empty across a plugin's sources, for the card's 待填写 tag. */
+export function missingSettings(p: { sources?: PluginSourceInfo[] }): string[] {
+  return sourceLines(p).flatMap((s) => s.missing);
+}
+
+/** One block of an install confirmation: a source, its sites (new ones marked) and its settings. */
+export interface PreviewSourceLine {
+  id: string;
+  name: string;
+  caps: string[];
+  hosts: { host: string; isNew: boolean }[];
+  settings: PluginSettingDecl[];
+}
+
+/** The sources of a preview, with each one's new sites marked the way the install kind says. */
+export function previewSourceLines(p: Pick<PluginPreview, "kind" | "sources">): PreviewSourceLine[] {
+  return (p.sources ?? []).map((s) => ({
+    id: s.id,
+    name: s.name,
+    caps: capLabels(s.caps),
+    hosts: hostRows(s.hosts, s.newHosts ?? [], p.kind),
+    settings: s.settings,
+  }));
+}
+
+/** The extra lines of a confirmation: what an upgrade adds or drops, and what it takes over. */
+export function changeLines(p: Pick<PluginPreview, "kind" | "addedSources" | "removedSources" | "takeover">): string[] {
+  const names = (rs?: PluginSourceRef[]) => (rs ?? []).map((r) => r.name).join("、");
+  const out: string[] = [];
+  if (p.kind !== "install" && (p.addedSources?.length ?? 0) > 0) out.push(`新增音源：${names(p.addedSources)}`);
+  if ((p.removedSources?.length ?? 0) > 0) out.push(`移除音源：${names(p.removedSources)}（它们的设置与存储会清掉）`);
+  if ((p.takeover?.length ?? 0) > 0) out.push(`会接管已单独安装的：${names(p.takeover)}（它们的设置保留）`);
+  return out;
 }

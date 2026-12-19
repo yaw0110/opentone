@@ -140,6 +140,43 @@ describe("the confirmation shows what it is about to import", () => {
     expect(text()).toContain("访问 api.example.com");
   });
 
+  it("lists the sources of a plugin that brings several, and what an upgrade adds or drops", async () => {
+    await open(
+      inspect({
+        plugins: [
+          plugin("pack", {
+            kind: "upgrade",
+            oldVersion: "1.0.0",
+            hosts: ["api.alpha.example", "beta.example"],
+            sources: [
+              {
+                id: "alpha",
+                name: "甲音源",
+                hosts: ["api.alpha.example"],
+                caps: { search: true, url: true, toplist: false, lyrics: false, download: false },
+                settings: [{ key: "cookie", label: "Cookie", type: "password" }],
+                newHosts: [],
+              },
+              { id: "beta", name: "乙音源", hosts: ["beta.example"], caps: { search: true, url: false, toplist: false, lyrics: false, download: false }, settings: [], newHosts: ["beta.example"] },
+            ],
+            addedSources: [{ id: "beta", name: "乙音源" }],
+            removedSources: [{ id: "old", name: "旧音源" }],
+            takeover: [{ id: "solo", name: "旧的单音源插件" }],
+          }),
+        ],
+      }),
+    );
+    const rows = Array.from(host().querySelectorAll(".src-list li")).map((e) => e.textContent ?? "");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toContain("甲音源");
+    expect(rows[0]).toContain("api.alpha.example");
+    expect(rows[1]).toContain("乙音源");
+    expect(rows[1]).toContain("新增 beta.example");
+    expect(text()).toContain("新增音源：乙音源");
+    expect(text()).toContain("移除音源：旧音源");
+    expect(text()).toContain("会接管已单独安装的：旧的单音源插件（它们的设置保留）");
+  });
+
   it("the third-party warning is there, and the dialog can be left with 取消", async () => {
     const { done } = await open(inspect({ plugins: [plugin("a")] }));
     expect(text()).toContain("音源是第三方代码");
