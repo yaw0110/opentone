@@ -276,7 +276,12 @@ const (
 // draws (builtins). One row, no repeated action. Shared by the window card and cards drawn in a
 // client's conversation.
 func cardActionsData(uiActions, builtins []showAction) map[string]any {
-	out := map[string]any{"builtins": builtins}
+	out := map[string]any{}
+	// Absent, not null or empty: the card then falls back to its own buttons when there are no
+	// suggestions, and structuredContent stays the array shape its outputSchema declares.
+	if len(builtins) > 0 {
+		out["builtins"] = builtins
+	}
 	if len(uiActions) > 0 {
 		out["actions"] = uiActions
 	}

@@ -343,9 +343,103 @@ module.exports = {
 	async search(q) { return []; }
 };`
 
-// mcpOutputSchema is one tool's outputSchema (nil when none is defined).
-func (s *Server) mcpOutputSchema(t tools.Tool) map[string]any {
+// mcpOutputSchema is one tool's outputSchema for this request (nil when none is defined): the
+// wider card schema for a UI-capable session's card tools, the model-only one for everyone else.
+func (s *Server) mcpOutputSchema(t tools.Tool, ui bool) map[string]any {
+	if ui {
+		if schema := s.uiOutputSchema(t); schema != nil {
+			return schema
+		}
+	}
 	return s.outputs[t.Name].Schema
+}
+
+// uiOutputSchema is what a UI-capable session's tools/list says a card tool returns. The host
+// validates structuredContent against it, and that object is the model's receipt merged with the
+// card's own data (mcp.go:toolCardSuccess), so this schema lists both: the model's fields as the
+// non-UI schema has them, plus the card's fields as optional properties. Non-UI sessions keep the
+// model-only schema byte for byte.
+//
+// Only present_songs answers with a uiCard (tool_present.go:presentCard). The card's other tools
+// (play, create_playlist, add_to_playlist, download_songs) answer with the model's face alone —
+// the card calls them for their effect, not to paint anything — so they need no second schema.
+func (s *Server) uiOutputSchema(t tools.Tool) map[string]any {
+	card, required := cardOutputProps(t.Name)
+	base := s.outputs[t.Name].Schema
+	if card == nil || base == nil {
+		return nil
+	}
+	out := make(map[string]any, len(base))
+	for k, v := range base {
+		out[k] = v
+	}
+	props := make(map[string]any, len(card))
+	for k, v := range base["properties"].(map[string]any) {
+		props[k] = v
+	}
+	for k, v := range card {
+		props[k] = v
+	}
+	out["properties"] = props
+	out["required"] = required
+	return out
+}
+
+// cardOutputProps are the fields present_songs' structuredContent gains from the card itself
+// (tool_present.go:presentCard), plus the keys that are always there. Every card field says it is
+// the card's and only a UI session has it.
+//
+// required is not simply the non-UI schema's list: obj(true, ...) marks every key required, which
+// the repo's checker tolerates through the properties' "省略" wording but a strict host (ajv) does
+// not. The card path's receipt always has shown and message; suggested_actions belongs to the
+// window receipt and dropped_actions comes only when a switch hid a button, so neither may be
+// required here — that would fail the very call this schema exists to describe.
+func cardOutputProps(name string) (map[string]any, []string) {
+	if name != "present_songs" {
+		return nil, nil
+	}
+	cardOnly := func(schema map[string]any, desc string) map[string]any {
+		out := make(map[string]any, len(schema)+1)
+		for k, v := range schema {
+			out[k] = v
+		}
+		out["description"] = desc + "；卡片用，只在声明了 MCP Apps UI 扩展的会话里出现"
+		return out
+	}
+	songs := obj(true,
+		"song_ref", str("歌曲引用，卡片的按钮用它调工具"),
+		"name", str("歌名"),
+		"artist", str("歌手"),
+		"album", str("专辑"),
+		"duration", num("时长，秒"),
+		"platform", str("平台（音源）id"),
+		"playable", flag("能不能播"),
+		"vip", flag("是否会员曲"),
+	)
+	return map[string]any{
+		"songs":          cardOnly(arr("卡片画的整份清单", songs), "卡片画的歌曲"),
+		"title":          cardOnly(str("卡片标题；模型没给时省略"), "卡片标题"),
+		"note":           cardOnly(str("卡片标题下的一句话；模型没给时省略"), "卡片下的说明"),
+		"actions":        cardOnly(arr("卡片上排在前面的建议按钮；模型没建议时省略", cardButtonShape()), "卡片上的建议按钮"),
+		"builtins":       cardOnly(arr("卡片自己的按钮；模型的建议都覆盖了时省略", cardButtonShape()), "卡片自带、模型没覆盖的按钮"),
+		"permissions":    cardOnly(obj(true, "write", flag("能写歌单、播放"), "download", flag("能下载")), "卡片据此隐去按钮的权限开关"),
+		"row_play":       cardOnly(flag("每行点一下播这一首（受 write 开关管）"), "卡片是否画每行的播放按钮"),
+		"play_button":    cardOnly(flag("卡片是否画「播放全部」"), "卡片是否画「播放全部」"),
+		"actions_handle": cardOnly(str("这张卡是谁的，卡片按它决定加入歌单时怎么传"), "卡片自带按钮用的句柄"),
+	}, []string{"shown", "message"}
+}
+
+// cardButtonShape is one button of the card as the card receives it (showAction in tool_show.go).
+func cardButtonShape() map[string]any {
+	out := obj(false,
+		"kind", oneOf([]string{"play", "queue", "save_playlist", "add_to_playlist", "download"}, "按钮做什么"),
+		"name", str("存为歌单的名字；别的按钮没有，省略"),
+		"playlistId", str("加入的歌单 id；别的按钮没有，省略"),
+		"playlistName", str("加入的歌单名；别的按钮没有，省略"),
+		"label", str("按钮文字；没有时省略"),
+	)
+	out["required"] = []string{"kind"}
+	return out
 }
 
 // Schemas are plain JSON values built here so they read like the results they

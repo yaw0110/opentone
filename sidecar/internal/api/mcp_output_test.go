@@ -79,99 +79,9 @@ func TestOutputSchemasMatchResults(t *testing.T) {
 		pid = "pl-1"
 		tid = "1786000000000001"
 	)
-	const demoPluginID = "demo"
-	srv := schemaTestServer(t, schemaRegistry(t))
+	srv := schemaServer(t)
 	srv.songRefs.Set(ref, testSong())
-	installTestPlugin(t, srv)
-	// Every tool, not only what source mcp may see: turn the switches on.
-	on := true
-	cfg := srv.cfg.Get()
-	cfg.MCP = config.MCP{Enabled: &on, AllowWrite: &on, AllowDownload: &on}
-	if err := srv.cfg.Put(cfg); err != nil {
-		t.Fatal(err)
-	}
-
-	// The window is not part of this test: its answers are stubbed per op.
-	answers := map[string]any{
-		"playlist.create":  map[string]any{"id": pid, "name": "测试歌单", "added": 1},
-		"playlist.add":     map[string]any{"added": 1, "skipped": 0},
-		"playlist.remove":  map[string]any{"removed": 1},
-		"playlist.reorder": map[string]any{"count": 1, "note": "当前按添加顺序显示，切回默认顺序可见"},
-		"playlist.rename":  map[string]any{"name": "新名字"},
-		"playlist.delete":  map[string]any{"deleted": true},
-		"player.play":      map[string]any{"mode": "now", "count": 1, "now_playing": map[string]any{"name": "晴天", "artist": "周杰伦", "platform": "netease", "note": "播放的是 netease 平台的试用版本"}},
-		"player.control":   map[string]any{"state": "paused"},
-		"player.state":     map[string]any{"song": seedSong(), "playing": true, "position_sec": 12, "queue": []any{seedSong()}, "queue_total": 1},
-		"songs.present":    map[string]any{"presented": true, "shown": 1},
-		"download.confirm": map[string]any{"confirmed": true},
-		"plugin.install":   map[string]any{"confirmed": true},
-		"plugin.uninstall": map[string]any{"confirmed": true},
-	}
-	srv.windowForTest = func(_ context.Context, op string, _ any) (json.RawMessage, error) {
-		v, ok := answers[op]
-		if !ok {
-			return nil, fmt.Errorf("test window: no answer for %s", op)
-		}
-		if v == nil {
-			return json.RawMessage("null"), nil
-		}
-		b, err := json.Marshal(v)
-		return b, err
-	}
-
-	// args: one call per tool, built from outputSchemas' examples (the calls a
-	// model would make) with this test's ids filled in, so every example is run.
-	args := map[string]map[string]any{
-		"search_songs":         {"query": "晴天", "limit": 2},
-		"find_songs":           {"queries": []any{"晴天 周杰伦"}},
-		"list_platforms":       {},
-		"list_toplists":        {},
-		"get_toplist_songs":    {"id": "top"},
-		"search_playlists":     {"query": "跑步"},
-		"get_playlist_songs":   {"id": "pl"},
-		"search_albums":        {"query": "叶惠美"},
-		"get_album_songs":      {"id": "al"},
-		"get_lyrics":           {"song_ref": ref},
-		"list_my_playlists":    {},
-		"get_my_playlist":      {"playlist_id": pid},
-		"get_recent_plays":     {"limit": 5},
-		"list_downloads":       {},
-		"create_playlist":      {"name": "测试歌单", "song_refs": []any{ref}},
-		"add_to_playlist":      {"playlist_id": pid, "song_refs": []any{ref}},
-		"remove_from_playlist": {"playlist_id": pid, "song_refs": []any{ref}},
-		"reorder_playlist":     {"playlist_id": pid, "song_refs": []any{ref}},
-		"rename_playlist":      {"playlist_id": pid, "name": "新名字"},
-		"delete_playlist":      {"playlist_id": pid},
-		"play":                 {"song_refs": []any{ref}, "mode": "now"},
-		"playback_control":     {"action": "pause"},
-		"get_now_playing":      {},
-		"download_songs":       {"song_refs": []any{ref}},
-		"retry_download":       {"task_id": tid}, // no such task on purpose: see errorCases below
-		"list_plugins":         {},
-		"inspect_plugin":       {"code": testPluginSource},
-		"install_plugin":       {"code": testPluginSource},
-		"set_plugin_enabled":   {"plugin_id": "demo", "enabled": true},
-		"uninstall_plugin":     {"plugin_id": "demo"},
-		"present_songs":        {"song_refs": []any{ref}, "actions": []any{map[string]any{"kind": "download"}}},
-		"show_songs":           {"song_refs": []any{ref}},
-		"list_sessions":        {"limit": 3},
-		"read_session":         {"session_id": "sess-1"},
-	}
-	// A few calls are expected to fail: those are the error path (TestMCPToolErrorShape).
-	errorCases := map[string]bool{"retry_download": true, "read_session": true}
-	// The examples carry placeholder ids; swap in the ones this test made.
-	swap := strings.NewReplacer("s_000000000000", ref, `"playlist_id":"x"`, `"playlist_id":"`+pid+`"`, `"session_id":"x"`, `"session_id":"sess-1"`, `"plugin_id":"x"`, `"plugin_id":"`+demoPluginID+`"`)
-	for name, out := range srv.outputs {
-		if out.Example == nil || args[name] != nil || errorCases[name] {
-			continue
-		}
-		b, _ := json.Marshal(out.Example)
-		var ex map[string]any
-		if err := json.Unmarshal([]byte(swap.Replace(string(b))), &ex); err != nil {
-			t.Fatalf("%s: example: %v", name, err)
-		}
-		args[name] = ex
-	}
+	args := schemaToolArgs(t, srv, ref, pid, tid)
 
 	for _, tool := range srv.toolReg.All() {
 		t.Run(tool.Name, func(t *testing.T) {
@@ -190,7 +100,7 @@ func TestOutputSchemasMatchResults(t *testing.T) {
 			}
 			res, terr := srv.toolReg.Invoke(context.Background(), caller, tool.Name, toolArgs)
 			if terr != nil {
-				if errorCases[tool.Name] {
+				if schemaErrorCases[tool.Name] {
 					if terr.Code != tools.CodeNotFound {
 						t.Fatalf("want not_found, got %s: %s", terr.Code, terr.Text())
 					}
@@ -225,6 +135,207 @@ func TestOutputSchemasMatchResults(t *testing.T) {
 			t.Errorf("%s: example is not valid arguments: %s", name, terr.Text())
 		}
 	}
+}
+
+// TestUIOutputSchemasMatchResults is D-56: a UI-capable session's tools/list must
+// describe the structuredContent it really gets. The card tools answer with two
+// faces in one object — the model's receipt and the card's own data (present_songs'
+// card, tool_present.go:presentCard) — and the host validates that object against
+// the outputSchema of this session. Before D-56 present_songs' row described only
+// the receipt, so every real card call was "structured content does not match the
+// tool's output schema" and the host drew nothing.
+func TestUIOutputSchemasMatchResults(t *testing.T) {
+	const (
+		ref = "s_aaaaaaaaaaaa"
+		pid = "pl-1"
+		tid = "1786000000000001"
+	)
+	srv := schemaServer(t)
+	srv.songRefs.Set(ref, testSong())
+	args := schemaToolArgs(t, srv, ref, pid, tid)
+
+	// The merge only works while the two faces stay disjoint: a model key the card
+	// also used would be silently overwritten in structuredContent.
+	res, terr := srv.toolReg.Invoke(withUIRequest(context.Background()), tools.Caller{Source: tools.SourceMCP}, "present_songs", args["present_songs"])
+	if terr != nil {
+		t.Fatalf("present_songs: %s (%s)", terr.Text(), terr.Code)
+	}
+	card, ok := res.(uiCard)
+	if !ok {
+		t.Fatalf("present_songs in a UI session = %T, want uiCard", res)
+	}
+	model, ok := card.Model.(map[string]any)
+	if !ok {
+		t.Fatalf("card model = %T", card.Model)
+	}
+	for k := range card.Data {
+		if _, clash := model[k]; clash {
+			t.Errorf("card key %q collides with the model's receipt", k)
+		}
+	}
+
+	// Every tool this session sees, called for real; the schema is the one the host
+	// will validate against (its own tools/list row, not outputSchemas' map).
+	listed := mcpRPCUI(t, srv, true, "tools/list", nil)["result"].(map[string]any)["tools"].([]any)
+	for _, raw := range listed {
+		row := raw.(map[string]any)
+		name, _ := row["name"].(string)
+		if name != "present_songs" {
+			continue
+		}
+		if props, _ := row["outputSchema"].(map[string]any)["properties"].(map[string]any); props["songs"] == nil {
+			t.Fatalf("present_songs' UI outputSchema does not describe the card: %v", row["outputSchema"])
+		}
+	}
+	for _, raw := range listed {
+		row := raw.(map[string]any)
+		name, _ := row["name"].(string)
+		schema, _ := row["outputSchema"].(map[string]any)
+		if schema == nil {
+			t.Fatalf("%s: no outputSchema in a UI session's tools/list", name)
+		}
+		toolArgs, ok := args[name]
+		if !ok || schemaErrorCases[name] {
+			continue // app-only tools are not callable as mcp; error cases have their own shape
+		}
+		t.Run("ui/"+name, func(t *testing.T) {
+			got := mcpToolCall(t, srv, true, name, toolArgs)
+			if got["isError"] == true {
+				t.Fatalf("call failed: %s", resultText(t, got))
+			}
+			sc, ok := got["structuredContent"].(map[string]any)
+			if !ok {
+				t.Fatalf("no structuredContent: %v", got)
+			}
+			checkAgainst(t, "", schema, sc)
+		})
+	}
+
+	// Only present_songs forks; every other row (and every row of a session without the header)
+	// keeps the hand-written model-only schema byte for byte.
+	same := func(a, b any) bool {
+		x, _ := json.Marshal(a)
+		y, _ := json.Marshal(b)
+		return string(x) == string(y)
+	}
+	for _, raw := range listed {
+		row := raw.(map[string]any)
+		name, _ := row["name"].(string)
+		if name != "present_songs" && !same(row["outputSchema"], srv.outputs[name].Schema) {
+			t.Errorf("%s: a UI session's outputSchema changed", name)
+		}
+	}
+	for _, raw := range mcpRPCUI(t, srv, false, "tools/list", nil)["result"].(map[string]any)["tools"].([]any) {
+		row := raw.(map[string]any)
+		name, _ := row["name"].(string)
+		if !same(row["outputSchema"], srv.outputs[name].Schema) {
+			t.Errorf("%s: a non-UI session's outputSchema changed", name)
+		}
+	}
+}
+
+// schemaErrorCases are the example calls whose answer is the error shape
+// (mcp_errors.go), not a structuredContent; the tool tests cover those.
+var schemaErrorCases = map[string]bool{"retry_download": true, "read_session": true}
+
+// schemaServer is what the schema tests run against: every tool callable ([mcp]
+// fully on, its switches open), one plugin, and the window stubbed per op.
+func schemaServer(t *testing.T) *Server {
+	t.Helper()
+	srv := schemaTestServer(t, schemaRegistry(t))
+	installTestPlugin(t, srv)
+	on := true
+	cfg := srv.cfg.Get()
+	cfg.MCP = config.MCP{Enabled: &on, AllowWrite: &on, AllowDownload: &on}
+	if err := srv.cfg.Put(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	// The window is not part of these tests: its answers are stubbed per op.
+	answers := map[string]any{
+		"playlist.create":  map[string]any{"id": "pl-1", "name": "测试歌单", "added": 1},
+		"playlist.add":     map[string]any{"added": 1, "skipped": 0},
+		"playlist.remove":  map[string]any{"removed": 1},
+		"playlist.reorder": map[string]any{"count": 1, "note": "当前按添加顺序显示，切回默认顺序可见"},
+		"playlist.rename":  map[string]any{"name": "新名字"},
+		"playlist.delete":  map[string]any{"deleted": true},
+		"player.play":      map[string]any{"mode": "now", "count": 1, "now_playing": map[string]any{"name": "晴天", "artist": "周杰伦", "platform": "netease", "note": "播放的是 netease 平台的试用版本"}},
+		"player.control":   map[string]any{"state": "paused"},
+		"player.state":     map[string]any{"song": seedSong(), "playing": true, "position_sec": 12, "queue": []any{seedSong()}, "queue_total": 1},
+		"songs.present":    map[string]any{"presented": true, "shown": 1},
+		"download.confirm": map[string]any{"confirmed": true},
+		"plugin.install":   map[string]any{"confirmed": true},
+		"plugin.uninstall": map[string]any{"confirmed": true},
+	}
+	srv.windowForTest = func(_ context.Context, op string, _ any) (json.RawMessage, error) {
+		v, ok := answers[op]
+		if !ok {
+			return nil, fmt.Errorf("test window: no answer for %s", op)
+		}
+		if v == nil {
+			return json.RawMessage("null"), nil
+		}
+		b, err := json.Marshal(v)
+		return b, err
+	}
+	return srv
+}
+
+// schemaToolArgs is one example call per tool — the calls a model would make, with
+// the examples' placeholder ids swapped for the ones the test made.
+func schemaToolArgs(t *testing.T, srv *Server, ref, pid, tid string) map[string]map[string]any {
+	t.Helper()
+	const demoPluginID = "demo"
+	args := map[string]map[string]any{
+		"search_songs":         {"query": "晴天", "limit": 2},
+		"find_songs":           {"queries": []any{"晴天 周杰伦"}},
+		"list_platforms":       {},
+		"list_toplists":        {},
+		"get_toplist_songs":    {"id": "top"},
+		"search_playlists":     {"query": "跑步"},
+		"get_playlist_songs":   {"id": "pl"},
+		"search_albums":        {"query": "叶惠美"},
+		"get_album_songs":      {"id": "al"},
+		"get_lyrics":           {"song_ref": ref},
+		"list_my_playlists":    {},
+		"get_my_playlist":      {"playlist_id": pid},
+		"get_recent_plays":     {"limit": 5},
+		"list_downloads":       {},
+		"create_playlist":      {"name": "测试歌单", "song_refs": []any{ref}},
+		"add_to_playlist":      {"playlist_id": pid, "song_refs": []any{ref}},
+		"remove_from_playlist": {"playlist_id": pid, "song_refs": []any{ref}},
+		"reorder_playlist":     {"playlist_id": pid, "song_refs": []any{ref}},
+		"rename_playlist":      {"playlist_id": pid, "name": "新名字"},
+		"delete_playlist":      {"playlist_id": pid},
+		"play":                 {"song_refs": []any{ref}, "mode": "now"},
+		"playback_control":     {"action": "pause"},
+		"get_now_playing":      {},
+		"download_songs":       {"song_refs": []any{ref}},
+		"retry_download":       {"task_id": tid}, // no such task on purpose: see schemaErrorCases
+		"list_plugins":         {},
+		"inspect_plugin":       {"code": testPluginSource},
+		"install_plugin":       {"code": testPluginSource},
+		"set_plugin_enabled":   {"plugin_id": "demo", "enabled": true},
+		"uninstall_plugin":     {"plugin_id": "demo"},
+		"present_songs":        {"song_refs": []any{ref}, "actions": []any{map[string]any{"kind": "download"}}},
+		"show_songs":           {"song_refs": []any{ref}},
+		"list_sessions":        {"limit": 3},
+		"read_session":         {"session_id": "sess-1"},
+	}
+	// The examples carry placeholder ids; swap in the ones this test made.
+	swap := strings.NewReplacer("s_000000000000", ref, `"playlist_id":"x"`, `"playlist_id":"`+pid+`"`, `"session_id":"x"`, `"session_id":"sess-1"`, `"plugin_id":"x"`, `"plugin_id":"`+demoPluginID+`"`)
+	for name, out := range srv.outputs {
+		if out.Example == nil || args[name] != nil || schemaErrorCases[name] {
+			continue
+		}
+		b, _ := json.Marshal(out.Example)
+		var ex map[string]any
+		if err := json.Unmarshal([]byte(swap.Replace(string(b))), &ex); err != nil {
+			t.Fatalf("%s: example: %v", name, err)
+		}
+		args[name] = ex
+	}
+	return args
 }
 
 // checkAgainst compares a decoded JSON value with a schema: objects by key,
