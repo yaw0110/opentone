@@ -2,7 +2,7 @@
  * How 音源插件 read in the interface: capability names, install titles, who asked, where from.
  * Pure, so the install confirmation and the settings list say the same words.
  */
-import type { PlatformCaps, PluginInstallKind, PluginPreview, PluginSettingDecl } from "../api";
+import type { FeedPluginResult, FeedStatus, PlatformCaps, PluginInstallKind, PluginPreview, PluginSettingDecl } from "../api";
 
 const CAP_LABELS: [keyof PlatformCaps, string][] = [
   ["search", "搜索"],
@@ -53,6 +53,7 @@ export function originLabel(origin: string, sourceUrl?: string): string {
   if (origin === "builtin") return "随 OpenTone 附带";
   if (origin === "url") return sourceUrl ? `链接 ${sourceUrl}` : "链接";
   if (origin === "file") return "本机文件";
+  if (origin === "feed") return "订阅（只放在内存里，不保存到这台设备）";
   return "AI 提交的代码";
 }
 
@@ -82,4 +83,39 @@ export function shortSha(sha: string): string {
 export function hostRows(hosts: string[], newHosts: string[], kind: PluginInstallKind): { host: string; isNew: boolean }[] {
   const fresh = new Set(kind === "install" ? [] : newHosts);
   return hosts.map((host) => ({ host, isNew: fresh.has(host) }));
+}
+
+/** The subscription dialog's title: 「订阅 host」, or 「重新确认订阅 host」 for one already subscribed. */
+export function feedTitle(host: string, existing: boolean): string {
+  return existing ? `重新确认订阅 ${host}` : `订阅 ${host}`;
+}
+
+/** Hosts for a subscription's plugin: whatever the sidecar lists as new is marked (docs/wiki/platform/plugins.md「订阅」). */
+export function feedHostRows(hosts: string[], newHosts: string[]): { host: string; isNew: boolean }[] {
+  const fresh = new Set(newHosts);
+  return hosts.map((host) => ({ host, isNew: fresh.has(host) }));
+}
+
+/** One subscription's state, as the line under its host. */
+export function feedStateLine(f: Pick<FeedStatus, "state" | "error" | "attempt" | "plugins">): string {
+  if (f.state === "loading") return "正在获取…";
+  if (f.state === "error") {
+    const n = f.attempt && f.attempt > 1 ? `（第 ${f.attempt} 次）` : "";
+    return `${f.error || "获取失败"}${n}。会自动重试，也可以点刷新。`;
+  }
+  return `已载入 ${feedLoadedCount(f)} 个音源`;
+}
+
+export function feedLoadedCount(f: Pick<FeedStatus, "plugins">): number {
+  return f.plugins.filter((p) => p.status === "loaded").length;
+}
+
+/** The status word of one plugin of a subscription. */
+export function feedPluginStatus(p: Pick<FeedPluginResult, "status">): string {
+  return { loaded: "已载入", needs_approval: "待确认", conflict: "未载入：同名冲突", error: "出错" }[p.status] ?? p.status;
+}
+
+/** A plugin a subscription provides: in memory only, so it has no switch and cannot be uninstalled. */
+export function isFeedPlugin(p: { origin: string; feed?: string }): boolean {
+  return p.origin === "feed" || !!p.feed;
 }

@@ -45,7 +45,8 @@ await sleep(1500);
 await T("L01", "设置「本地音乐」：没有文件夹；浏览器里手填路径；错路径报错；加上后扫描出 3 首", async ({ check, shot }) => {
   await settingsPage();
   const heads = await p.locator("main section h2").allInnerTexts();
-  check(heads.indexOf("本地音乐") === heads.indexOf("音源") + 1, "「本地音乐」紧跟「音源」：" + heads.join(","));
+  // 「音源」后面跟着它的「订阅」小节，再才是「本地音乐」
+  check(heads.indexOf("订阅") === heads.indexOf("音源") + 1 && heads.indexOf("本地音乐") === heads.indexOf("订阅") + 1, "「本地音乐」紧跟「音源」「订阅」：" + heads.join(","));
   check(/还没有添加文件夹/.test(await section().innerText()), "没有文件夹时应提示");
   await section().getByRole("button", { name: "添加文件夹" }).click();
   const box = section().getByRole("textbox", { name: "文件夹路径" });

@@ -576,7 +576,7 @@ func (r *Result) skip(name, msg string) {
 // isHTTPS is true for an https address with a host and no user name in it.
 func isHTTPS(raw string) bool {
 	u, err := url.Parse(raw)
-	return err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil
+	return err == nil && plugin.LinkAllowed(u)
 }
 
 func extOf(name string) string {

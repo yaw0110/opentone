@@ -39,7 +39,7 @@ updated: 2026-12-18（O1d：首次启动引导、随包 Jamendo、审批默认 a
 | [api-conventions.md](platform/api-conventions.md) | HTTP API 约定：鉴权、CORS、错误码、流式（SSE / ndjson）、契约快照 |
 | [data-store.md](platform/data-store.md) | SQLite 表、迁移规则、软删与级联、`*_by`、kv 状态、守卫测试 |
 | [providers.md](platform/providers.md) | 音源层：Provider 接口与注册表、歌曲形状、播放策略、换源打分、歌词回退、排序 `rank` |
-| [plugins.md](platform/plugins.md) | 音源插件：goja 沙箱、宿主接口 `ot.*`、超时与卡死的 VM、适配层、本机 / 内网防护（netguard）、安装与管理、设置项、给 AI 的插件工具 |
+| [plugins.md](platform/plugins.md) | 音源插件：goja 沙箱、宿主接口 `ot.*`、超时与卡死的 VM、适配层、本机 / 内网防护（netguard）、安装与管理、设置项、给 AI 的插件工具、订阅（运行时载入、不落盘、新网站要重新确认） |
 | [media.md](platform/media.md) | 播放流、试听缓存、转码（ffmpeg） |
 | [logging-security.md](platform/logging-security.md) | 日志落盘与脱敏、令牌、外部 agent 受限凭证、本机监听 |
 | [build-release.md](platform/build-release.md) | 构建与发版：Tauri 打包、Android、校验与发布 |
@@ -67,6 +67,7 @@ updated: 2026-12-18（O1d：首次启动引导、随包 Jamendo、审批默认 a
 |---|---|
 | 搜索结果的排序 / 合并 | business/search.md、platform/providers.md |
 | 音源插件（运行时、宿主接口、安装） | platform/plugins.md、`docs/PLUGIN-SPEC.md` |
+| 订阅一个插件清单（每次启动重新取、只放内存） | platform/plugins.md「订阅」 |
 | 导入配置文件 / 一段文本（插件清单、zip、.env、LiteLLM）或随包 Jamendo | platform/setup-import.md（含界面：导入控件与确认框）、platform/plugins.md、`docs/PLUGIN-SPEC.md` |
 | 首次启动引导（出现条件、内容、重开） | business/startup.md、`app/src/stores/welcome.ts`、`app/src/ui/WelcomeGuide.vue`、platform/phone-shell.md |
 | 审批默认值 / 界面模式自动切换 | agent/turn-lifecycle.md、agent/design-decisions.md、business/settings-data.md |

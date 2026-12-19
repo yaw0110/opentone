@@ -10,6 +10,7 @@ import { useSidecarStore } from "../stores/sidecar";
 import { useWelcomeStore } from "../stores/welcome";
 import Icon from "../ui/Icon.vue";
 import SetupGuide from "../components/agent/SetupGuide.vue";
+import FeedSection from "../components/settings/FeedSection.vue";
 import PluginSection from "../components/settings/PluginSection.vue";
 import LocalSection from "../components/settings/LocalSection.vue";
 import { desktopDownloadTools } from "../platform";
@@ -367,6 +368,7 @@ async function pickDownloadDir() {
     </section>
 
     <PluginSection />
+    <FeedSection />
     <LocalSection />
 
     <section class="card block">

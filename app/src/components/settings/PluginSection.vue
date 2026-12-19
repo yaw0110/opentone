@@ -10,7 +10,7 @@ import Icon from "../../ui/Icon.vue";
 import SetupImportControl, { IMPORT_ACCEPT } from "../../ui/SetupImportControl.vue";
 import { askConfirm } from "../../ui/confirmBar";
 import type { SetupSummary } from "../../ui/setupImport";
-import { capLabels, originLabel, shortSha, versionOlder } from "../../utils/pluginView";
+import { capLabels, isFeedPlugin, originLabel, shortSha, versionOlder } from "../../utils/pluginView";
 import PluginSettingsDialog from "./PluginSettingsDialog.vue";
 
 /*
@@ -219,12 +219,13 @@ function when(ms: number) {
     </p>
 
     <ul v-if="plugins.list.length" class="plugin-list" aria-label="已安装的音源">
-      <li v-for="p in plugins.list" :key="p.id" :class="{ off: !p.enabled }">
+      <li v-for="p in plugins.list" :key="p.id" :class="{ off: !p.enabled && !isFeedPlugin(p) }" data-testid="plugin-row" :data-origin="p.origin">
         <div class="row">
           <div class="main">
             <div class="title">
               <strong class="ellipsis">{{ p.name }}</strong>
               <span class="tag num">{{ p.version }}</span>
+              <span v-if="isFeedPlugin(p)" class="tag accent" data-testid="plugin-feed-tag" title="来自订阅：只放在内存里，取消订阅才会移除">订阅</span>
               <span v-if="p.error" class="tag danger">加载失败</span>
               <span v-else-if="p.enabled && !p.running" class="tag warn">未运行</span>
               <span v-if="p.settings.some((s) => s.type === 'password' && !s.set)" class="tag">待填写</span>
@@ -235,7 +236,7 @@ function when(ms: number) {
             </div>
             <p v-if="p.error" class="faint error-line">{{ p.error }}</p>
           </div>
-          <label class="check">
+          <label v-if="!isFeedPlugin(p)" class="check">
             <input type="checkbox" class="switch" :checked="p.enabled" :aria-label="`启用 ${p.name}`" @change="toggle(p)" />
             <span class="on-label">启用</span>
           </label>
@@ -271,7 +272,7 @@ function when(ms: number) {
           <button v-if="menuPlugin.settings.length" type="button" class="menu-item" role="menuitem" @click="openSettings(menuPlugin)"><Icon name="settings" :size="16" />设置</button>
           <button type="button" class="menu-item" role="menuitem" @click="details(menuPlugin)"><Icon name="eye" :size="16" />{{ expanded === menuPlugin.id ? "收起详情" : "详情" }}</button>
           <button type="button" class="menu-item" role="menuitem" @click="reload(menuPlugin)"><Icon name="retry" :size="16" />重新加载</button>
-          <button type="button" class="menu-item danger" role="menuitem" @click="remove(menuPlugin)"><Icon name="trash" :size="16" />卸载</button>
+          <button v-if="!isFeedPlugin(menuPlugin)" type="button" class="menu-item danger" role="menuitem" @click="remove(menuPlugin)"><Icon name="trash" :size="16" />卸载</button>
         </template>
       </div>
     </Teleport>

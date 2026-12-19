@@ -13,6 +13,10 @@ import (
 	"github.com/yaw0110/opentone/sidecar/internal/version"
 )
 
+// testFetchClient is set by tests that need the link fetcher before New returns (the subscriptions are
+// loaded inside New); nil in production: the guarded, https-only client.
+var testFetchClient *http.Client
+
 // newPlugins opens plugin-settings.json next to config.toml and loads the installed 音源插件
 // (<dbDir>/plugins/<id>.js) into the registry (docs/wiki/platform/plugins.md).
 func (s *Server) newPlugins(cfgPath, dbDir string) {
@@ -27,11 +31,17 @@ func (s *Server) newPlugins(cfgPath, dbDir string) {
 	s.plugins = plugin.NewManager(plugin.ManagerOptions{
 		Dir: filepath.Join(dbDir, "plugins"), DB: s.db, Registry: s.providers, Settings: settings,
 		Platform: platform, AppVersion: version.App,
-		OnInstalled: s.enableNewPlatform,
+		OnInstalled: s.enableNewPlatform, Fetch: testFetchClient,
 	})
 	if err := s.plugins.LoadAll(); err != nil {
 		log.Printf("plugins: %v", err)
 	}
+	// subscriptions: the addresses are a secret, so they have their own 0600 file (not config.toml)
+	s.feedFile, err = plugin.OpenFeedFile(filepath.Join(filepath.Dir(cfgPath), "plugin-feeds.json"))
+	if err != nil {
+		log.Printf("plugin feeds: %v (starting empty)", err)
+	}
+	s.startFeeds()
 }
 
 // enableNewPlatform puts a newly installed plugin into the enabled platforms (装好默认启用).

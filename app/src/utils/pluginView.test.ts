@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { capLabels, hostRows, installTitle, installVerb, originLabel, requester, settingsLine, shortSha, versionOlder } from "./pluginView";
+import { capLabels, feedHostRows, feedPluginStatus, feedStateLine, feedTitle, hostRows, installTitle, installVerb, isFeedPlugin, originLabel, requester, settingsLine, shortSha, versionOlder } from "./pluginView";
 
 describe("plugin view words", () => {
   it("names capabilities in a fixed order", () => {
@@ -44,5 +44,41 @@ describe("plugin view words", () => {
   it("lists settings and shortens the hash", () => {
     expect(settingsLine([{ key: "c", label: "Cookie", type: "password" }, { key: "r", label: "地区", type: "select", options: ["cn"] }])).toBe("Cookie（凭证）、地区");
     expect(shortSha("0123456789abcdef")).toBe("0123456789ab");
+  });
+});
+
+describe("subscription words", () => {
+  it("titles the confirmation by host, and a re-confirmation says so", () => {
+    expect(feedTitle("feeds.example", false)).toBe("订阅 feeds.example");
+    expect(feedTitle("feeds.example", true)).toBe("重新确认订阅 feeds.example");
+  });
+
+  it("marks the new sites of a subscription's plugin", () => {
+    expect(feedHostRows(["a.example", "b.example"], ["b.example"])).toEqual([
+      { host: "a.example", isNew: false },
+      { host: "b.example", isNew: true },
+    ]);
+  });
+
+  it("says what state a subscription is in", () => {
+    const p = (status: "loaded" | "error") => ({ status, hosts: [] });
+    expect(feedStateLine({ state: "loading", plugins: [] })).toBe("正在获取…");
+    expect(feedStateLine({ state: "ok", plugins: [p("loaded"), p("loaded"), p("error")] })).toBe("已载入 2 个音源");
+    const e = feedStateLine({ state: "error", error: "连不上", attempt: 3, plugins: [] });
+    expect(e).toContain("连不上");
+    expect(e).toContain("第 3 次");
+    expect(e).toContain("会自动重试");
+    expect(e).toContain("刷新");
+    expect(feedStateLine({ state: "error", plugins: [] })).toContain("获取失败");
+  });
+
+  it("names each plugin's status and which plugins have no switch", () => {
+    expect(feedPluginStatus({ status: "loaded" })).toBe("已载入");
+    expect(feedPluginStatus({ status: "needs_approval" })).toBe("待确认");
+    expect(feedPluginStatus({ status: "conflict" })).toContain("同名冲突");
+    expect(feedPluginStatus({ status: "error" })).toBe("出错");
+    expect(isFeedPlugin({ origin: "feed", feed: "f1" })).toBe(true);
+    expect(isFeedPlugin({ origin: "url" })).toBe(false);
+    expect(originLabel("feed")).toContain("订阅");
   });
 });

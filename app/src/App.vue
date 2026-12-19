@@ -10,6 +10,7 @@ import VersionPicker from "./ui/VersionPicker.vue";
 import BrandMark from "./components/BrandMark.vue";
 import ConfirmBar from "./ui/ConfirmBar.vue";
 import PresentCard from "./components/PresentCard.vue";
+import FeedSubscribeDialog from "./ui/FeedSubscribeDialog.vue";
 import PluginInstallDialog from "./ui/PluginInstallDialog.vue";
 import SetupImportDialog from "./ui/SetupImportDialog.vue";
 import WelcomeGuide from "./ui/WelcomeGuide.vue";
@@ -167,6 +168,7 @@ const menuDot = computed(() => downloads.active > 0 || sourceMap.remaining > 0);
     <ConfirmBar />
     <WelcomeGuide />
     <PluginInstallDialog />
+    <FeedSubscribeDialog />
     <SetupImportDialog />
     <MCPSetupDialog />
     <ToastStack class="toasts" />

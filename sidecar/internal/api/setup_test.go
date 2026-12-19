@@ -335,11 +335,10 @@ func manyModels(n int) map[string]string {
 func TestSetupInspectLink(t *testing.T) {
 	e := newSetupEnv(t)
 	allowLoopback(t)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(setupPluginSrc("linked"))) }))
-	t.Cleanup(srv.Close)
 	// the fetch rules are the plugin link's: https only, so an http link is refused before anything
-	// is downloaded (the https path is covered by internal/plugin's own tests)
-	code, _, raw := e.do(t, "POST", "/api/setup/inspect", map[string]any{"url": srv.URL + "/a.js"})
+	// is downloaded (the https path is covered by internal/plugin's own tests). Plain http to this
+	// machine is accepted only under the test flag (plugin.LinkAllowed), never to another host.
+	code, _, raw := e.do(t, "POST", "/api/setup/inspect", map[string]any{"url": "http://plugins.example.com/a.js"})
 	if code != 400 || !strings.Contains(raw, "https") {
 		t.Fatalf("http link: %d %s", code, raw)
 	}

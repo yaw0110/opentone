@@ -107,7 +107,7 @@ await T("P02", "从文件导入：确认框写明名称、版本、设置项与�
   // a link must be https
   await section().getByRole("button", { name: "添加音源" }).click();
   await p.getByRole("menuitem", { name: "从链接" }).click();
-  await section().getByRole("textbox", { name: "配置文件的链接" }).fill(`http://127.0.0.1:${FAKE_PORT}/x.js`);
+  await section().getByRole("textbox", { name: "配置文件的链接" }).fill("http://plugins.example.com/x.js"); // 非本机的 http：无论回环开关都被拒（回环 http 只在测试开关下放行，订阅套件靠它）
   await section().getByRole("button", { name: "识别" }).click();
   await sleep(800);
   check(/https/.test(await section().locator('[role="alert"]').innerText().catch(() => "")), "http 链接应被拒绝并提示 https");

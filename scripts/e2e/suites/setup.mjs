@@ -436,7 +436,7 @@ await T("S09", "从链接：http 被拒；https 但取不到时说得出原因�
   }
   const box2 = linkBox();
   // http 先被拒（只收 https）：错误出现在控件里
-  await box2.fill("http://127.0.0.1:1/x.js");
+  await box2.fill("http://plugins.example.com/x.js"); // 非本机的 http：无论回环开关都被拒
   await section().getByRole("button", { name: "识别" }).click();
   const alert = section().locator(".import [role=alert]");
   try {

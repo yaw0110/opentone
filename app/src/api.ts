@@ -342,6 +342,8 @@ export interface PluginInfo {
   error?: string;
   origin: string;
   sourceUrl?: string;
+  /** 订阅 id, set when origin is "feed": the plugin lives in memory only and cannot be switched off or uninstalled. */
+  feed?: string;
   sha256: string;
   installedAt: number;
   updatedAt: number;
@@ -368,7 +370,7 @@ export interface PluginPreview {
   settings: PluginSettingDecl[];
   sha256: string;
   size: number;
-  origin: "file" | "url" | "text" | "builtin";
+  origin: "file" | "url" | "text" | "builtin" | "feed";
   sourceUrl?: string;
   kind: PluginInstallKind;
   oldVersion?: string;
@@ -413,6 +415,66 @@ export function getPluginSettings(id: string) {
 /** null keeps a value, "" clears it. */
 export function putPluginSettings(id: string, values: Record<string, string | null>) {
   return put<{ settings: PluginSettingView[] }>(`/api/plugins/${encodeURIComponent(id)}/settings`, { values });
+}
+
+// ---- 订阅音源 (GET/POST /api/feeds*; docs/wiki/platform/plugins.md「订阅」) ----
+// The subscription address is a secret: no response carries it, only its host.
+
+export type FeedPluginStatus = "loaded" | "needs_approval" | "conflict" | "error";
+
+export interface FeedPluginResult {
+  id?: string;
+  name?: string;
+  version?: string;
+  hosts: string[];
+  status: FeedPluginStatus;
+  message?: string;
+}
+
+export interface FeedStatus {
+  id: string;
+  host: string;
+  state: "loading" | "ok" | "error";
+  error?: string;
+  /** Some plugin waits for the user's confirmation (a site it never had approval for). */
+  attention: boolean;
+  plugins: FeedPluginResult[];
+  loadedAt?: number;
+  attempt?: number;
+}
+
+/** What the subscribe confirmation shows (POST /api/feeds/inspect). */
+export interface FeedInspect {
+  stageId: string;
+  id: string;
+  host: string;
+  /** Already subscribed: this is a re-confirmation. */
+  existing: boolean;
+  plugins: PluginPreview[];
+  /** Entries that will not load: unreadable or a name another source already has. */
+  skipped: FeedPluginResult[];
+  expiresAt: number;
+}
+
+export function listFeeds() {
+  return get<{ feeds: FeedStatus[] }>("/api/feeds");
+}
+
+/** {url} for a new address, {id} to look again at one already subscribed. */
+export function inspectFeed(input: { url: string } | { id: string }) {
+  return post<FeedInspect>("/api/feeds/inspect", input);
+}
+
+export function addFeed(stageId: string) {
+  return post<FeedStatus>("/api/feeds", { stageId });
+}
+
+export function refreshFeed(id: string) {
+  return post<{ ok: boolean }>(`/api/feeds/${encodeURIComponent(id)}/refresh`);
+}
+
+export function removeFeed(id: string) {
+  return del<{ ok: boolean }>(`/api/feeds/${encodeURIComponent(id)}`);
 }
 
 /**
