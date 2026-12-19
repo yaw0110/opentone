@@ -41,6 +41,9 @@ func (s *Server) newPlugins(cfgPath, dbDir string) {
 	if err != nil {
 		log.Printf("plugin feeds: %v (starting empty)", err)
 	}
+	if s.seed {
+		s.seedDefaults()
+	}
 	s.startFeeds()
 }
 

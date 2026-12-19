@@ -356,3 +356,10 @@
 - **不合理** 服务商只有几十个、模型只有几百个，但名字、地址与环境变量名都是公开的、会变的；写死在代码里就每加一个服务商改一次代码，也回答不了「这个模型支持工具调用吗、上下文多大」。
 - **改成**（2026-12-16，O1a）构建时从 models.dev 的 `api.json` 生成一份裁剪快照（`scripts/gen-model-catalog.py` → `sidecar/internal/agent/catalog/catalog.json`，`go:embed`，≤ 1 MB，MIT，署名进 `README.md`），内容是 OpenAI 兼容的服务商与它们的模型：`id` / `name` / `api` / `env` / `doc`，模型的 `id` / `name` / `tool_call` / `limit.context`；models.dev 里没有 `api` 的一方服务商由脚本里的小表补地址，另加 Ollama 与 LM Studio 两个本机条目。上下文窗口的查表顺序改为：用户设置 → 目录里该服务商该模型的 `limit.context` → 按模型名的旧表（保留作兜底）→ 兜底 131072。设置导入用它按环境变量名反查服务商与地址（`docs/wiki/platform/setup-import.md`）。
 - **影响** 已知模型（如 DeepSeek）的上下文窗口按目录取值，可能比旧的写死表更准；表单与导入多了一个数据来源，但都不联网、不含任何 Key。`sidecar/internal/agent/compact.go:ContextWindow` 的签名不变，所有调用点不变。
+
+### R-54 随包音源从「从不自动安装」改为「首次启动自动安装」
+
+- **原来** 随安装包附带的 Jamendo（`plugin.Builtins()`，`origin` 为 `builtin`）只有用户在设置或首次启动引导里点「装上 Jamendo」才会装；全新安装打开后一个音源都没有，搜索、榜单、歌单广场先看到空状态。
+- **不合理** 用户 2026-12-19 定了「开箱即用」：主程序不内置商业平台，但随包的这个 CC 音乐音源应当第一次打开就能搜、能播，而不是要用户先做一步配置。也不能每次启动都补装——用户卸载是明确的决定。
+- **改成**（2026-12-19，O1f）sidecar 打开数据库后、监听前跑一次 `sidecar/internal/api/seed.go:Server.seedDefaults`：只有 `plugins` 表从来没有过任何行（`sidecar/internal/store/plugins.go:DB.PluginRowsEver`，卸载后的行也算）且没有任何订阅的库，才用与导入相同的 inspect → install 装上 `plugin.Builtins()`（记 `system`、`origin` `builtin`、默认启用）；其它情况只写 kv 标记 `defaults_seeded`，写过不再清，卸载后不会装回。安装失败不写标记，下次启动再试。应用默认开启（`boot.Start`），Go 测试直接 `api.New` 时默认关闭，e2e 与 `scripts/mcp-replay.sh` 用隐藏参数 `--no-default-sources` 关闭（`welcome` 套件除外）。首次启动引导的出现条件不再把 `builtin` 插件算成用户自己的配置，引导照旧出现。
+- **影响** 全新数据目录第一次启动后 `/api/plugins` 与 `/api/platforms` 就有启用的 Jamendo，卸载后重启不再出现。没有数据库迁移；老库（有过插件或订阅）不会被补装。文档与引导文案同步改写；`CLAUDE.md` 硬规则里「不自动安装」一句随之更新。

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const srv = vi.hoisted(() => ({
   state: new Map<string, unknown>(),
-  plugins: 0,
+  plugins: [] as { origin?: string }[],
   folders: 0,
   services: 0,
   fail: false,
@@ -19,7 +19,7 @@ vi.mock("../api", async (orig) => ({
   }),
   listPlugins: vi.fn(async () => {
     if (srv.fail) throw new Error("sidecar down");
-    return { plugins: Array.from({ length: srv.plugins }, () => ({})), builtin: [] };
+    return { plugins: srv.plugins, builtin: [] };
   }),
   localStatus: vi.fn(async () => {
     if (srv.fail) throw new Error("sidecar down");
@@ -31,7 +31,16 @@ vi.mock("../api", async (orig) => ({
   }),
 }));
 
-import { welcomeNeeded } from "./welcome";
+import { ownPlugins, welcomeNeeded } from "./welcome";
+
+describe("ownPlugins", () => {
+  it("counts the user's plugins, not the bundled source", () => {
+    expect(ownPlugins([])).toBe(0);
+    expect(ownPlugins([{ origin: "builtin" }])).toBe(0);
+    expect(ownPlugins([{ origin: "builtin" }, { origin: "file" }])).toBe(1);
+    expect(ownPlugins([{ origin: "builtin" }, {}, { origin: "feed" }])).toBe(2);
+  });
+});
 
 describe("who sees the guide", () => {
   it("needs all three empty and welcome_done unset", () => {
@@ -47,7 +56,7 @@ describe("welcome store", () => {
   beforeEach(() => {
     srv.state.clear();
     srv.writes = [];
-    srv.plugins = 0;
+    srv.plugins = [];
     srv.folders = 0;
     srv.services = 0;
     srv.fail = false;
@@ -63,6 +72,14 @@ describe("welcome store", () => {
     expect(w.checked).toBe(true);
   });
 
+  it("still opens when only the bundled Jamendo is installed", async () => {
+    srv.plugins = [{ origin: "builtin" }];
+    const { useWelcomeStore } = await import("./welcome");
+    const w = useWelcomeStore();
+    await w.check();
+    expect(w.open).toBe(true);
+  });
+
   it("stays away for someone who has anything configured or already saw it", async () => {
     const { useWelcomeStore } = await import("./welcome");
     srv.state.set("welcome_done", true);
@@ -70,7 +87,7 @@ describe("welcome store", () => {
     expect(useWelcomeStore().open).toBe(false);
 
     srv.state.clear();
-    srv.plugins = 1;
+    srv.plugins = [{ origin: "builtin" }, { origin: "file" }];
     setActivePinia(createPinia());
     await useWelcomeStore().check();
     expect(useWelcomeStore().open).toBe(false);

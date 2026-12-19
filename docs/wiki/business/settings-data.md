@@ -55,6 +55,7 @@ updated: 2026-12-19（O1e：一键接入的 Claude Desktop / Cursor 配置文件
 | 过滤规则、关键词与歌曲黑名单 | 表 `filter_rules`、`blacklist_keywords`、`blacklist_songs` | 立即（见 [filter-rules.md](filter-rules.md)） |
 | 界面模式（App / Agent） | kv `ui_mode` | 立即；没记录时默认 App，但若用户从没手动选过、又通过首次启动引导或导入配好了模型，则自动进入 Agent 并写入 `ui_mode`（`useUiStore().adoptAgentMode()`）；用户手动选过（写过的 `ui_mode`）就不再自动改 |
 | 首次启动引导是否已关闭 | kv `welcome_done` | 首次启动时读；「跳过」或「进入」写 `true`。设置 →「后台服务 → 重新打开首次启动引导」只重开，不改这个值 |
+| 首启默认音源是否处理过 | kv `defaults_seeded` | 第一次启动时装随包的 Jamendo 后写（值记时间与装了哪些）；写过不再清，卸载后也不会装回。只在 `plugins` 表从没有过行、也没有订阅时才装（`sidecar/internal/api/seed.go`） |
 | 最后打开的助手会话 | kv `agent_last_session` | 整页刷新后自动打开 |
 | 音乐区是否展开与宽度（300–640px） | kv `agent_workspace` | 立即 |
 | 播放队列、模式 / 音量 | kv `player`、`player-prefs` | 改动后 0.4 秒防抖写入（见 [queue.md](queue.md)） |

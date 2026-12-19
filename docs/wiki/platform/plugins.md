@@ -41,7 +41,7 @@ updated: 2026-12-19（订阅音源：运行时载入、不落盘）
 
 规格（接口与用户的决定）在 `docs/PLUGIN-SPEC.md`，给插件作者的开发指南在 `docs/PLUGIN-API.md`，示例插件 `hello.js` 在 `docs/plugin-examples/`；`jamendo-cc.js` 只留一份，在 `sidecar/internal/plugin/examples/`，用 `go:embed` 编进 sidecar（`sidecar/internal/plugin/builtin.go`），`sidecar/internal/plugin/examples_test.go` 保证它们一直能加载、能用；这页讲**实现**：插件怎么跑、哪些限制在哪段代码里、改它要注意什么。
 
-一个音源插件是一个带 `// ==OpenTonePlugin==` 注释头的 JS 文件，`module.exports` 导出 `search`、`url`、`lyrics`、榜单与歌单等函数。sidecar 用 goja（纯 Go 的 JS 引擎，固定在 `sidecar/go.mod` 的 `github.com/dop251/goja` 提交 516d13cfa287）加载它，包成 `sidecar/internal/plugin/adapter.go:Provider`，实现 `provider.Provider`。主程序不自带商业平台（P3），音源都是插件；唯一的随包插件是 Jamendo（CC 授权音乐，`builtin.go` 里 `go:embed examples/jamendo-cc.js`，`Builtins()` 只返回这一个），**不自动安装**，用户点「装上 Jamendo」时按导入流程安装，`origin` 记为 `builtin`。插件歌曲进入上层后走同一套排序、换源、映射、`song_ref`、下载。
+一个音源插件是一个带 `// ==OpenTonePlugin==` 注释头的 JS 文件，`module.exports` 导出 `search`、`url`、`lyrics`、榜单与歌单等函数。sidecar 用 goja（纯 Go 的 JS 引擎，固定在 `sidecar/go.mod` 的 `github.com/dop251/goja` 提交 516d13cfa287）加载它，包成 `sidecar/internal/plugin/adapter.go:Provider`，实现 `provider.Provider`。主程序不自带商业平台（P3），音源都是插件；唯一的随包插件是 Jamendo（CC 授权音乐，`builtin.go` 里 `go:embed examples/jamendo-cc.js`，`Builtins()` 只返回这一个），**首次启动自动安装并启用，只做一次**（`sidecar/internal/api/seed.go`；卸载后不会装回），用户手动装或更新时仍按导入流程安装，`origin` 记为 `builtin`。插件歌曲进入上层后走同一套排序、换源、映射、`song_ref`、下载。
 
 ## 规则
 

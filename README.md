@@ -35,7 +35,7 @@
 ## 它是什么
 
 - **一个会用工具的音乐 agent。** 你说「帮我找几首适合夜跑的电子音乐」，它自己去搜、筛、比较，把结果整理成一张可以播放 / 存歌单 / 下载的清单；你说「存成歌单」，它先问你，再去做，做完还能撤销。
-- **不附带任何商业音乐平台。** 在线音源是 **JS 插件**（一个插件就是一个 `.js` 文件，跑在沙箱里），可以自己导入或让别人给你；安装包另带一个 Jamendo（CC 授权音乐）音源，**不会自动安装**，装上即可用，也可以换成自己申请的 `client_id`。唯一内置的音源是你电脑上的**本地音乐**文件夹。
+- **不附带任何商业音乐平台。** 在线音源是 **JS 插件**（一个插件就是一个 `.js` 文件，跑在沙箱里），可以自己导入或让别人给你；安装包另带一个 Jamendo（CC 授权音乐）音源，首次启动时自动安装并启用（只做一次，卸载后不会装回），也可以换成自己申请的 `client_id`。唯一内置的音源是你电脑上的**本地音乐**文件夹。
 - **本地优先。** 歌单、播放队列、下载、会话、设置都在本机（SQLite）；服务只监听 `127.0.0.1`；没有账号、没有云同步、没有遥测、没有自动更新检查。
 - **规则在后端。** 「哪首歌、哪个版本、排第几」由本机的 Go 服务统一决定（搜索排序、去重合并、换源），所以界面、手机和 agent 看到的结果一致。
 - **免费、开源。** GPL-3.0，没有授权、激活与付费。
@@ -202,11 +202,11 @@ module.exports = {
 
 **批量导入的注意事项**：插件清单里的 `integrity`（可选，`sha256-<base64>`，与网页子资源完整性同一个写法）给了就必须相符，否则那一项不导入；zip 里的 `.env` 或 YAML 如果你填了 Key，就等于把 Key 给了拿到这个文件的人——分享前把它去掉。导入只做一次安装，**不会**替你检查或拉取插件的新版本；插件头里的 `@updateURL` / `@downloadURL` 只是记下来。
 
-**本仓库不附带任何商业音乐平台的插件，唯一的例外是随安装包附带的 Jamendo（CC 授权音乐）示例（不自动安装，公开一个可被限流的公用 `client_id`，可换成自己的）；OpenTone 也不提供、不审核、不推荐任何第三方插件。** 插件是第三方代码，请只安装你信任的、并且你有权使用其访问的接口与内容的插件。请遵守所在地法律与各平台的服务条款；不要用于破解、绕过或削弱任何平台的登录、付费、地区、版权或其它访问限制。
+**本仓库不附带任何商业音乐平台的插件，唯一的例外是随安装包附带的 Jamendo（CC 授权音乐）示例（首次启动自动安装并启用，只做一次，卸载后不会装回；公开一个可被限流的公用 `client_id`，可换成自己的）；OpenTone 也不提供、不审核、不推荐任何第三方插件。** 插件是第三方代码，请只安装你信任的、并且你有权使用其访问的接口与内容的插件。请遵守所在地法律与各平台的服务条款；不要用于破解、绕过或削弱任何平台的登录、付费、地区、版权或其它访问限制。
 
 ## 常见问题
 
-**搜不到歌 / 一个音源都没有？** OpenTone 不自带平台，要先导入音源插件或添加本地音乐文件夹（见上）。agent 也一样：它只能在你启用的音源里找。
+**搜不到歌 / 一个音源都没有？** OpenTone 只随包自带 Jamendo（CC 音乐，首次启动自动装上）；卸掉它之后要先导入音源插件或添加本地音乐文件夹（见上）。agent 也一样：它只能在你启用的音源里找。
 
 **agent 说「做不到」或乱挑？** 它的能力取决于你的模型和你启用的音源。换一个更强的模型，或者多装几个音源试试；每一步用了什么工具、返回了什么，都能在对话里展开看。
 
@@ -299,7 +299,7 @@ agent 的设计（工具注册表、审批与来源关卡、会话与续接、�
 **OpenTone** is a local-first, open-source music player for macOS (Apple silicon) and Android with a built-in **music agent**: tell it "find me some steady electronic tracks for a night run" and it searches your sources, compares results, presents a card of picks, and — after you approve — builds the playlist (with undo).
 
 - **Agent that actually does things.** 33 tools shared with MCP and the CLI; three approval levels (read-only / ask each time / auto), and deleting playlists, bulk downloads and plugin installs always ask; interjecting mid-turn, auto-retry, context compaction with prefix-cache hit rate shown in the title bar. Works with any OpenAI-compatible model service.
-- **No commercial music service shipped.** Online sources are **sandboxed JS plugins** (see [`docs/PLUGIN-API.md`](docs/PLUGIN-API.md)); the app also bundles one Jamendo (CC-licensed music) source that is never installed automatically. The only built-in source is your local music folders.
+- **No commercial music service shipped.** Online sources are **sandboxed JS plugins** (see [`docs/PLUGIN-API.md`](docs/PLUGIN-API.md)); the app also bundles one Jamendo (CC-licensed music) source, installed and enabled on the first start (once; uninstalling it does not bring it back). The only built-in source is your local music folders.
 - **Everything stays on your machine.** SQLite for playlists/queue/downloads/sessions, the backend listens on `127.0.0.1` only; no account, sync, telemetry or update check.
 - **Drive it from your own agent.** Claude Code, Codex, Cursor… can control the app through a local MCP server or CLI with restricted credentials.
 

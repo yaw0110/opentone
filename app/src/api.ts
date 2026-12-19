@@ -377,7 +377,7 @@ export interface PluginPreview {
   newHosts: string[];
 }
 
-/** A plugin carried in the app (R10): never installed until the user confirms it. */
+/** A plugin carried in the app (R10): installed on the first start; still an ordinary plugin. */
 export interface BuiltinPlugin {
   id: string;
   name: string;

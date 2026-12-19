@@ -24,7 +24,7 @@ updated: 2026-12-15
 
 ## 是什么 / 用户看到什么
 
-用户在设置「音源」里导入的每个插件就是一个音源（界面上也叫“平台”）；另有唯一的内置音源 `local`（本地音乐，用户加了文件夹才出现，见 [business/local-library.md](../business/local-library.md)），在「平台」一节勾选启用、拖动排序；搜索时谁先回来谁先显示，某个音源挂了只是它那一格出警示、别的照常。**OpenTone 自己不带任何在线音乐平台**，一个音源都没有时搜索、榜单、歌单广场显示「还没有音源 → 去导入音源」（`app/src/components/NoSources.vue`）。插件怎么写、怎么装、沙箱边界见 [plugins.md](plugins.md)；本页讲插件之上、与具体音源无关的那一层。
+用户在设置「音源」里导入的每个插件就是一个音源（界面上也叫“平台”）；另有唯一的内置音源 `local`（本地音乐，用户加了文件夹才出现，见 [business/local-library.md](../business/local-library.md)），在「平台」一节勾选启用、拖动排序；搜索时谁先回来谁先显示，某个音源挂了只是它那一格出警示、别的照常。**OpenTone 除首次启动随包装上的 Jamendo 外不带任何在线音乐平台**，一个音源都没有时搜索、榜单、歌单广场显示「还没有音源 → 去导入音源」（`app/src/components/NoSources.vue`）。插件怎么写、怎么装、沙箱边界见 [plugins.md](plugins.md)；本页讲插件之上、与具体音源无关的那一层。
 
 ## 规则
 

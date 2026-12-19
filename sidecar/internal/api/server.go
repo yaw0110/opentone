@@ -42,6 +42,10 @@ type Options struct {
 	// two fixed addresses. The sidecar's command line sets a testing-only base here
 	// (--agent-detect-ollama / --agent-detect-lmstudio); no route and no field can.
 	Detector *discover.Detector
+	// SeedDefaults installs the bundled source (Jamendo) the first time a database that never had a
+	// plugin is opened (seed.go). The app sets it; tests and the e2e leave it off
+	// (--no-default-sources), so they start from nothing and stay offline.
+	SeedDefaults bool
 }
 
 type Server struct {
@@ -76,6 +80,7 @@ type Server struct {
 	commands       map[string]*command // running window commands by commandKey (D-50)
 	mcpDL          mcpDownloadRate
 	embedded       bool // mobile / RootDir: MCP is unavailable and writes no runtime file
+	seed           bool // Options.SeedDefaults
 	publicURL      string
 	mcpLast        *mcpClientInfo
 	windowForTest  func(ctx context.Context, op string, args any) (json.RawMessage, error) // see dispatchToUI
@@ -164,6 +169,7 @@ func New(opts Options) (*Server, error) {
 		matchSem:     make(chan struct{}, 4),
 		setupStages:  setup.NewStageRegistry(),
 		detector:     opts.Detector,
+		seed:         opts.SeedDefaults,
 	}
 	// Plugins live next to the database (the config directory on desktop), not in the cache directory.
 	s.newLocal() // before the plugins: the local source comes first in the registry

@@ -81,6 +81,14 @@ func (s *DB) LivePlugin(id string) (*PluginRow, error) {
 	return &r, nil
 }
 
+// PluginRowsEver counts every row of plugins, uninstalled ones included: zero means this database
+// never had a 音源插件 (the first start seeds the bundled one only then).
+func (s *DB) PluginRowsEver() (int, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM plugins`).Scan(&n)
+	return n, err
+}
+
 // SavePlugin installs r.PluginID: the live row is updated in place (upgrade / reinstall /
 // downgrade keep installed_at, created_by and enabled), otherwise a new row is inserted enabled.
 func (s *DB) SavePlugin(r PluginRow, by string) (PluginRow, error) {

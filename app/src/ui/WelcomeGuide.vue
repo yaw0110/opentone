@@ -56,7 +56,8 @@ const jamendo = computed(() => plugins.list.find((p) => p.id === "jamendo-cc"));
 const bundled = computed(() => plugins.builtin.find((b) => b.id === "jamendo-cc"));
 /** The bundled one is newer than the installed one: offer an update instead of an install. */
 const jamendoOld = computed(() => !!jamendo.value && !!bundled.value && versionOlder(jamendo.value.version, bundled.value.version));
-const showJamendo = computed(() => !!bundled.value && (jamendoDone.value || !jamendo.value || jamendoOld.value));
+/** Installed and current: the first start put it there (or the user did, here or in the settings). */
+const jamendoReady = computed(() => !!jamendo.value && !jamendoOld.value);
 
 const home = computed(() => local.status.homeMusic ?? "");
 const homeAdded = computed(() => !!home.value && local.status.folders.includes(home.value));
@@ -147,7 +148,9 @@ watch(() => welcome.open, (on) => { if (on) void init(); }, { immediate: true })
           </header>
 
           <div class="w-body">
-            <p class="muted intro">OpenTone 不自带商业音乐平台和模型，需要你自己接上。</p>
+            <p class="muted intro">
+              {{ jamendoReady ? "OpenTone 自带 Jamendo 的 CC 音乐，现在就能搜索和播放。" : "" }}想听别的音源、本机的歌，或者用助手，在下面接上；每一项都可以以后再配。
+            </p>
 
             <section class="item" :class="{ done: importDone }">
               <div class="sec-head">
@@ -172,13 +175,15 @@ watch(() => welcome.open, (on) => { if (on) void init(); }, { immediate: true })
               <p v-if="localErr" class="tag danger err">{{ localErr }}</p>
             </section>
 
-            <section v-if="showJamendo" class="item" :class="{ done: jamendoDone }">
+            <section v-if="bundled" class="item" :class="{ done: jamendoReady }">
               <div class="sec-head">
                 <h3>在线音乐</h3>
                 <span v-if="jamendoDone" class="tag ok">已完成</span>
+                <span v-else-if="jamendoReady" class="tag ok">已自带</span>
               </div>
-              <p class="muted">Jamendo 是 CC 授权的音乐库，随 OpenTone 附带，不会自动安装。</p>
-              <button v-if="!jamendoDone" type="button" class="btn primary" :disabled="setup.busy" @click="installJamendo">
+              <p v-if="jamendoReady" class="muted">Jamendo（CC 授权的音乐库）已经装好并启用，不想要可以在 设置 → 音源 里停用或卸载。</p>
+              <p v-else class="muted">Jamendo 是 CC 授权的音乐库，随 OpenTone 附带。</p>
+              <button v-if="!jamendoReady" type="button" class="btn primary" :disabled="setup.busy" @click="installJamendo">
                 <Icon name="plus" :size="14" />{{ jamendoOld ? "更新 Jamendo" : "装上 Jamendo（CC 音乐）" }}
               </button>
               <p v-if="jamendoErr" class="tag danger err">{{ jamendoErr }}</p>

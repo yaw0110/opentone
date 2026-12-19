@@ -31,6 +31,9 @@ func main() {
 	// on another port). Behaviour only: no route, field or tool tells the app.
 	detectOllama := flag.String("agent-detect-ollama", "", "testing only")
 	detectLM := flag.String("agent-detect-lmstudio", "", "testing only")
+	// Hidden: a first start does not install the bundled source (Jamendo), so the e2e starts from
+	// nothing and stays offline.
+	noDefaults := flag.Bool("no-default-sources", false, "testing only")
 	flag.Parse()
 	if *allowLoopback {
 		netguard.SetAllowLoopback(true)
@@ -50,11 +53,12 @@ func main() {
 	api.WatchStdin()
 
 	ready, err := boot.Start(boot.Options{
-		Port:     *port,
-		Token:    *token,
-		Config:   *cfgPath,
-		DataDir:  *dataDir,
-		Detector: detector,
+		Port:             *port,
+		Token:            *token,
+		Config:           *cfgPath,
+		DataDir:          *dataDir,
+		Detector:         detector,
+		NoDefaultSources: *noDefaults,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "init: %v\n", err)

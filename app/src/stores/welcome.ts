@@ -2,7 +2,11 @@ import { defineStore } from "pinia";
 import { ref } from "vue";
 import { getAgentConfig, getState, listPlugins, localStatus, putState } from "../api";
 
-/** What decides whether the guide shows at all (R7): none of the three is configured, and it was never seen. */
+/**
+ * What decides whether the guide shows at all (R7): nothing of the user's own is configured, and it
+ * was never seen. `plugins` leaves out the source OpenTone carries itself (origin "builtin": Jamendo,
+ * installed by the first start) — having it is not a configuration the user made.
+ */
 export interface WelcomeWorld {
   welcomeDone: boolean;
   plugins: number;
@@ -12,6 +16,11 @@ export interface WelcomeWorld {
 
 export function welcomeNeeded(w: WelcomeWorld): boolean {
   return !w.welcomeDone && w.plugins === 0 && w.localFolders === 0 && w.services === 0;
+}
+
+/** The plugins the user brought in: everything but the bundled source. */
+export function ownPlugins(list: { origin?: string }[]): number {
+  return list.filter((p) => p.origin !== "builtin").length;
 }
 
 const DONE_KEY = "welcome_done";
@@ -33,7 +42,7 @@ export const useWelcomeStore = defineStore("welcome", () => {
       done.value = flag === true;
       open.value = welcomeNeeded({
         welcomeDone: done.value,
-        plugins: plugins.plugins?.length ?? 0,
+        plugins: ownPlugins(plugins.plugins ?? []),
         localFolders: local.folders?.length ?? 0,
         services: cfg.services?.length ?? 0,
       });

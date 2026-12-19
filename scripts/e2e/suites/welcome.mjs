@@ -1,7 +1,8 @@
 // 首次启动引导（O1d / R7 + R9 + R10）：出现条件与内容、引进来的 zip 一次配完并进入 Agent 模式、
-// 跳过后不再出现且设置里能重开、已有数据的环境不出现、本机音乐、随包 Jamendo（确认/取消/不弹设置框）、
+// 跳过后不再出现且设置里能重开、已有数据的环境不出现、本机音乐、随包 Jamendo（首启自带/手动装/取消/不弹设置框）、
 // 本机模型「使用」、外部客户端（隔离 HOME 里预置了别的条目）一键接入、手机视口。
-// 环境：S_SOURCES=0、S_MODEL=none、S_DETECT=1（假本机模型起在 FAKE_PORT，探测地址由 --agent-detect-ollama 指过去）。
+// 环境：S_SOURCES=0、S_MODEL=none、S_DETECT=1、S_SEED=1（只在这个套件让 sidecar 首启装 Jamendo）；
+// 假本机模型起在 FAKE_PORT，探测地址由 --agent-detect-ollama 指过去。不搜索、不开榜单，sidecar 不会访问 jamendo.com。
 // 不联网：假音源不声明 @hosts，音频与导入的模型都指向本机假服务器。
 import fs from "node:fs";
 import path from "node:path";
@@ -110,21 +111,30 @@ async function waitLocal(count) {
 await p.goto(URL0);
 await sleep(1800);
 
-await T("W00", "全新环境：没有音源、没有模型、没有本地文件夹 → 引导页出现，内容自上而下齐全", async ({ check, shot }) => {
+await T("W00", "全新环境：已自带 Jamendo，仍没有模型与本地文件夹 → 引导页出现，内容自上而下齐全", async ({ check, shot }) => {
   const g = guide();
   await g.waitFor({ timeout: 20000 });
   const list = await plugins();
-  check(list.length === 0, "环境从零开始：一个音源都没装（随包的 Jamendo 没自己装上）：" + list.length);
+  check(
+    list.length === 1 && list[0].id === "jamendo-cc" && list[0].origin === "builtin" && list[0].createdBy === "system" && list[0].enabled,
+    "全新环境：随包的 Jamendo 只有它、由 system 装上、来源 builtin、已启用：" + JSON.stringify(list.map((x) => [x.id, x.origin, x.createdBy, x.enabled])),
+  );
+  const platforms = await api("/api/platforms");
+  check(platforms.some((x) => x.id === "jamendo-cc"), "/api/platforms 含 jamendo-cc：" + JSON.stringify(platforms.map((x) => x.id)));
   const local = await api("/api/local");
   check(local.homeMusic === MUSIC && local.folders.length === 0, "有 ~/Music 可加、但没有本地文件夹：" + JSON.stringify(local));
   const t = await g.innerText();
-  check(/OpenTone 不自带商业音乐平台和模型/.test(t), "一句话说明：" + t.replace(/\n/g, " ").slice(0, 120));
+  check(/OpenTone 自带 Jamendo 的 CC 音乐/.test(t), "开头一句是新文案：" + t.replace(/\n/g, " ").slice(0, 140));
   check(/有别人给你的配置文件？选它，一次配完/.test(t), "导入配置的说明（最显眼的一项）");
   for (const name of ["选择文件", "粘贴文本", "从链接"]) {
     check(await g.getByRole("button", { name, exact: true }).isVisible(), `导入控件应有「${name}」`);
   }
   check(await g.getByRole("button", { name: /把 ~\/Music 加为本地音乐文件夹/ }).isVisible(), "有「把 ~/Music 加为本地音乐文件夹」");
-  check(await g.getByRole("button", { name: /装上 Jamendo/ }).isVisible(), "有「装上 Jamendo（CC 音乐）」");
+  const music = g.locator("section.item").filter({ has: p.getByRole("heading", { name: "在线音乐" }) });
+  const musicText = await music.innerText();
+  check(/已自带/.test(musicText), "在线音乐一项显示已自带：" + musicText.replace(/\n/g, " "));
+  check(/设置 → 音源/.test(musicText), "说明可以在设置里停用或卸载");
+  check((await g.getByRole("button", { name: /装上 Jamendo|更新 Jamendo/ }).count()) === 0, "已自带：没有「装上 Jamendo」按钮");
   check(/助手用你自己的模型服务/.test(t), "有模型一项（SetupGuide）");
   check(await g.getByText(/已经在用别的 AI 客户端/).isVisible().catch(() => false), "预置了 Claude Desktop 配置 → 外部客户端一项出现");
   check(await g.getByRole("button", { name: "跳过，以后在设置里配" }).isVisible(), "有跳过");
@@ -149,9 +159,21 @@ await T("W01", "本机模型：探到 Ollama 的 2 个模型 →「使用」一�
   await shot("local-model");
 });
 
-await T("W02", "Jamendo：取消则没装；再点确认 → 装好并启用、不弹设置框、这一项显示已完成（R10）", async ({ check, shot }) => {
+await T("W02", "Jamendo：卸掉自带的 → 引导里出现「装上 Jamendo」→ 取消不装 → 确认装上、启用、不弹设置框（R10）", async ({ check, shot }) => {
   const g = guide();
-  await g.getByRole("button", { name: "装上 Jamendo（CC 音乐）" }).click();
+  const sec = g.locator("section.item").filter({ has: p.getByRole("heading", { name: "在线音乐" }) });
+  check((await plugins()).some((x) => x.id === "jamendo-cc"), "自带的 Jamendo 先在（W00 已确认）");
+  const del = await api("/api/plugins/jamendo-cc", { method: "DELETE" });
+  check(del?.ok === true, "经接口卸掉 Jamendo：" + JSON.stringify(del));
+  // the guide reads the plugins store; refresh it the way the settings page does after an event
+  await p.evaluate(async () => {
+    const { usePluginsStore } = await import("/src/stores/plugins.ts");
+    await usePluginsStore().refresh();
+  });
+  await sleep(500);
+  check((await plugins()).length === 0, "卸掉后一个音源都没有");
+
+  await sec.getByRole("button", { name: "装上 Jamendo（CC 音乐）" }).click();
   let dlg = p.getByRole("dialog", { name: "导入 1 个音源" });
   await dlg.waitFor({ timeout: 15000 });
   check(/Jamendo/.test(await dlg.innerText()), "确认框里应有 Jamendo");
@@ -159,7 +181,7 @@ await T("W02", "Jamendo：取消则没装；再点确认 → 装好并启用、�
   await sleep(1200);
   check((await plugins()).length === 0, "取消确认后没有装");
 
-  await g.getByRole("button", { name: "装上 Jamendo（CC 音乐）" }).click();
+  await sec.getByRole("button", { name: "装上 Jamendo（CC 音乐）" }).click();
   dlg = p.getByRole("dialog", { name: "导入 1 个音源" });
   await dlg.waitFor({ timeout: 15000 });
   await dlg.getByRole("button", { name: /^导入所选（1）$/ }).click();
@@ -168,7 +190,7 @@ await T("W02", "Jamendo：取消则没装；再点确认 → 装好并启用、�
   check(list.length === 1 && list[0].id === "jamendo-cc" && list[0].enabled, "装好并启用：" + JSON.stringify(list.map((x) => [x.id, x.enabled])));
   check(list[0]?.origin === "builtin", "来源记为 builtin：" + list[0]?.origin);
   check((await p.getByRole("dialog", { name: /Jamendo.*的设置$/ }).count()) === 0, "装好后不弹设置框");
-  check(/已完成/.test(await g.innerText()), "这一项显示已完成");
+  check(/已完成/.test(await sec.innerText()), "这一项显示已完成：" + (await sec.innerText()).replace(/\n/g, " "));
   check((await g.getByRole("button", { name: /装上 Jamendo|更新 Jamendo/ }).count()) === 0, "已装且同版本：入口消失");
   await shot("jamendo");
 });
