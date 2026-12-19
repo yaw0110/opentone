@@ -9,6 +9,7 @@ import { useChatStore } from "./chat";
 import { DEFAULT_ID, useLibraryStore } from "./library";
 import { useLocalStore } from "./local";
 import { usePlayerStore } from "./player";
+import { useFeedsStore } from "./feeds";
 import { usePluginsStore } from "./plugins";
 import { usePresentStore } from "./present";
 import { toast } from "./toast";
@@ -456,7 +457,11 @@ export function startAgentChannel() {
   stopChannel?.();
   stopChannel = connectAgent((cmd) => runAgentOp(cmd.op, cmd.args, cmd.source, cmd.session, cmd.by), {
     // An install by the assistant, an external agent or another window: reload plugins and platforms.
-    plugins: () => void usePluginsStore().refresh().catch(() => {}),
+    // A subscription (action "feed") changing also changes the subscription list.
+    plugins: (d) => {
+      void usePluginsStore().refresh().catch(() => {});
+      if ((d as { action?: string } | null)?.action === "feed") void useFeedsStore().load().catch(() => {});
+    },
     // A scan of the 本地音乐 library finished.
     local: (st) => useLocalStore().scanned(st as LocalStatus),
   });

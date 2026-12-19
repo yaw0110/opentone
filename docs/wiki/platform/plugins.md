@@ -1,6 +1,6 @@
 ---
 title: 音源插件
-summary: 一个音源 = 一个 JS 文件，跑在 sidecar 内嵌的 goja 沙箱里，对上层就是一个 provider；运行时、宿主接口 ot.*、沙箱限制、适配层与本机/内网访问防护；随包的 Jamendo 音源只有一份源码，用 go:embed 编进 sidecar。
+summary: 一个音源 = 一个 JS 文件（可以安装，也可以订阅：订阅来的只放内存、每次启动重新取、退出即清），跑在 sidecar 内嵌的 goja 沙箱里，对上层就是一个 provider；运行时、宿主接口 ot.*、沙箱限制、适配层与本机/内网访问防护；随包的 Jamendo 音源只有一份源码，用 go:embed 编进 sidecar。
 code:
   - sidecar/internal/plugin/builtin.go
   - sidecar/internal/plugin/examples/jamendo-cc.js
@@ -13,6 +13,12 @@ code:
   - sidecar/internal/plugin/errors.go
   - sidecar/internal/plugin/manager.go
   - sidecar/internal/plugin/settings.go
+  - sidecar/internal/plugin/feeds.go
+  - sidecar/internal/api/feeds.go
+  - app/src/components/settings/FeedSection.vue
+  - app/src/ui/FeedSubscribeDialog.vue
+  - app/src/ui/feedSubscribe.ts
+  - app/src/stores/feeds.ts
   - sidecar/internal/store/plugins.go
   - sidecar/internal/api/plugins.go
   - sidecar/internal/api/tool_plugins.go
@@ -26,7 +32,7 @@ code:
   - sidecar/internal/provider/provider.go
   - sidecar/internal/provider/httpclient.go
 related: [platform/setup-import.md, platform/providers.md, platform/media.md, platform/logging-security.md, platform/data-store.md, agent/tools.md, business/settings-data.md]
-updated: 2026-12-18（O1d：随包 Jamendo，origin=builtin）
+updated: 2026-12-19（订阅音源：运行时载入、不落盘）
 ---
 
 # 音源插件
@@ -119,6 +125,41 @@ sequenceDiagram
 | 测试用回环放行 | `sidecar/cmd/opentone-sidecar/main.go` | 隐藏参数 `--plugin-allow-loopback` |
 
 
+## 订阅（运行时音源，不落盘）
+
+订阅 = 一个 https 地址（MusicFree 形状的 `plugins.json` 清单、zip 或单个插件文件），sidecar **每次启动都重新取**，里面的插件**只放内存**，退出就没；不写 `plugins/<id>.js`，不进 `plugins` 表，也没有「离线时用上次的」兜底（用户要求：不缓存）。适合「一份自己维护的插件清单，多台设备共用」。它不是安装：订阅的插件不能单独停用、卸载、重装，只能整个取消订阅。
+
+### 规则
+
+1. **地址是秘密**（知道地址的人都能取到插件）：记录在 `plugin-feeds.json`（与 `config.toml` 同目录，0600，`sidecar/internal/plugin/feeds.go:FeedFile`），不进 `config.toml`（设置导出会带它）、数据库、日志（`logsink.AddSecret`）；所有接口与 `Info` 只给订阅 id 与 host，错误文案里的地址换成 host（`sidecar/internal/api/feeds.go:scrub`）。订阅插件的 `Info.sourceUrl` 为空，`Info.feed` 是订阅 id。
+2. **同意模型**：添加订阅先 `POST /api/feeds/inspect`（取回、沙箱里逐个检查，什么都不载入），确认框列出每个插件与要访问的网站，`POST /api/feeds` 才记录并载入，**载入的就是确认框里那份字节**（不再取一次）。确认时记下每个插件**批准的 `@hosts`**（`FeedRecord.Approved`）。以后每次启动：id 不在批准集里、或 hosts 超出批准集 → **不载入**，状态 `needs_approval`，设置页提示「重新确认」（`inspect` 传 `{id}`，确认框标出新增的网站）；代码变了但 hosts 没变 → 静默载入。这样订阅方不能悄悄把带着用户 Cookie 的请求指向新网站；同网站内的恶意逻辑它挡不住，订阅就是持续信任订阅方。
+3. **只收插件**：订阅里的模型服务一律忽略（订阅不能推接口地址与 Key）。
+4. **载入**（`sidecar/internal/plugin/feeds.go:Manager.ReplaceFeed`）：每个插件在沙箱里加载（与检查同一个并发上限），换掉这个订阅之前提供的整批；上一次有、这一次没有（或这次未获批准）的被卸掉并清它的 `ot.store`。同 id 已是本地安装的插件、或被另一个订阅先占了 → `conflict`，不载入；订阅里重复的 id 只留先出现的。新出现的 id 按安装一样追加进 `config.toml` 的 `platforms`（`Server.enableNewPlatform`，持有 `cfgMu`）。
+5. **启动与重试**：`Server.startFeeds` 在 `New` 里为每个订阅起后台载入，不阻塞启动；失败按 0 / 10 秒 / 30 秒 / 2 分钟 / 5 分钟重试（`feedRetry`），之后只能手动「刷新」。载入前先清上一次运行里订阅插件留下的 `ot.store`（防上次没正常退出）。取消订阅时**先删记录、再停载入、再卸插件**；一个已在进行的载入完成后会核对记录还在不在，不在就把刚载入的撤掉（`sidecar/internal/api/feeds.go:Server.feedLoadOnce`），所以取消订阅后不会有插件被加回来。
+6. **退出即清**：`Manager.Close` 对订阅插件清 `ot.store`（kv 前缀 `plugin:<id>:`）并关 VM；磁盘上本来就没有它们。**用户填的设置项（`plugin-settings.json`）保留**——那是用户的，不是订阅方的；否则 JOOX 的 Cookie 每次启动都要重填。
+7. **保护**：对订阅插件，停用、卸载、同 id 手动安装 / 升级都返回 `ErrFeedPlugin`（`sidecar/internal/plugin/feeds.go`）；「重新加载」与设置项照常可用。
+8. **链接规则同安装**：https、有大小上限（zip ≤ 16 MB，单个插件 ≤ 1 MB）、10 秒、≤ 3 次跳转、不访问本机与内网（`Manager.FetchFile`）。**唯一例外**：隐藏测试参数 `--plugin-allow-loopback` 打开时，到本机的明文 http 也放行（`sidecar/internal/plugin/feeds.go:LinkAllowed`，导入识别器也用它），e2e 靠它起一个不用证书的订阅服务；发布版本不会打开。
+9. **只给界面**：路由全部 `s.auth`（主令牌），外部 agent 的受限凭证进不来；**没有 AI 工具**。
+
+### HTTP 接口
+
+| 接口 | 作用 |
+|---|---|
+| `GET /api/feeds` | `{feeds: [{id, host, state: loading\|ok\|error, error?, attention, plugins: [{id, name, version, hosts, status: loaded\|needs_approval\|conflict\|error, message?}], loadedAt?, attempt?}]}` |
+| `POST /api/feeds/inspect` `{url}` 或 `{id}` | 取回并检查，返回 `{stageId, id, host, existing, plugins: [Preview], skipped, expiresAt}`（`Preview.newHosts` = 没批准过的网站）；`stageId` 10 分钟有效 |
+| `POST /api/feeds` `{stageId}` | 确认：记录订阅、批准这批插件与网站、从确认过的字节载入；返回订阅状态 |
+| `POST /api/feeds/{id}/refresh` | 重新取（202，后台进行）；用于「刷新」与失败后手动重试 |
+| `DELETE /api/feeds/{id}` | 取消订阅：卸掉它的所有插件、清它们的 `ot.store`、删记录 |
+
+状态变化也走 `plugins` 事件（`action: "feed"`），界面据此重读订阅列表与插件列表。
+
+### 界面
+
+- **设置 →「音源」→「订阅」**（`app/src/components/settings/FeedSection.vue`，在 `PluginSection` 之后）：每个订阅一块——host、状态（正在获取 / 已载入 N 个 / 失败原因与自动重试说明）、逐个插件的结果、「刷新」「取消订阅」（底部确认条，写明会移除它提供的所有音源）；有插件待确认时出现「重新确认」。「添加订阅」的地址输入框是 password 类型，地址不进 toast、`localStorage`、地址栏。
+- **订阅确认框**（`app/src/ui/FeedSubscribeDialog.vue`，单例请求 `app/src/ui/feedSubscribe.ts:askFeedSubscribe`，挂在 `App.vue`）：整体确认 / 取消，没有逐项勾选；写明「只放在内存里、每次启动重新获取、订阅方可随时更换插件代码、只有要访问新网站时才再问你」；重新确认时才标「新增」的网站（首次订阅一切都是新的，不标）。
+- 订阅来的插件行（`PluginSection.vue`）标「订阅」，没有启用开关，菜单里没有「卸载」。
+- 状态在 `app/src/stores/feeds.ts:useFeedsStore`（有项在载入时每 2.5 秒轻拉一次，作为事件漏掉时的兜底）。
+
 ## 界面
 
 - **设置 →「音源」**（`app/src/components/settings/PluginSection.vue`，排在「平台」之前，桌面与手机同一个组件）：已装插件一行一个——名称、版本、`加载失败` / `未运行` / `待填写`（有没填的 `password` 设置项）标记、作者与能力、启用开关、`⋯` 菜单（设置 / 详情 / 重新加载 / 卸载）；右上「添加音源」菜单：从文件 / 粘贴文本 / 从链接，以及「装上 Jamendo（CC 音乐）」（已装同一版本时不显示，随包版本更新时显示「更新 Jamendo」；以 `{"builtin":"jamendo-cc"}` 走同一个确认框，装好不弹设置框）。前三个都打开**同一个导入控件**（[setup-import.md](setup-import.md)「界面」）——单个插件就是「N=1 的一次导入」，确认框是导入确认框（标题「导入 1 个音源」），不是插件一个的旧对话框。「从文件」直接弹文件选择器。导入完成后这一节顶部列出失败原因与还要填的设置项。卸载用底部确认条（`askConfirm`）。不支持把文件拖进窗口：Tauri 的原生拖放会吞掉网页的拖放事件。
@@ -141,6 +182,9 @@ sequenceDiagram
 | VM 与事件循环 | `sidecar/internal/plugin/vm.go` | `Plugin.newVM`、`vm.run`、`vm.reason` |
 | 宿主接口 | `sidecar/internal/plugin/host.go`、`sidecar/internal/plugin/crypto.go` | `vm.installHost`、`vm.httpRequest`、`Plugin.checkURL`、`vm.storeSet`、`vm.settingGet`、`vm.aes`、`vm.rsaEncrypt` |
 | 适配为 provider | `sidecar/internal/plugin/adapter.go` | `Provider`、`NewProvider`、`CapsOf`、`Provider.Search`、`Provider.URLWithQuality`、`Provider.record` |
+| 订阅（记录、载入、清理、预览） | `sidecar/internal/plugin/feeds.go` | `FeedFile`、`FeedRecord`、`FeedID`、`Manager.ReplaceFeed`、`Manager.PreviewFeed`、`Manager.RemoveFeed`、`Manager.PurgeStore`、`ErrFeedPlugin`、`LinkAllowed` |
+| 订阅的启动载入、重试与接口 | `sidecar/internal/api/feeds.go` | `Server.startFeeds`、`Server.feedLoad`、`Server.fetchFeed`、`Server.handleFeedInspect`、`Server.handleFeedAdd`、`feedRetry` |
+| 订阅的界面 | `app/src/components/settings/FeedSection.vue`、`app/src/ui/FeedSubscribeDialog.vue` | `useFeedsStore`、`askFeedSubscribe` |
 | 错误码 | `sidecar/internal/plugin/errors.go` | `Error`、`CodeOf` |
 | 本机 / 内网防护 | `sidecar/internal/netguard/netguard.go` | `CheckAddr`、`Transport`、`Client`、`SetAllowLoopback` |
 | provider 侧的接口 | `sidecar/internal/provider/provider.go`、`sidecar/internal/provider/httpclient.go` | `PluginProvider`、`IsPlugin`、`StreamPolicer`、`FetchHeaders`、`Registry.Remove`、`FetchClient` |
@@ -155,6 +199,7 @@ sequenceDiagram
 ## 改动时注意
 
 - 下载失败的错误码：插件错误实现 `provider.CodedError`，`sidecar/internal/download/errorcode.go:ClassifyError` 先看它（`not_found / vip_required / rate_limited / network` 原样，`plugin_timeout` 记为 `network`）。
+- 改订阅的界面文案或 `data-testid`：e2e 套件 `scripts/e2e/suites/feeds.mjs`；订阅的后端行为（重启重取、退出清缓存、地址不外露）由 `sidecar/internal/api/feeds_test.go` 守着。
 - 改界面文案：e2e 套件 `scripts/e2e/suites/plugins.mjs` 按文字与无障碍名称找元素（「添加音源」「从文件」「<名称> 的更多操作」「启用 <名称>」、对话框标题），要一起改。
 - 改工具：同步 `docs/TOOLS.md`、Go 的工具计数断言、契约快照 `tools_list_app.golden`、前端 `resultView.ts` / `agentStream.ts` 与它们的测试。
 

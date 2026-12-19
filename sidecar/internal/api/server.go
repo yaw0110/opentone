@@ -64,6 +64,8 @@ type Server struct {
 	outputs        map[string]toolSchema // tools/list outputSchema per tool (mcp_output.go)
 	agent          *agent.Runtime
 	plugins        *plugin.Manager
+	feedFile       *plugin.FeedFile // subscriptions (plugin-feeds.json); their plugins live in memory only
+	feeds          *feedState
 	setupStages    *setup.StageRegistry // staged imports (model keys live here, in memory only)
 	detector       *discover.Detector   // local model services (GET /api/agent/detect); guarded by mu
 	localLib       *local.Library
@@ -212,6 +214,7 @@ func New(opts Options) (*Server, error) {
 	s.agentRoutes(mux)
 	s.agentModelRoutes(mux)
 	s.pluginRoutes(mux)
+	s.feedRoutes(mux)
 	s.setupRoutes(mux)
 	s.localRoutes(mux)
 	mux.HandleFunc("/mcp", s.handleMCP)
@@ -254,6 +257,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	}
 	s.downloads.Close()
 	err := s.http.Shutdown(ctx)
+	s.feedClose() // before the plugins close: a load in flight must not register a plugin afterwards
 	s.plugins.Close()
 	s.songRefs.Close()
 	_ = s.db.Close()

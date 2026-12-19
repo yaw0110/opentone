@@ -96,6 +96,7 @@ type entry struct {
 	prov   *Provider // nil when disabled or failed to load
 	decls  *Plugin   // last loaded plugin, kept for its declarations (settings, caps) after disabling
 	err    string    // load error
+	feed   string    // the subscription it came from ("" = installed); a feed plugin lives in memory only
 }
 
 type stage struct {
@@ -367,6 +368,10 @@ func (m *Manager) inspect(ctx context.Context, in InspectInput, sourceURL, batch
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if e, ok := m.entries[p.ID]; ok {
+		if e.feed != "" {
+			p.Close()
+			return nil, ErrFeedPlugin
+		}
 		pv.OldVersion = e.row.Version
 		switch c := CompareVersions(p.Version, e.row.Version); {
 		case c > 0:
@@ -569,6 +574,11 @@ func (m *Manager) Install(stageID, by string) (*Info, error) {
 		m.mu.Unlock()
 		return nil, err
 	}
+	if err := m.feedGuardLocked(id); err != nil {
+		m.mu.Unlock()
+		st.plugin.Close()
+		return nil, err
+	}
 	_, existed := m.entries[id]
 	row, err := m.o.DB.SavePlugin(store.PluginRow{PluginID: id, Name: st.plugin.Name, Version: st.plugin.Version,
 		API: st.plugin.API, Hosts: st.plugin.Hosts, SHA256: st.plugin.SHA256, Origin: st.origin, SourceURL: st.sourceURL,
@@ -690,7 +700,7 @@ func (m *Manager) fetch(ctx context.Context, raw string) (string, error) {
 // the LAN).
 func (m *Manager) fetchLimit(ctx context.Context, raw string, limit int, what string) (string, error) {
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Host == "" {
+	if err != nil || !LinkAllowed(u) {
 		return "", perr("链接必须是 https 地址")
 	}
 	client := m.o.Fetch
@@ -702,7 +712,7 @@ func (m *Manager) fetchLimit(ctx context.Context, raw string, limit int, what st
 		if len(via) >= fetchRedirect {
 			return errors.New("跳转太多次")
 		}
-		if req.URL.Scheme != "https" {
+		if !LinkAllowed(req.URL) {
 			return errors.New("跳转到了非 https 地址")
 		}
 		return nil
@@ -748,6 +758,10 @@ func (m *Manager) SetEnabled(id string, enabled bool, by string) (*Info, error) 
 		m.mu.Unlock()
 		return nil, ErrNotInstalled
 	}
+	if e.feed != "" {
+		m.mu.Unlock()
+		return nil, ErrFeedPlugin
+	}
 	if _, err := m.o.DB.SetPluginEnabled(id, enabled, by); err != nil {
 		m.mu.Unlock()
 		return nil, err
@@ -779,6 +793,9 @@ func (m *Manager) Uninstall(id, by string) error {
 	e, ok := m.entries[id]
 	if !ok {
 		return ErrNotInstalled
+	}
+	if e.feed != "" {
+		return ErrFeedPlugin
 	}
 	if _, err := m.o.DB.SoftDeletePlugin(id, by); err != nil {
 		return err
@@ -858,6 +875,7 @@ type Info struct {
 	UpdatedBy   string         `json:"updatedBy"`
 	Settings    []SettingView  `json:"settings"`
 	Stuck       int            `json:"stuck,omitempty"`
+	Feed        string         `json:"feed,omitempty"` // the subscription it came from (an id, not the address)
 }
 
 func (m *Manager) infoLocked(e *entry) *Info {
@@ -877,6 +895,7 @@ func (m *Manager) infoLocked(e *entry) *Info {
 	if e.prov != nil {
 		in.Stuck = e.prov.Plugin().Stuck()
 	}
+	in.Feed = e.feed
 	return in
 }
 
@@ -1007,9 +1026,12 @@ func (m *Manager) PutSettings(id string, values map[string]*string) ([]SettingVi
 func (m *Manager) Close() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, e := range m.entries {
+	for id, e := range m.entries {
 		if e.prov != nil {
 			e.prov.Plugin().Close()
+		}
+		if e.feed != "" {
+			m.clearStore(id) // a subscription's plugin leaves nothing behind when the app closes
 		}
 	}
 	for id, st := range m.stages {
