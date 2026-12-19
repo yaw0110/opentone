@@ -4,7 +4,7 @@
 // 测试插件只有假数据（fake/plugins.mjs）；音频来自本机假服务器，所以 sidecar 带 --plugin-allow-loopback（run.sh 的 S_LOOP）。
 import { launch, runner, setMode, URL0, api, FAKE_PORT, finish, sleep, overflowsX } from "../lib/harness.mjs";
 import { say, waitText } from "../lib/agent-ui.mjs";
-import { demoPlugin } from "../fake/plugins.mjs";
+import { demoPlugin, multiSourcePlugin } from "../fake/plugins.mjs";
 
 const kind = process.argv[2] || "chromium";
 const R = runner(kind);
@@ -14,6 +14,8 @@ const page = () => p;
 const T = (id, title, fn) => R.test(id, title, fn, page);
 const NAME = "E2E 测试音源";
 const SRC = demoPlugin(FAKE_PORT);
+const PACK_NAME = "E2E 测试音源包";
+const PACK = multiSourcePlugin(FAKE_PORT);
 const section = () => p.locator('section[aria-labelledby="plugins-h"]');
 const plugins = async () => (await api("/api/plugins")).plugins;
 
@@ -180,7 +182,7 @@ await T("P05", "搜索出插件的歌并能播放；播放请求带着插件给�
 
 await T("P06", "停用后不运行、搜索不再出现；再启用恢复", async ({ check }) => {
   await settingsPage();
-  await section().getByRole("checkbox", { name: `启用 ${NAME}` }).uncheck();
+  await section().getByRole("checkbox", { name: `启用 ${NAME}`, exact: true }).uncheck();
   await sleep(800);
   const off = (await plugins())[0];
   check(!off.enabled && !off.running, "停用后 enabled/running 都应为 false");
@@ -188,9 +190,93 @@ await T("P06", "停用后不运行、搜索不再出现；再启用恢复", asyn
   await search("晴天");
   check((await p.locator("main .songs .row", { hasText: "（E2E）" }).count()) === 0, "停用后搜索不应出现插件的歌");
   await settingsPage();
-  await section().getByRole("checkbox", { name: `启用 ${NAME}` }).check();
+  await section().getByRole("checkbox", { name: `启用 ${NAME}`, exact: true }).check();
   await sleep(800);
   check((await plugins())[0].running, "再启用后在运行");
+});
+
+await T("P06b", "一个插件两个音源：确认框列出两个，设置里一张卡两行、各自开关，搜索两个平台都出结果", async ({ check, shot }) => {
+  await settingsPage();
+  await chooseFile(PACK, "e2epack.js");
+  const dlg = importDialog();
+  await dlg.waitFor({ timeout: 10000 });
+  const t = await dlg.innerText();
+  check(t.includes(PACK_NAME + "·甲") && t.includes(PACK_NAME + "·乙"), "确认框应列出两个音源：" + t.replace(/\n/g, " ").slice(0, 300));
+  check((t.match(/不联网/g) || []).length >= 2, "两个音源都不联网，应各写一次");
+  check(/导入所选（1）/.test(t), "一个插件只算一行：「导入所选（1）」");
+  await sleep(500);
+  await shot("pack-confirm");
+  await dlg.getByRole("button", { name: /^导入所选（1）$/ }).click();
+  await sleep(1200);
+  const pack = (await plugins()).find((x) => x.id === "e2epack");
+  check(pack && pack.sources?.length === 2 && pack.sources[0].id === "e2epacka" && pack.sources[1].id === "e2epackb", "/api/plugins 应带两个音源：" + JSON.stringify(pack && pack.sources?.map((s) => s.id)));
+
+  await settingsPage();
+  const card = section().locator('[data-testid="plugin-row"]', { hasText: PACK_NAME });
+  check((await card.count()) === 1, "一张卡一个插件");
+  check((await card.locator('[data-testid="plugin-source-row"]').count()) === 2, "卡里应有两行音源");
+  const onA = card.getByRole("checkbox", { name: `启用 ${PACK_NAME}·甲`, exact: true });
+  const onB = card.getByRole("checkbox", { name: `启用 ${PACK_NAME}·乙`, exact: true });
+  check((await onA.isChecked()) && (await onB.isChecked()), "装好两个音源都默认开启");
+  await onB.uncheck();
+  await sleep(900);
+  const cfg = await api("/api/config");
+  check(cfg.platforms.includes("e2epacka") && !cfg.platforms.includes("e2epackb"), "各自开关：关掉乙只影响乙：" + JSON.stringify(cfg.platforms));
+  await onB.check();
+  await sleep(900);
+  await shot("pack-list");
+
+  await search("双源");
+  // The three sources return same-title songs; 「合并重复」 (on by default) merges them into one row.
+  // Read each platform tab's count, then open the tab to see its own song.
+  const tabTexts = (await p.locator("main .tabs button").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim());
+  // e2edemo always returns two songs (the query itself and 夜曲); the packaged sources return one each.
+  // Only that each tab has results matters here; the rows themselves are checked in their own tabs below.
+  for (const label of [NAME, `${PACK_NAME}·甲`, `${PACK_NAME}·乙`]) {
+    const tab = tabTexts.find((t) => t.startsWith(`${label} `));
+    check(tab && Number(tab.slice(label.length + 1)) >= 1, `${label} 页签应有结果：` + tabTexts.join(","));
+  }
+  await p.locator("main .tabs button", { hasText: `${PACK_NAME}·甲` }).click();
+  await sleep(400);
+  check((await p.locator("main .songs .row", { hasText: "双源（e2epacka）" }).count()) === 1, "甲音源页签应出它的歌");
+  await p.locator("main .tabs button", { hasText: `${PACK_NAME}·乙` }).click();
+  await sleep(400);
+  check((await p.locator("main .songs .row", { hasText: "双源（e2epackb）" }).count()) === 1, "乙音源页签应出它的歌");
+  await shot("pack-search");
+});
+
+await T("P06c", "多音源：某个音源那一行点「设置」能打开并保存，保存后该行的「待填写」消失", async ({ check, shot }) => {
+  await settingsPage();
+  const card = section().locator('[data-testid="plugin-row"]', { hasText: PACK_NAME });
+  const rowA = () => card.locator('[data-testid="plugin-source-row"][data-source="e2epacka"]');
+  check(await rowA().getByText("待填写").isVisible(), "甲音源还没填 Token，应在本行标「待填写」");
+  await rowA().getByRole("button", { name: "设置" }).click();
+  const dlg = p.getByRole("dialog", { name: `${PACK_NAME} · ${PACK_NAME}·甲 的设置` });
+  await dlg.waitFor({ timeout: 10000 });
+  await dlg.getByLabel("Token").fill(`pack-${kind}`);
+  await shot("pack-source-settings");
+  await dlg.getByRole("button", { name: "保存" }).click();
+  await sleep(1000);
+  check((await rowA().getByText("待填写").count()) === 0, "填好后甲音源那一行不应再有「待填写」");
+});
+
+await T("P06d", "整体停用多音源插件：两个音源都从搜索消失，再启用恢复", async ({ check }) => {
+  await settingsPage();
+  const card = section().locator('[data-testid="plugin-row"]', { hasText: PACK_NAME });
+  await card.getByRole("checkbox", { name: `启用 ${PACK_NAME}`, exact: true }).uncheck();
+  await sleep(900);
+  const off = (await plugins()).find((x) => x.id === "e2epack");
+  check(off && !off.enabled && !off.running, "停用后 enabled/running 都应为 false");
+  check(!(await api("/api/platforms")).some((x) => x.id === "e2epacka" || x.id === "e2epackb"), "停用后两个音源都不在 /api/platforms");
+  await search("双源");
+  const names = (await p.locator("main .tabs button").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim());
+  check(!names.some((t) => t.includes(PACK_NAME)), "停用后搜索里不应有音源包的页签：" + names.join(","));
+  await settingsPage();
+  const again = section().locator('[data-testid="plugin-row"]', { hasText: PACK_NAME });
+  await again.getByRole("checkbox", { name: `启用 ${PACK_NAME}`, exact: true }).check();
+  await sleep(900);
+  const on = (await plugins()).find((x) => x.id === "e2epack");
+  check(on && on.running, "再启用后插件在运行");
 });
 
 await T("P07", "AI 安装：审批是「自动」也一定弹安装确认框；取消则不装，确认才装", async ({ check, shot }) => {
@@ -222,8 +308,12 @@ await T("P07", "AI 安装：审批是「自动」也一定弹安装确认框；�
 
 await T("P08", "卸载：确认条里点「卸载」后从列表与平台里消失", async ({ check, shot }) => {
   await settingsPage();
-  for (const name of ["AI 装的测试音源", NAME]) {
-    await section().getByRole("button", { name: `${name} 的更多操作` }).click();
+  for (const name of ["AI 装的测试音源", NAME, PACK_NAME]) {
+    const more = section().getByRole("button", { name: `${name} 的更多操作` });
+    await more.scrollIntoViewIfNeeded();
+    await sleep(300); // a click that scrolls the page would close the just-opened menu
+    await more.click();
+    await p.getByRole("menuitem", { name: "卸载" }).waitFor({ timeout: 5000 });
     await p.getByRole("menuitem", { name: "卸载" }).click();
     const bar = p.getByRole("alertdialog");
     await bar.waitFor();
@@ -257,6 +347,50 @@ await T("P09", "手机宽度：「音源」一节不溢出，从文件导入的�
   check((await plugins()).length === 1, "手机上也能装上");
   check(!(await overflowsX(p)), "列表不应横向溢出");
   await shot("phone-list");
+
+  // 多音源的卡片同样要在手机宽度下放得下：不横向溢出，每行的开关留在屏幕里
+  await chooseFile(PACK, "e2epack.js");
+  const packDlg = importDialog();
+  await packDlg.waitFor({ timeout: 10000 });
+  await sleep(600);
+  check(!(await overflowsX(p)), "多音源确认框打开时不应横向溢出");
+  await shot("phone-pack-confirm");
+  await packDlg.getByRole("button", { name: /^导入所选（1）$/ }).click();
+  await sleep(1200);
+  const packCard = section().locator('[data-testid="plugin-row"]', { hasText: PACK_NAME });
+  check((await packCard.locator('[data-testid="plugin-source-row"]').count()) === 2, "手机上应显示两行音源");
+  await sleep(4200); // the two import toasts last 5 s; the picture should show the card, not them
+  await packCard.scrollIntoViewIfNeeded();
+  await sleep(300);
+  const sw = await packCard.locator('[data-testid="plugin-source-row"] input.switch').first().boundingBox();
+  check(sw && sw.x >= 0 && sw.x + sw.width <= 400, "音源开关不应被挤出屏幕：" + JSON.stringify(sw));
+  check(!(await overflowsX(p)), "多音源的卡片不应横向溢出");
+  await shot("phone-pack");
+
+  // 第三个确认框：AI 安装（PluginInstallDialog）在手机宽度下也贴底、不溢出。
+  // 手机上没有桌面那个 Agent radio：写 kv 后整页进入 Agent。
+  await api("/api/state/ui_mode", { method: "PUT", body: JSON.stringify("agent") });
+  await p.goto(URL0);
+  await sleep(2000);
+  // A new conversation: the same session would replay the identical install_plugin call from P07
+  // (the runtime's idempotency key is session + arguments), and no confirmation would be asked.
+  await p.getByRole("button", { name: "新对话" }).first().click();
+  await sleep(600);
+  await say(p, "安装测试插件");
+  const aiDlg = installDialog("安装音源「AI 装的测试音源」");
+  await aiDlg.waitFor({ timeout: 20000 });
+  await sleep(700); // let the fade-in finish before the picture (the dialog enters at opacity 0)
+  const aiBox = await aiDlg.boundingBox();
+  check(aiBox && aiBox.x >= 0 && aiBox.x + aiBox.width <= 400, "AI 安装确认框不应横向溢出：" + JSON.stringify(aiBox));
+  check(!(await overflowsX(p)), "AI 安装确认框打开时页面不应横向溢出");
+  await shot("phone-ai-confirm");
+  await aiDlg.getByRole("button", { name: "取消" }).click();
+  await sleep(1000);
+  await api("/api/state/ui_mode", { method: "PUT", body: JSON.stringify("app") });
+  await p.goto(URL0);
+  await sleep(1000);
+
+  await api("/api/plugins/e2epack", { method: "DELETE" });
   await api("/api/plugins/e2edemo", { method: "DELETE" });
 });
 

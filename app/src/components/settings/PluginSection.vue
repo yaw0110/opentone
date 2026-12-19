@@ -4,13 +4,14 @@ import { useRoute } from "vue-router";
 import type { PluginInfo } from "../../api";
 import { useAnchored } from "../../composables/useAnchored";
 import { usePluginsStore } from "../../stores/plugins";
+import { useSettingsStore } from "../../stores/settings";
 import { useSetupStore } from "../../stores/setup";
 import { toast } from "../../stores/toast";
 import Icon from "../../ui/Icon.vue";
 import SetupImportControl, { IMPORT_ACCEPT } from "../../ui/SetupImportControl.vue";
 import { askConfirm } from "../../ui/confirmBar";
 import type { SetupSummary } from "../../ui/setupImport";
-import { capLabels, isFeedPlugin, originLabel, shortSha, versionOlder } from "../../utils/pluginView";
+import { capLabels, isFeedPlugin, missingSettings, originLabel, shortSha, sourceLines, versionOlder } from "../../utils/pluginView";
 import PluginSettingsDialog from "./PluginSettingsDialog.vue";
 
 /*
@@ -19,6 +20,7 @@ import PluginSettingsDialog from "./PluginSettingsDialog.vue";
  * lists it next to any models that came with it.
  */
 const plugins = usePluginsStore();
+const settings = useSettingsStore();
 const setup = useSetupStore();
 const err = ref("");
 /** An import just finished: what it installed, including anything that still needs a setting filled in. */
@@ -51,7 +53,22 @@ const fileInput = ref<HTMLInputElement | null>(null);
  */
 const pickedFile = ref<{ name: string; size: number; bytes: Promise<Uint8Array> } | null>(null);
 const expanded = ref<string>("");
-const settingsFor = ref<PluginInfo | null>(null);
+/** The settings dialog's plugin and, when it has several sources, which one. */
+const settingsFor = ref<{ plugin: PluginInfo; source: PluginInfo["sources"][number] | null } | null>(null);
+/** An older payload may have no sources yet: read the list defensively. */
+const sourcesOf = (p: PluginInfo) => p.sources ?? [];
+const sourceOn = (id: string) => settings.selectedPlatforms.includes(id);
+function toggleSource(id: string) {
+  settings.togglePlatform(id);
+}
+/** 设置 entry of the menu: the one source, else the first that declares any. */
+function hasSettings(p: PluginInfo) {
+  return p.settings.length > 0 || sourcesOf(p).some((s) => s.settings.length > 0);
+}
+function openFirstSettings(p: PluginInfo) {
+  const only = sourcesOf(p);
+  openSettings(p, only.length === 1 ? only[0].id : only.find((s) => s.settings.length)?.id);
+}
 
 onMounted(() => {
   void plugins.load().catch(() => (err.value = "读不到音源列表"));
@@ -157,9 +174,9 @@ async function remove(p: PluginInfo) {
   err.value = await plugins.uninstall(p.id);
   if (!err.value) toast(`已卸载 ${p.name}`);
 }
-function openSettings(p: PluginInfo) {
+function openSettings(p: PluginInfo, sid?: string) {
   closeMenu();
-  settingsFor.value = p;
+  settingsFor.value = { plugin: p, source: (sid ? (p.sources ?? []).find((s) => s.id === sid) : null) ?? null };
 }
 function details(p: PluginInfo) {
   closeMenu();
@@ -187,7 +204,7 @@ function when(ms: number) {
       </button>
     </div>
     <p class="muted blurb">
-      音源决定歌从哪里来：一个音源是一个 JS 插件文件，由你自己导入。OpenTone 不提供也不审核插件，只安装你信任的。
+      音源决定歌从哪里来：插件是你自己导入的 JS 文件，一个插件可以带一个或多个音源。OpenTone 不提供也不审核插件，只安装你信任的。
     </p>
     <input ref="fileInput" type="file" :accept="IMPORT_ACCEPT" class="sr-only" tabindex="-1" aria-hidden="true" @change="onAddFile" />
     <div v-if="adding" class="adding">
@@ -228,25 +245,67 @@ function when(ms: number) {
               <span v-if="isFeedPlugin(p)" class="tag accent" data-testid="plugin-feed-tag" title="来自订阅：只放在内存里，取消订阅才会移除">订阅</span>
               <span v-if="p.error" class="tag danger">加载失败</span>
               <span v-else-if="p.enabled && !p.running" class="tag warn">未运行</span>
-              <span v-if="p.settings.some((s) => s.type === 'password' && !s.set)" class="tag">待填写</span>
+              <span v-if="missingSettings(p).length" class="tag">待填写</span>
             </div>
             <div class="sub muted ellipsis">
               <span v-if="p.author">{{ p.author }} · </span>
               <span>{{ capLabels(p.caps).join("、") || "启用后可查看功能" }}</span>
             </div>
+            <!-- 只有一个音源的插件把那一行并进卡头：名字就是插件名，id 与网站写在这里 -->
+            <div v-if="sourcesOf(p).length === 1" class="sub muted ellipsis" data-testid="plugin-source-single">
+              <span class="mono">{{ sourcesOf(p)[0].id }}</span> ·
+              <span>{{ sourcesOf(p)[0].hosts.join("、") || "不联网" }}</span>
+            </div>
             <p v-if="p.error" class="faint error-line">{{ p.error }}</p>
           </div>
-          <label v-if="!isFeedPlugin(p)" class="check">
-            <input type="checkbox" class="switch" :checked="p.enabled" :aria-label="`启用 ${p.name}`" @change="toggle(p)" />
-            <span class="on-label">启用</span>
-          </label>
-          <button type="button" class="icon-btn" :aria-label="`${p.name} 的更多操作`" aria-haspopup="menu" :aria-expanded="menuFor === p.id" @click="openMenu($event, p.id)">
-            <Icon name="more" />
-          </button>
+          <div class="head-actions">
+            <label v-if="!isFeedPlugin(p)" class="check">
+              <input type="checkbox" class="switch" :checked="p.enabled" :aria-label="`启用 ${p.name}`" @change="toggle(p)" />
+              <span class="on-label">启用</span>
+            </label>
+            <button type="button" class="icon-btn" :aria-label="`${p.name} 的更多操作`" aria-haspopup="menu" :aria-expanded="menuFor === p.id" @click="openMenu($event, p.id)">
+              <Icon name="more" />
+            </button>
+          </div>
         </div>
+        <!-- 一个插件多个音源：每个音源一行，自己的开关、网站、设置与错误 -->
+        <ul v-if="sourcesOf(p).length > 1" class="source-list" aria-label="插件里的音源">
+          <li v-for="s in sourceLines(p)" :key="s.id" class="source-row" data-testid="plugin-source-row" :data-source="s.id">
+            <div class="source-main">
+              <div class="source-title">
+                <strong class="ellipsis">{{ s.name }}</strong>
+                <span class="mono faint">{{ s.id }}</span>
+                <span v-if="s.error" class="tag danger">未载入</span>
+                <span v-else-if="!s.running" class="tag warn">未运行</span>
+                <span v-if="s.missing.length" class="tag">待填写</span>
+              </div>
+              <div class="source-sub muted">
+                <span>{{ s.caps.join("、") || "—" }}</span>
+                <span> · </span>
+                <span class="mono wrap">{{ s.hosts.join("、") || "不联网" }}</span>
+              </div>
+              <p v-if="s.error" class="faint error-line">{{ s.error }}</p>
+            </div>
+            <div class="source-actions">
+              <label class="check">
+                <input
+                  type="checkbox"
+                  class="switch"
+                  :checked="sourceOn(s.id)"
+                  :disabled="!p.enabled"
+                  :aria-label="`启用 ${s.name}`"
+                  title="关掉后不参与搜索与换源；歌单里它的歌仍可播放"
+                  @change="toggleSource(s.id)"
+                />
+              </label>
+              <button v-if="s.settings.length" type="button" class="btn sm ghost" @click="openSettings(p, s.id)">设置</button>
+            </div>
+          </li>
+        </ul>
         <dl v-if="expanded === p.id" class="kv details">
           <div><dt>id</dt><dd class="mono">{{ p.id }}</dd></div>
           <div v-if="p.description"><dt>说明</dt><dd>{{ p.description }}</dd></div>
+          <div v-if="sourcesOf(p).length > 1"><dt>音源</dt><dd>{{ sourceLines(p).map((s) => s.name).join("、") }}</dd></div>
           <div><dt>访问的网站</dt><dd class="mono">{{ p.hosts.join("、") || "不联网" }}</dd></div>
           <div v-if="p.homepage"><dt>主页</dt><dd class="mono">{{ p.homepage }}</dd></div>
           <div><dt>来源</dt><dd class="wrap">{{ originLabel(p.origin, p.sourceUrl) }}</dd></div>
@@ -269,14 +328,14 @@ function when(ms: number) {
           </button>
         </template>
         <template v-else-if="menuPlugin">
-          <button v-if="menuPlugin.settings.length" type="button" class="menu-item" role="menuitem" @click="openSettings(menuPlugin)"><Icon name="settings" :size="16" />设置</button>
+          <button v-if="hasSettings(menuPlugin)" type="button" class="menu-item" role="menuitem" @click="openFirstSettings(menuPlugin)"><Icon name="settings" :size="16" />设置</button>
           <button type="button" class="menu-item" role="menuitem" @click="details(menuPlugin)"><Icon name="eye" :size="16" />{{ expanded === menuPlugin.id ? "收起详情" : "详情" }}</button>
           <button type="button" class="menu-item" role="menuitem" @click="reload(menuPlugin)"><Icon name="retry" :size="16" />重新加载</button>
           <button v-if="!isFeedPlugin(menuPlugin)" type="button" class="menu-item danger" role="menuitem" @click="remove(menuPlugin)"><Icon name="trash" :size="16" />卸载</button>
         </template>
       </div>
     </Teleport>
-    <PluginSettingsDialog :plugin="settingsFor" @close="settingsFor = null" @saved="plugins.load()" />
+    <PluginSettingsDialog :plugin="settingsFor?.plugin ?? null" :source="settingsFor?.source ?? null" @close="settingsFor = null" @saved="plugins.load()" />
   </section>
 </template>
 
@@ -357,6 +416,47 @@ function when(ms: number) {
   align-items: center;
   gap: 12px;
 }
+.head-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+/* 一个插件多个音源：缩进的子行，自己的开关与设置 */
+.source-list {
+  display: grid;
+  gap: 0;
+  margin: 8px 0 0 2px;
+  padding: 0 0 0 10px;
+  list-style: none;
+  border-left: 2px solid var(--line);
+}
+.source-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px dashed var(--line);
+}
+.source-row:first-child {
+  border-top: 0;
+}
+.source-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.source-sub {
+  margin-top: 2px;
+  font-size: var(--fs-s);
+  overflow-wrap: anywhere;
+}
+.source-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .title {
   display: flex;
   align-items: center;
@@ -393,6 +493,13 @@ function when(ms: number) {
 @media (max-width: 640px) {
   .on-label {
     display: none;
+  }
+  .head-actions {
+    gap: 6px;
+  }
+  .source-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
   }
 }
 </style>

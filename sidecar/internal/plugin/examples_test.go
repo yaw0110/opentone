@@ -141,3 +141,32 @@ func TestExampleJamendo(t *testing.T) {
 		t.Fatalf("queries %v", queries)
 	}
 }
+
+// The multi-source example (PLUGIN-SPEC §2): one file, two sandboxes, a shared prelude, settings of
+// their own. It is the file plugin authors copy when they pack several sources together.
+func TestExampleHelloPack(t *testing.T) {
+	env := newEnv()
+	pack, err := LoadPack(readExample(t, "hello-pack.js"), env.Env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pack.Close)
+	if len(pack.Units) != 2 || pack.Units[0].ID != "hello-alpha" || pack.Units[1].ID != "hello-beta" {
+		t.Fatalf("units %+v", pack.Units)
+	}
+	if pack.Units[0].Plugin.PluginID != "hello-pack" || pack.Units[1].Plugin.Version != "1.0.0" {
+		t.Fatalf("plugin header %+v %+v", pack.Units[0].Plugin, pack.Units[1].Plugin)
+	}
+	if len(pack.Units[0].Plugin.Settings) != 1 || len(pack.Units[1].Plugin.Settings) != 0 {
+		t.Fatal("settings belong to the source that declares them")
+	}
+	env.sets["hello-alpha.greeting"] = "前缀-"
+	alpha, _, err := NewProvider(pack.Units[0].Plugin).Search(context.Background(), "", 1, 10)
+	if err != nil || len(alpha) != 1 || alpha[0].Name != "前缀-甲·清晨" {
+		t.Fatalf("alpha %+v %v", alpha, err)
+	}
+	beta, _, err := NewProvider(pack.Units[1].Plugin).Search(context.Background(), "", 1, 10)
+	if err != nil || len(beta) != 1 || beta[0].Name != "乙·午后" {
+		t.Fatalf("beta %+v %v", beta, err)
+	}
+}

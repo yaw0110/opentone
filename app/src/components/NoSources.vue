@@ -11,7 +11,7 @@ const importing = ref(false);
 <template>
   <div class="state no-sources">
     <strong>还没有音源</strong>
-    <span>OpenTone 不自带商业音乐平台。有别人给你的配置文件（音源插件、插件清单、zip、带模型的 .env），选它一次配好；也可以只装一个音源插件，或在「本地音乐」里添加电脑上的音乐文件夹。本机已有的歌单与下载不受影响。</span>
+    <span>OpenTone 不自带商业音乐平台。有别人给你的配置文件（音源插件、插件清单、zip、带模型的 .env），选它一次配好；也可以导入一个音源插件（一个文件可以带多个音源），或在「本地音乐」里添加电脑上的音乐文件夹。本机已有的歌单与下载不受影响。</span>
     <button v-if="!importing" type="button" class="btn primary" @click="importing = true">
       <Icon name="folder" :size="14" />
       导入音源

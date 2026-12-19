@@ -1,11 +1,23 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
-import { getPluginSettings, pluginFailure, putPluginSettings, type PluginInfo, type PluginSettingView } from "../../api";
+import {
+  getPluginSettings,
+  getPluginSourceSettings,
+  pluginFailure,
+  putPluginSettings,
+  putPluginSourceSettings,
+  type PluginInfo,
+  type PluginSettingView,
+  type PluginSourceInfo,
+} from "../../api";
 import { useDialogFocus } from "../../composables/useDialogFocus";
 import Icon from "../../ui/Icon.vue";
 
-/* A plugin's own settings (PLUGIN-SPEC §4.4, §5.1): password values never come back from the sidecar. */
-const props = defineProps<{ plugin: PluginInfo | null }>();
+/*
+ * A plugin's settings (PLUGIN-SPEC §4.4, §5.1): password values never come back from the sidecar. A
+ * plugin with several sources keeps each source's settings apart, so `source` picks which one.
+ */
+const props = defineProps<{ plugin: PluginInfo | null; source?: PluginSourceInfo | null }>();
 const emit = defineEmits<{ close: []; saved: [] }>();
 
 const box = ref<HTMLElement | null>(null);
@@ -19,17 +31,19 @@ const loading = ref(false);
 const saving = ref(false);
 
 watch(
-  () => props.plugin?.id,
-  async (id) => {
+  () => `${props.plugin?.id ?? ""}|${props.source?.id ?? ""}`,
+  async (key) => {
+    const id = props.plugin?.id;
+    const sid = props.source?.id;
     rows.value = [];
     values.value = {};
     replacing.value = {};
     cleared.value = {};
     msg.value = "";
-    if (!id) return;
+    if (!id || !key) return;
     loading.value = true;
     try {
-      rows.value = (await getPluginSettings(id)).settings;
+      rows.value = (sid ? await getPluginSourceSettings(id, sid) : await getPluginSettings(id)).settings;
       for (const r of rows.value) {
         if (r.type !== "password") values.value[r.key] = r.value ?? r.default ?? (r.type === "switch" ? "false" : "");
       }
@@ -50,6 +64,7 @@ useDialogFocus(() => !!props.plugin, box, close);
 async function save() {
   const id = props.plugin?.id;
   if (!id) return;
+  const sid = props.source?.id;
   const out: Record<string, string | null> = {};
   for (const r of rows.value) {
     if (r.type === "password") {
@@ -61,7 +76,7 @@ async function save() {
   saving.value = true;
   msg.value = "";
   try {
-    await putPluginSettings(id, out);
+    await (sid ? putPluginSourceSettings(id, sid, out) : putPluginSettings(id, out));
     emit("saved");
     close();
   } catch (err) {
@@ -75,9 +90,16 @@ async function save() {
 <template>
   <Teleport to="body">
     <div v-if="plugin" class="scrim" @click.self="close">
-      <div ref="box" class="dialog" role="dialog" aria-modal="true" :aria-label="`${plugin.name} 的设置`" tabindex="-1">
+      <div
+        ref="box"
+        class="dialog"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="source ? `${plugin.name} · ${source.name} 的设置` : `${plugin.name} 的设置`"
+        tabindex="-1"
+      >
         <header class="dlg-head">
-          <h2>{{ plugin.name }} 的设置</h2>
+          <h2>{{ source ? `${plugin.name} · ${source.name} 的设置` : `${plugin.name} 的设置` }}</h2>
           <button type="button" class="icon-btn" aria-label="关闭" @click="close"><Icon name="x" /></button>
         </header>
         <p class="muted blurb">这些值只保存在本机，只交给这个插件用；不会进日志，助手也看不到。</p>

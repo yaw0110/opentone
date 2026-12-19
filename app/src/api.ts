@@ -62,6 +62,8 @@ export interface PlatformInfo {
   /** 音源插件 (installed by the user); builtin platforms omit both. */
   plugin?: boolean;
   version?: string;
+  /** The installed plugin that provides this source (a plugin holds one or more sources). */
+  pluginId?: string;
 }
 
 export interface SearchResult {
@@ -328,6 +330,27 @@ export interface PluginSettingView extends PluginSettingDecl {
   value?: string;
 }
 
+/** One 音源 a plugin provides: its own id, hosts, settings and state. */
+export interface PluginSourceInfo {
+  id: string;
+  name: string;
+  description?: string;
+  hosts: string[];
+  caps?: PlatformCaps;
+  running: boolean;
+  error?: string;
+  settings: PluginSettingView[];
+  stuck?: number;
+}
+
+/** A 音源 as a plugin file declares it (a subscription's loaded plugin). */
+export interface PluginSourceDecl {
+  id: string;
+  name: string;
+  description?: string;
+  hosts: string[];
+}
+
 export interface PluginInfo {
   id: string;
   name: string;
@@ -335,6 +358,9 @@ export interface PluginInfo {
   author?: string;
   homepage?: string;
   description?: string;
+  /** Every source it provides, in file order; one entry for an @api 1 plugin. */
+  sources: PluginSourceInfo[];
+  /** All its sources' hosts together. */
   hosts: string[];
   caps?: PlatformCaps;
   enabled: boolean;
@@ -355,6 +381,24 @@ export interface PluginInfo {
 
 export type PluginInstallKind = "install" | "upgrade" | "reinstall" | "downgrade";
 
+/** One 音源 of an install preview. */
+export interface PluginSourcePreview {
+  id: string;
+  name: string;
+  description?: string;
+  hosts: string[];
+  caps: PlatformCaps;
+  settings: PluginSettingDecl[];
+  /** The sites this source adds (all of them on a first install). */
+  newHosts: string[];
+}
+
+/** A 音源 (or the plugin providing it) named in an install preview. */
+export interface PluginSourceRef {
+  id: string;
+  name: string;
+}
+
 /** What the install confirmation shows (POST /api/plugins/inspect). */
 export interface PluginPreview {
   stageId: string;
@@ -374,7 +418,16 @@ export interface PluginPreview {
   sourceUrl?: string;
   kind: PluginInstallKind;
   oldVersion?: string;
+  /** All its sources' new hosts together. */
   newHosts: string[];
+  /** The sources this install provides, each with its own hosts and settings. */
+  sources?: PluginSourcePreview[];
+  /** Sources an upgrade adds. */
+  addedSources?: PluginSourceRef[];
+  /** Sources an upgrade drops (their ot.store and settings are cleared). */
+  removedSources?: PluginSourceRef[];
+  /** Single-source plugins this install takes over (their settings and ot.store are kept). */
+  takeover?: PluginSourceRef[];
 }
 
 /** A plugin carried in the app (R10): installed on the first start; still an ordinary plugin. */
@@ -417,6 +470,15 @@ export function putPluginSettings(id: string, values: Record<string, string | nu
   return put<{ settings: PluginSettingView[] }>(`/api/plugins/${encodeURIComponent(id)}/settings`, { values });
 }
 
+/** The settings of one 音源 of a plugin (a plugin with several keeps them apart). */
+export function getPluginSourceSettings(id: string, sid: string) {
+  return get<{ settings: PluginSettingView[] }>(`/api/plugins/${encodeURIComponent(id)}/sources/${encodeURIComponent(sid)}/settings`);
+}
+
+export function putPluginSourceSettings(id: string, sid: string, values: Record<string, string | null>) {
+  return put<{ settings: PluginSettingView[] }>(`/api/plugins/${encodeURIComponent(id)}/sources/${encodeURIComponent(sid)}/settings`, { values });
+}
+
 // ---- 订阅音源 (GET/POST /api/feeds*; docs/wiki/platform/plugins.md「订阅」) ----
 // The subscription address is a secret: no response carries it, only its host.
 
@@ -426,7 +488,10 @@ export interface FeedPluginResult {
   id?: string;
   name?: string;
   version?: string;
+  /** All its sources' hosts together. */
   hosts: string[];
+  /** The sources it provides. */
+  sources?: PluginSourceDecl[];
   status: FeedPluginStatus;
   message?: string;
 }
@@ -554,7 +619,7 @@ export interface SetupApplyRequest {
 }
 
 export interface SetupResult {
-  plugins: { id?: string; name?: string; ok: boolean; message?: string; settingsToFill?: string[] }[];
+  plugins: { id?: string; name?: string; ok: boolean; message?: string; settingsToFill?: string[]; sources?: PluginSourceInfo[] }[];
   models: { index: number; id?: string; ok: boolean; message?: string }[];
 }
 

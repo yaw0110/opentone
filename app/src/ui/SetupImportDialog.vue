@@ -2,7 +2,8 @@
 import { computed, ref, watch } from "vue";
 import { useDialogFocus } from "../composables/useDialogFocus";
 import { useSetupStore } from "../stores/setup";
-import { capLabels, hostRows, originLabel, settingsLine, shortSha } from "../utils/pluginView";
+import type { SetupPlugin } from "../api";
+import { capLabels, changeLines, hostRows, originLabel, previewSourceLines, settingsLine, shortSha } from "../utils/pluginView";
 import Icon from "./Icon.vue";
 import {
   cancelSetupImport,
@@ -37,6 +38,8 @@ const open = ref<Record<string, boolean>>({});
 const skippedEl = ref<HTMLDetailsElement | null>(null);
 /** The hosts a plugin visits, the new ones marked (hostRows wants the install kind); a null list is none. */
 const hostsOf = (p: { hosts?: string[]; newHosts?: string[]; kind: string }) => hostRows(p.hosts ?? [], p.newHosts ?? [], p.kind as "install");
+/** The sources of a checked plugin, each with its own sites (new ones marked) and settings. */
+const srcsOf = (p: Pick<SetupPlugin, "kind" | "sources">) => previewSourceLines(p);
 const activate = ref(-1);
 /** Model names fetched from a service for a model that came without one (by model index). */
 const names = ref<Record<number, string[]>>({});
@@ -180,6 +183,16 @@ useDialogFocus(() => !!req.value, box, () => choose(false));
                   <p v-if="p.settings.length" class="line">
                     需要填写：{{ settingsLine(p.settings) }}<span class="faint">（装好后在「设置 → 音源」里填）</span>
                   </p>
+                  <ul v-if="(p.sources?.length ?? 0) > 1" class="src-list" aria-label="这个插件带的音源">
+                    <li v-for="s in srcsOf(p)" :key="s.id">
+                      <span class="name">{{ s.name }}</span>
+                      <span class="mono faint">{{ s.id }}</span>
+                      <span class="faint">· {{ s.caps.join("、") || "—" }} · {{ s.hosts.map((h) => h.host).join("、") || "不联网" }}</span>
+                      <span v-for="h in s.hosts.filter((x) => x.isNew)" :key="h.host" class="tag warn">新增 {{ h.host }}</span>
+                      <span v-if="s.settings.length" class="faint">需要填写：{{ settingsLine(s.settings) }}</span>
+                    </li>
+                  </ul>
+                  <p v-for="c in changeLines(p)" :key="c" class="line warn-line">{{ c }}</p>
                   <button type="button" class="more" :aria-expanded="!!open[`p${i}`]" @click="toggle(`p${i}`)">
                     <Icon name="chevron" :size="12" :class="{ turned: open[`p${i}`] }" />
                     {{ open[`p${i}`] ? "收起" : "更多" }}
@@ -382,6 +395,25 @@ useDialogFocus(() => !!req.value, box, () => choose(false));
   color: var(--text-2);
   font-size: var(--fs-s);
   line-height: 1.5;
+}
+.warn-line {
+  color: var(--text-2);
+}
+.src-list {
+  display: grid;
+  gap: 3px;
+  margin: 6px 0 0;
+  padding: 0 0 0 10px;
+  list-style: none;
+  border-left: 2px solid var(--line);
+  font-size: var(--fs-s);
+}
+.src-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  overflow-wrap: anywhere;
 }
 .hosts-inline {
   color: var(--text-3);

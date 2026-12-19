@@ -92,6 +92,7 @@ func main() {
 	q := flag.String("q", "晴天", "search keyword")
 	verbose := flag.Bool("v", false, "print plugin log lines")
 	noAudio := flag.Bool("skip-audio", false, "do not fetch the first bytes of audio URLs")
+	source := flag.String("source", "", "check only this source id of a multi-source plugin")
 	qualityList := flag.String("quality", ",high", "comma-separated qualities to ask url() for (\"\" = auto; low, standard, higher, high, lossless)")
 	settings := sets{}
 	flag.Var(settings, "set", "setting key=value (repeatable)")
@@ -116,11 +117,47 @@ func main() {
 			}
 		},
 	}
-	p, err := plugin.Load(string(b), env)
+	pack, err := plugin.LoadPack(string(b), env)
 	if err != nil {
 		report(false, "load", "%v", err)
 		os.Exit(1)
 	}
+	units := pack.Units
+	if *source != "" {
+		units = nil
+		for _, u := range pack.Units {
+			if u.ID == *source {
+				units = []*plugin.Unit{u}
+			}
+		}
+		if len(units) == 0 {
+			fmt.Fprintf(os.Stderr, "no source %q in %s (it has: %s)\n", *source, pack.Header.ID, sourceIDs(pack))
+			os.Exit(2)
+		}
+	}
+	fmt.Printf("# %s %s (%s): %d source(s)\n", pack.Header.ID, pack.Header.Version, pack.Header.Name, len(units))
+	for _, u := range units {
+		if u.Plugin == nil {
+			report(false, "load "+u.ID, "%s", u.Err)
+			continue
+		}
+		checkSource(u.Plugin, *q, *verbose, *noAudio, strings.Split(*qualityList, ","))
+	}
+	fmt.Printf("# %s: %d failed\n", pack.Header.ID, fails)
+	os.Exit(fails)
+}
+
+// sourceIDs is the ids of the sources of pack, for the message of an unknown -source.
+func sourceIDs(pack *plugin.Pack) string {
+	ids := make([]string, len(pack.Units))
+	for i, u := range pack.Units {
+		ids[i] = u.ID
+	}
+	return strings.Join(ids, ", ")
+}
+
+// checkSource exercises every capability one source exports, the way OpenTone calls it.
+func checkSource(p *plugin.Plugin, q string, verbose, noAudio bool, qualities []string) {
 	a := plugin.NewProvider(p)
 	caps := a.Caps()
 	report(true, "load", "%s %s (%s) hosts=%v caps=%+v", p.ID, p.Version, p.Name, p.Hosts, caps)
@@ -129,7 +166,7 @@ func main() {
 	if caps.Search {
 		for page := 1; page <= 2; page++ {
 			t0 := time.Now()
-			songs, more, err := a.Search(context.Background(), *q, page, 30)
+			songs, more, err := a.Search(context.Background(), q, page, 30)
 			name := fmt.Sprintf("search p%d", page)
 			if err != nil {
 				report(false, name, "%v (%v)", describe(err), time.Since(t0).Round(time.Millisecond))
@@ -158,7 +195,7 @@ func main() {
 			s = songs[0]
 			label += " (unplayable song)"
 		}
-		for _, quality := range strings.Split(*qualityList, ",") {
+		for _, quality := range qualities {
 			quality = strings.TrimSpace(quality)
 			name := label
 			if quality != "" {
@@ -171,7 +208,7 @@ func main() {
 				continue
 			}
 			detail := ""
-			if !*noAudio {
+			if !noAudio {
 				detail, err = probeAudio(a, ur)
 				if err != nil {
 					report(false, name, "%s: url ok but audio fetch failed: %v", s.Name, err)
@@ -224,7 +261,7 @@ func main() {
 		}
 	}
 	if caps.PlaylistSearch {
-		l, err := a.SearchPlaylists(*q)
+		l, err := a.SearchPlaylists(q)
 		firstSongs("searchPlaylists", l, err)
 	}
 	if caps.PlaylistCategory {
@@ -249,7 +286,7 @@ func main() {
 		}
 	}
 	if caps.Album {
-		albums, err := a.SearchAlbums(*q)
+		albums, err := a.SearchAlbums(q)
 		if err != nil || len(albums) == 0 {
 			report(false, "searchAlbums", "%d, %v", len(albums), describe(err))
 		} else {
@@ -258,8 +295,6 @@ func main() {
 			report(err == nil && len(songs) > 0, "albumSongs", "%d songs %v; %s", len(songs), describe(err), songLine(songs, 2))
 		}
 	}
-	fmt.Printf("# %s: %d failed\n", p.ID, fails)
-	os.Exit(fails)
 }
 
 func describe(err error) string {

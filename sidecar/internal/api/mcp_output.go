@@ -267,10 +267,17 @@ func (s *Server) outputSchemas() map[string]toolSchema {
 		"kind", oneOf([]string{"install", "upgrade", "reinstall", "downgrade"}, "相对已装版本是安装、升级、重装还是降级"),
 		"caps", pluginCaps(),
 		"hosts", stringsArr("会访问的网站"),
-		"new_hosts", stringsArr("这次新增的网站"),
+		"new_hosts", stringsArr("这次新增的网站（所有音源合起来）"),
 		"settings", pluginSettings(),
 		"size", num("源码字节数"),
 		"old_version", str("已装版本，首次安装时省略"),
+		"sources", arr("这个插件带的音源，每个有自己的网站、能力与设置", obj(true,
+			"id", str("音源 id"), "name", str("名称"), "hosts", stringsArr("会访问的网站"),
+			"new_hosts", stringsArr("这个音源新增的网站"), "caps", pluginCaps(), "settings", pluginSettings(),
+		)),
+		"added_sources", arr("升级时新增的音源", pluginSourceRefShape()),
+		"removed_sources", arr("升级时移除的音源（它们的设置与 ot.store 会清掉）", pluginSourceRefShape()),
+		"takeover", arr("会被这个插件接管的已单独安装的单音源插件（设置保留）", pluginSourceRefShape()),
 	), map[string]any{"code": examplePluginSource})
 	add("install_plugin", obj(true,
 		"installed", addProps(pluginShape(), "kind", str("安装类型")),
@@ -449,17 +456,38 @@ func capsShape() map[string]any {
 
 func pluginShape() map[string]any {
 	return obj(false,
-		"id", str("插件 id，就是平台 id"),
+		"id", str("插件 id（安装、升级、卸载按它；一个插件提供一个或多个音源）"),
 		"name", str("名称"),
 		"version", str("版本"),
 		"enabled", flag("是否启用"),
 		"running", flag("是否在运行"),
-		"hosts", stringsArr("会访问的网站"),
+		"hosts", stringsArr("它提供的所有音源会访问的网站（并集）"),
 		"settings", pluginSettings(),
 		"caps", pluginCaps(),
 		"error", str("加载失败的原因"),
 		"description", str("插件自己的说明"),
+		"sources", arr("它提供的音源；歌曲里的平台 id 是音源 id", pluginSourceShape()),
 	)
+}
+
+// pluginSourceShape is one 音源 of a plugin.
+func pluginSourceShape() map[string]any {
+	return obj(false,
+		"id", str("音源 id：歌曲、歌单、song_ref 里的平台 id"),
+		"name", str("名称"),
+		"description", str("音源自己的说明"),
+		"hosts", stringsArr("这个音源会访问的网站"),
+		"running", flag("是否在运行"),
+		"stuck", num("卡住的 VM 数"),
+		"caps", pluginCaps(),
+		"error", str("这个音源没载入的原因"),
+		"settings", pluginSettings(),
+	)
+}
+
+// pluginSourceRefShape names a 音源 in the install preview.
+func pluginSourceRefShape() map[string]any {
+	return obj(true, "id", str("音源 id"), "name", str("名称"))
 }
 
 func pluginSettings() map[string]any {

@@ -97,9 +97,13 @@ type PluginItem struct {
 	DeclaredName    string   `json:"declaredName,omitempty"`    // the manifest's name, for display only
 	DeclaredVersion string   `json:"declaredVersion,omitempty"` // the manifest's version, for display only
 	Hosts           []string `json:"hosts"`                     // what the header declares, for display before the check
+	Sources         []Source `json:"sources"`                   // the 音源 it provides, for display before the check
 	Text            string   `json:"-"`
 	path            string   // the zip entry, for a manifest's relative link
 }
+
+// Source is one 音源 a plugin provides (the runtime's view of it), for display before the check.
+type Source = plugin.Source
 
 // Pending is a link the input names and that has to be downloaded before it can be used: a plugin, or
 // (when a manifest or a link leads to a zip) the zip itself, read again as one more input.
@@ -538,19 +542,23 @@ func (r *Result) splitPlugins(text, source, origin, sourceURL, zipPath string) {
 		}
 		seg := text[start[i]:end]
 		label := segmentLabel(i, source)
-		h, err := plugin.ParseHeader(seg)
+		f, err := plugin.ParseFile(seg)
 		if err != nil {
 			r.skip(label, err.Error())
 			continue
 		}
-		it := PluginItem{ID: h.ID, Name: h.Name, Version: h.Version, UpdateURL: h.UpdateURL, DownloadURL: h.DownloadURL,
-			Hosts: h.Hosts, SHA256: sha256Hex(seg), Size: len(seg), Source: label, Origin: origin,
-			SourceURL: sourceURL, Text: seg}
+		it := PluginItem{ID: f.Header.ID, Name: f.Header.Name, Version: f.Header.Version,
+			UpdateURL: f.Header.UpdateURL, DownloadURL: f.Header.DownloadURL,
+			Hosts: plugin.SourceHosts(f.Sources), Sources: f.Sources, SHA256: sha256Hex(seg), Size: len(seg),
+			Source: label, Origin: origin, SourceURL: sourceURL, Text: seg}
 		if i == 0 {
 			it.path = cleanZipPath(zipPath)
 		}
 		if it.Hosts == nil {
 			it.Hosts = []string{}
+		}
+		if it.Sources == nil {
+			it.Sources = []Source{}
 		}
 		r.Plugins = append(r.Plugins, it)
 	}

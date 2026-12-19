@@ -29,7 +29,7 @@ func TestParseHeaderRejects(t *testing.T) {
 		"short id":    src(map[string]string{"id": "d"}, ""),
 		"reserved":    src(map[string]string{"id": "local"}, ""),
 		"bad version": src(map[string]string{"version": "1.0"}, ""),
-		"api 2":       src(map[string]string{"api": "2"}, ""),
+		"api 3":       src(map[string]string{"api": "3"}, ""),
 		"api text":    src(map[string]string{"api": "one"}, ""),
 		"star host":   src(map[string]string{"hosts": "*"}, ""),
 		"ip host":     src(map[string]string{"hosts": "1.2.3.4"}, ""),

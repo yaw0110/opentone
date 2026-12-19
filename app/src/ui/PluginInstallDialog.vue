@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useDialogFocus } from "../composables/useDialogFocus";
-import { capLabels, hostRows, installTitle, installVerb, originLabel, requester, settingsLine, shortSha } from "../utils/pluginView";
+import { capLabels, changeLines, hostRows, installTitle, installVerb, originLabel, previewSourceLines, requester, settingsLine, shortSha } from "../utils/pluginView";
 import Icon from "./Icon.vue";
 import { pluginInstallRequest } from "./pluginInstall";
 
@@ -11,6 +11,10 @@ const box = ref<HTMLElement | null>(null);
 const pv = computed(() => req.value?.preview);
 const hosts = computed(() => (pv.value ? hostRows(pv.value.hosts, pv.value.newHosts, pv.value.kind) : []));
 const caps = computed(() => capLabels(pv.value?.caps));
+/** Each source with its own sites and settings; a plugin may bring several. */
+const srcs = computed(() => (pv.value ? previewSourceLines(pv.value) : []));
+/** What an upgrade adds or drops and what an install takes over. */
+const changes = computed(() => (pv.value ? changeLines(pv.value) : []));
 const asker = computed(() => requester(req.value?.source));
 
 const left = ref(0);
@@ -50,22 +54,47 @@ useDialogFocus(() => !!req.value, box, () => choose(false));
             <div v-if="pv.homepage"><dt>主页</dt><dd class="mono">{{ pv.homepage }}</dd></div>
             <div v-if="pv.description"><dt>说明</dt><dd>{{ pv.description }}</dd></div>
             <div><dt>来源</dt><dd class="src">{{ originLabel(pv.origin, pv.sourceUrl) }}</dd></div>
-            <div>
-              <dt>将访问的网站</dt>
-              <dd>
-                <ul v-if="hosts.length" class="hosts" aria-label="将访问的网站">
-                  <li v-for="h in hosts" :key="h.host" :class="{ fresh: h.isNew }">
-                    <span class="mono">{{ h.host }}</span>
-                    <span v-if="h.isNew" class="tag warn">新增</span>
-                  </li>
-                </ul>
-                <span v-else class="muted">不联网</span>
-              </dd>
-            </div>
-            <div><dt>提供的功能</dt><dd>{{ caps.join("、") || "—" }}</dd></div>
-            <div v-if="pv.settings.length"><dt>需要填写</dt><dd>{{ settingsLine(pv.settings) }}<span class="faint">（装好后在「设置 → 音源」里填）</span></dd></div>
+            <!-- 一个插件带的音源：每个音源自己的网站、能力与设置 -->
+            <template v-if="srcs.length">
+              <div v-for="(s, i) in srcs" :key="s.id" :data-testid="`install-source-${s.id}`">
+                <dt>{{ srcs.length > 1 ? `音源 ${i + 1}` : "音源" }}</dt>
+                <dd>
+                  <div class="src-title"><strong>{{ s.name }}</strong><span class="mono faint">{{ s.id }}</span></div>
+                  <div class="src-caps">{{ s.caps.join("、") || "—" }}</div>
+                  <ul v-if="s.hosts.length" class="hosts" aria-label="将访问的网站">
+                    <li v-for="h in s.hosts" :key="h.host" :class="{ fresh: h.isNew }">
+                      <span class="mono">{{ h.host }}</span>
+                      <span v-if="h.isNew" class="tag warn">新增</span>
+                    </li>
+                  </ul>
+                  <span v-else class="muted">不联网</span>
+                  <div v-if="s.settings.length" class="src-settings">
+                    需要填写：{{ settingsLine(s.settings) }}<span class="faint">（装好后在「设置 → 音源」里填）</span>
+                  </div>
+                </dd>
+              </div>
+            </template>
+            <template v-else>
+              <div>
+                <dt>将访问的网站</dt>
+                <dd>
+                  <ul v-if="hosts.length" class="hosts" aria-label="将访问的网站">
+                    <li v-for="h in hosts" :key="h.host" :class="{ fresh: h.isNew }">
+                      <span class="mono">{{ h.host }}</span>
+                      <span v-if="h.isNew" class="tag warn">新增</span>
+                    </li>
+                  </ul>
+                  <span v-else class="muted">不联网</span>
+                </dd>
+              </div>
+              <div><dt>提供的功能</dt><dd>{{ caps.join("、") || "—" }}</dd></div>
+              <div v-if="pv.settings.length"><dt>需要填写</dt><dd>{{ settingsLine(pv.settings) }}<span class="faint">（装好后在「设置 → 音源」里填）</span></dd></div>
+            </template>
             <div><dt>校验码</dt><dd class="mono">{{ shortSha(pv.sha256) }}</dd></div>
           </dl>
+          <ul v-if="changes.length" class="changes" data-testid="install-changes">
+            <li v-for="c in changes" :key="c"><Icon name="alert" :size="12" />{{ c }}</li>
+          </ul>
           <p class="warn-note">
             <Icon name="alert" :size="14" />
             <span>这是第三方代码，OpenTone 不提供也不审核；它能访问上面列出的网站，能占用本机资源。只安装你信任的音源。</span>
@@ -126,6 +155,41 @@ useDialogFocus(() => !!req.value, box, () => choose(false));
 .hosts li.fresh .mono {
   color: var(--text);
   font-weight: 500;
+}
+.src-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.src-caps {
+  color: var(--text-2);
+  font-size: var(--fs-s);
+}
+.src-settings {
+  margin-top: 4px;
+  font-size: var(--fs-s);
+  overflow-wrap: anywhere;
+}
+.changes {
+  display: grid;
+  gap: 4px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-2);
+  font-size: var(--fs-s);
+  line-height: 1.5;
+}
+.changes li {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  overflow-wrap: anywhere;
+}
+.changes :deep(svg) {
+  flex: none;
+  margin-top: 3px;
 }
 .warn-note {
   display: flex;

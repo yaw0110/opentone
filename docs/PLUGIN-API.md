@@ -1,9 +1,10 @@
-# OpenTone 音源插件开发指南（`@api 1`）
+# OpenTone 音源插件开发指南（`@api 1` 与 `@api 2`）
 
-OpenTone 自己不带任何商业音乐平台。「歌从哪里来」由**音源插件**决定：一个音源就是一个 JS 文件。用户在「设置 → 音源」里从文件或链接导入，也可以让 OpenTone 里的助手（或通过 MCP 连接的外部 agent）安装，安装前一定会弹出确认框。安装包另带一个 Jamendo（CC 授权音乐）音源（`builtin`）：首次启动时自动安装并启用，只做一次，卸载后不会装回；设置里也能手动装上。
+OpenTone 自己不带任何商业音乐平台。「歌从哪里来」由**音源插件**决定：一个插件是一个 JS 文件，里面可以只有一个音源（`@api 1`，音源 id = 插件 id），也可以带多个音源（`@api 2`）。安装、升级、卸载、确认都按**插件**；歌曲、歌单、映射里的平台 id 是**音源 id**。用户在「设置 → 音源」里从文件或链接导入，也可以让 OpenTone 里的助手（或通过 MCP 连接的外部 agent）安装，安装前一定会弹出确认框。安装包另带一个 Jamendo（CC 授权音乐）音源（`builtin`）：首次启动时自动安装并启用，只做一次，卸载后不会装回；设置里也能手动装上。
 
 本文只讲接口。示例：
 - [`docs/plugin-examples/hello.js`](plugin-examples/hello.js)：不联网的最小示例，用假数据演示能力、设置项、`ot.store` 与报错。
+- [`docs/plugin-examples/hello-pack.js`](plugin-examples/hello-pack.js)：一个插件两个音源，演示共用前置代码、各自的搜索与设置项。
 - [`sidecar/internal/plugin/examples/jamendo-cc.js`](../sidecar/internal/plugin/examples/jamendo-cc.js)：用 Jamendo 公开接口播放 CC 授权音乐，演示 `ot.http`、带默认值的 client_id 设置项、榜单。这份文件只留这一处，用 `go:embed` 编进 sidecar；没有 `client_id` 时用附带的公用 id（可能被限流），也可以填自己申请的。
 
 > 插件是第三方代码，OpenTone 不提供也不审核。请只发布你有权使用的接口；不要在插件里内置别人的账号或凭证。
@@ -43,19 +44,71 @@ module.exports = {
 
 | 字段 | 必填 | 规则 |
 |---|---|---|
-| `@id` | 是 | `^[a-z][a-z0-9_-]{1,31}$`。**就是平台 id**：歌单、映射、下载记录都按 `id:歌曲id` 记住歌，发布后不要改。`local` 保留 |
-| `@name` | 是 | 显示名，≤ 32 字 |
-| `@version` | 是 | `x.y.z`，可带 `-pre`。同 `@id` 再装时，界面按版本标「升级 / 重新安装 / 降级」 |
-| `@api` | 是 | 写 `1` |
-| `@hosts` | 否 | 插件会访问的全部域名，逗号分隔：`ot.http`、`url()` 返回的音频地址、封面、播放时的跳转都只能落在这里。`api.example.com` 精确匹配；`*.example.com` 匹配所有子域（不含 `example.com` 本身）。不能写 `*`、IP、`localhost`、`.local`。**不写 = 不能联网**。安装确认框会把它们列给用户看 |
+| `@id` | 是 | **插件 id**，`^[a-z][a-z0-9_-]{1,31}$`，同一台机器上唯一；`local` 保留。它不是平台 id（只有单音源插件才恰好相同）：歌单、映射、下载记录按**音源 id** 记住歌，发布后不要改 |
+| `@name` | 是 | 插件显示名，≤ 32 字 |
+| `@version` | 是 | `x.y.z`，可带 `-pre`。同 `@id` 再装时，界面按版本标「升级 / 重新安装 / 降级」；音源没有自己的版本 |
+| `@api` | 是 | 写 `1`（一个音源）或 `2`（带音源段，见 §2a） |
+| `@hosts` | 否 | 插件会访问的全部域名，逗号分隔：`ot.http`、`url()` 返回的音频地址、封面、播放时的跳转都只能落在这里。`api.example.com` 精确匹配；`*.example.com` 匹配所有子域（不含 `example.com` 本身）。不能写 `*`、IP、`localhost`、`.local`。**不写 = 不能联网**。`@api 2` 写在每个音源头上，插件头不许写。安装确认框会把它们列给用户看 |
 | `@author` `@homepage` `@description` | 否 | 展示用；`@homepage` 必须是 https，`@description` ≤ 200 字 |
 | `@updateURL` `@downloadURL` | 否 | 新版本发布在哪里（同 Tampermonkey 用户脚本的同名键），必须是 https。现在只解析并记下，**不会自动更新**；从链接安装而没写时，记下的就是安装来源地址 |
 
 文件 ≤ 1 MB，UTF-8。代码风格是 CommonJS：`module.exports = { … }`；没有 `require`，所有代码写在一个文件里。
 
+## 2a. 一个插件多个音源（`@api 2`）
+
+**什么时候拆成多个音源**：几个网站（或同一个网站的不同入口）共用同一段签名、解密、格式化代码，但各有自己的音源 id、`@hosts`、设置项或功能——把它们放进一个插件，用户装一次就得到全部，升级也一起。**什么时候还是一个音源**：只连一个网站、一套凭证；或者两段代码的网站与凭证完全不同、生命周期也不同，分成两个插件更好装也好卸。
+
+格式：插件头写 `@api 2`，不写 `@hosts`；插件头之后可以有一段**共用前置代码**（每个音源的沙箱里都会先执行），然后每个音源一段 `// ==OpenToneSource==` … `// ==/OpenToneSource==`，每段之后是这个音源的 `module.exports`：
+
+```js
+// ==OpenTonePlugin==
+// @id          demo-pack
+// @name        示例音源包
+// @version     1.0.0
+// @api         2
+// @author      someone
+// ==/OpenTonePlugin==
+
+// 共用前置代码（可选）：每个音源都会先执行一遍
+function sign(s) { return ot.crypto.md5("salt" + s); }
+
+// ==OpenToneSource==
+// @id          alpha
+// @name        甲音源
+// @hosts       api.alpha.example, *.cdn.alpha.example
+// @description 可选
+// ==/OpenToneSource==
+module.exports = {
+  settings: [{ key: "cookie", label: "Cookie", type: "password" }],
+  async search(keyword, page, pageSize) { /* … */ },
+  async url(song, quality) { /* … */ },
+};
+
+// ==OpenToneSource==
+// @id          beta
+// @name        乙音源
+// @hosts       beta.example
+// ==/OpenToneSource==
+module.exports = { async search() { /* … */ } };
+```
+
+规则：
+
+- `@id`、`@name`、`@hosts`、`@description` 的规则与插件头相同（`@id` 不能是保留名 `local`）；同一文件里音源 id 不得重复，可以等于插件 id。一个插件最多 32 个音源。
+- 每个音源各自满足「`search` 与 `url` 至少有一个」，`stream`、`settings`、能力推导都按这个音源自己的 `module.exports` 算。
+- 每个音源一个独立沙箱：自己的 VM 池、自己的 `@hosts`（甲访问不了乙声明的网站）、自己的 `ot.store` 前缀（`plugin:<音源 id>:`）与自己的设置项分节。甲读不到乙的设置与存储。
+- 共用前置代码在每个音源的沙箱里各执行一遍；模块级变量因此各有一份，不要拿它当跨调用、跨音源的共享状态（要共享就用 `ot.store`，但只限同一个音源）。
+- 编译时保持行号：报错里的行号就是文件里的行号。
+- 注释头与音源段按**行**识别，主程序不解析 JS 语法：`// ==OpenTonePlugin==`、`// ==/OpenTonePlugin==`、`// ==OpenToneSource==`、`// ==/OpenToneSource==` 必须从这一行的开头写（前面只允许空白），这一行除它之外不要写别的内容。字符串、模板字符串、块注释里出现同样的一行也会被当成头/音源段——不要把这些标记放进代码或注释文本里。
+- 只有一个音源就别用 `@api 2`：写 `@api 1`（音源 id = 插件 id），安装确认与设置都更直接。反过来，`@api 1` 的文件里出现音源段会被拒绝，并提示改 `@api 2`。
+
+## 2b. 通过订阅分发
+
+插件也可以放在一个 https 订阅清单里（MusicFree 形状，`{"plugins":[…]}`），sidecar 每次启动重新取，只放内存，不写本机文件。订阅方更新某个已批准的插件、新增了音源而新音源的 `@hosts` 都在这个插件已批准的范围内时，用户不用再确认就载入；新增了范围外的网站才提示「重新确认」。各音源的设置与 `ot.store` 互不可见，新音源读不到别的音源的凭证。
+
 ## 3. 导出的函数与能力
 
-导出了哪些函数，就有哪些能力；不用另外声明。`search` 与 `url` 至少要有一个。
+每个音源导出了哪些函数，它就有哪些能力；不用另外声明。`search` 与 `url` 至少要有一个。
 
 | 函数 | 能力 | 返回 |
 |---|---|---|
@@ -99,7 +152,7 @@ module.exports = {
 | `vip` `preview` | boolean | 需要会员 / 只能试听 |
 | `extra` | { [key]: string } | **你自己的数据**，随歌曲存进歌单、队列、下载记录，之后 `url(song)`、`lyrics(song)` 收到的 song 带着它。合计 ≤ 2 KB；键 `playable` `vip` `preview` `preview_only` 被主程序占用，写了会被删掉 |
 
-`source` / `platform` 由主程序填成插件的 `@id`。一次最多 100 首（列表 200 项），多的截断。必填字段缺失或类型不对，这次调用就算失败（不会把半截数据交给界面）。
+`source` / `platform` 由主程序填成提供这首歌的**音源**的 `@id`。一次最多 100 首（列表 200 项），多的截断。必填字段缺失或类型不对，这次调用就算失败（不会把半截数据交给界面）。
 
 ### List（榜单、歌单、专辑）
 
@@ -163,7 +216,7 @@ ot.encode.hex(data, in = "utf8");      ot.encode.unhex(hex, out = "utf8");
 
 ### `ot.store`
 
-插件自己的小键值存储，跨调用、跨重启都在（同一插件的多个调用可能跑在不同的 VM 里，**模块级变量不可靠**，要共享的状态放这里）：
+每个音源自己的小键值存储（同一个插件的音源各一份），跨调用、跨重启都在（同一个音源的多个调用可能跑在不同的 VM 里，**模块级变量不可靠**，要共享的状态放这里）：
 
 ```js
 ot.store.get(key);                // 字符串或 null
@@ -171,7 +224,7 @@ ot.store.set(key, value, ttlSeconds?);
 ot.store.delete(key);
 ```
 
-键 ≤ 128 字节，值 ≤ 64 KB，每个插件合计 ≤ 1 MB。卸载插件时清空。
+键 ≤ 128 字节，值 ≤ 64 KB，每个音源合计 ≤ 1 MB。卸载插件时清空它全部音源的；升级移除某个音源时清空那一个的。
 
 ### `ot.settings`
 
@@ -202,6 +255,7 @@ settings: [
 ],
 ```
 
+- 设置项属于**音源**：`@api 2` 的每个音源写在自己的 `module.exports.settings` 里，界面按音源分开展示与保存，`ot.settings.get` 只读得到这个音源的那一节。
 - `type`：`text`、`password`、`select`（要 `options`）、`switch`。最多 20 项，`key` 合 `^[a-zA-Z][a-zA-Z0-9_]{0,31}$`。
 - `default`：用户没填时 `ot.settings.get(key)` 返回它；用户填了自己的值就用用户的，清空后回到默认值。
 - 值只保存在用户本机（与 OpenTone 的配置同目录，仅本人可读），不进数据库、日志、会话导出；`password` 类的值在日志里被打码，界面上只显示「已填写」，**助手与外部 agent 既看不到也改不了**。
@@ -253,10 +307,11 @@ OpenTone 仓库带一个命令行检查工具，对真实接口逐项调用你�
 ```bash
 cd sidecar
 go run ./cmd/opentone-plugin-check -q 晴天 -set token=xxx /path/to/plugin.js
+go run ./cmd/opentone-plugin-check -q 晴天 -source alpha /path/to/pack.js
 ```
 
-播放地址默认按自动和 `high` 各取一次；`-quality ,standard,lossless` 改成别的档位组合（空项 = 自动）。
+`@api 2` 的文件默认逐个音源检查；`-source <音源 id>` 只检查其中一个。播放地址默认按自动和 `high` 各取一次；`-quality ,standard,lossless` 改成别的档位组合（空项 = 自动）。
 
 ## 10. 版本兼容
 
-`@api 1` 发布后只增不改：新的宿主接口、可选字段会加上，现有的行为不会变。将来的 `@api 2` 插件在只认 1 的 OpenTone 上会被拒绝安装，并说明原因。
+`@api 1` 与 `@api 2` 发布后都只增不改：新的宿主接口、可选字段会加上，现有的行为不会变。`@api 2` 在只认 1 的旧版 OpenTone 上会被拒绝安装，并说明原因（有意如此：旧版不认识音源段，不能装半个插件）。

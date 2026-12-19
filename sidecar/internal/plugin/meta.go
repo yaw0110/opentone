@@ -1,5 +1,6 @@
-// Package plugin runs 音源插件: one JS file per source, loaded into a goja sandbox and
-// exposed to the rest of the sidecar as a provider.Provider. The rules are in
+// Package plugin runs 音源插件: a JS file holds one plugin, and a plugin holds one or more sources
+// (@api 2; an @api 1 file is a plugin with a single source). Each source runs in its own goja sandbox
+// and is exposed to the rest of the sidecar as a provider.Provider. The rules are in
 // docs/PLUGIN-SPEC.md; the implementation notes are in docs/wiki/platform/plugins.md.
 package plugin
 
@@ -13,8 +14,15 @@ import (
 	"unicode/utf8"
 )
 
-// APIVersion is the only @api this build understands.
+// APIVersion is the @api of a single-source file: the plugin itself is its one source.
 const APIVersion = 1
+
+// APIVersionPack is the @api of a file that carries ==OpenToneSource== blocks (a plugin with several
+// sources). A build that does not know it refuses the file, as intended.
+const APIVersionPack = 2
+
+// MaxSources bounds the sources of one plugin file.
+const MaxSources = 32
 
 // MaxSourceBytes bounds a plugin file.
 const MaxSourceBytes = 1 << 20
@@ -50,6 +58,9 @@ type Header struct {
 const (
 	headerStart = "// ==OpenTonePlugin=="
 	headerEnd   = "// ==/OpenTonePlugin=="
+	// The blocks of an @api 2 file: one per source, after the plugin header.
+	sourceStart = "// ==OpenToneSource=="
+	sourceEnd   = "// ==/OpenToneSource=="
 )
 
 // ParseError is a readable reason a plugin file was refused (shown to the user and the model as is).
@@ -80,9 +91,14 @@ func ParseHeader(src string) (*Header, error) {
 	if start < 0 || closeAt < 0 {
 		return nil, perr("缺少 " + headerStart + " … " + headerEnd + " 注释头")
 	}
+	return parseHeaderKeys(strings.Split(src[start:closeAt], "\n"))
+}
+
+// parseHeaderKeys reads the @key lines of one header block.
+func parseHeaderKeys(lines []string) (*Header, error) {
 	h := &Header{Hosts: []string{}}
 	seen := map[string]bool{}
-	for _, line := range strings.Split(src[start:closeAt], "\n") {
+	for _, line := range lines {
 		m := headerKey.FindStringSubmatch(strings.TrimSpace(line))
 		if m == nil {
 			continue
@@ -147,7 +163,7 @@ func (h *Header) validate() error {
 		return perr("@version %q 不是 x.y.z 形式的版本号", h.Version)
 	}
 	if !seenAPI(h.API) {
-		return perr("@api %d 不受支持（这个版本的 OpenTone 只认 @api %d）", h.API, APIVersion)
+		return perr("@api %d 不受支持（这个版本的 OpenTone 只认 @api %d 和 %d）", h.API, APIVersion, APIVersionPack)
 	}
 	for _, k := range []struct{ name, v string }{{"homepage", h.Homepage}, {"updateURL", h.UpdateURL}, {"downloadURL", h.DownloadURL}} {
 		if !httpsURL(k.v) {
@@ -181,7 +197,7 @@ func httpsURL(v string) bool {
 	return err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil
 }
 
-func seenAPI(n int) bool { return n == APIVersion }
+func seenAPI(n int) bool { return n == APIVersion || n == APIVersionPack }
 
 func checkHostPattern(p string) error {
 	bare := strings.TrimPrefix(p, "*.")
@@ -249,4 +265,215 @@ func atoiOr0(parts []string, i int) int {
 	}
 	n, _ := strconv.Atoi(parts[i])
 	return n
+}
+
+// Source is one ==OpenToneSource== block: one runnable 音源 inside a plugin. For an @api 1 file the
+// plugin itself is its only source (the plugin's id, name and @hosts).
+type Source struct {
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Description string   `json:"description,omitempty"`
+	Hosts       []string `json:"hosts"`
+}
+
+// File is a whole plugin file: the plugin header and its sources, each with the text compiled for it.
+type File struct {
+	Header  *Header
+	Sources []Source
+	// Texts has one entry per source: the shared lead-in (everything before the first source block)
+	// plus that source's body. Everything else is blanked, so line numbers match the file.
+	Texts []string
+}
+
+// SourceHosts is the union of the sources' @hosts, in the order they first appear.
+func SourceHosts(ss []Source) []string {
+	out := []string{}
+	seen := map[string]bool{}
+	for _, s := range ss {
+		for _, h := range s.Hosts {
+			if !seen[h] {
+				seen[h] = true
+				out = append(out, h)
+			}
+		}
+	}
+	return out
+}
+
+// ParseFile reads a whole plugin file: the plugin header and its sources (@api 2), or the one source
+// an @api 1 plugin is.
+func ParseFile(src string) (*File, error) {
+	if len(src) > MaxSourceBytes {
+		return nil, perr("插件文件超过 1 MB")
+	}
+	if !utf8.ValidString(src) {
+		return nil, perr("插件文件不是 UTF-8 文本")
+	}
+	src = strings.TrimPrefix(src, "\uFEFF")
+	lines := strings.SplitAfter(src, "\n")
+	hs, he := -1, -1
+	for i, ln := range lines {
+		t := strings.TrimSpace(ln)
+		if hs < 0 {
+			if strings.HasPrefix(t, headerStart) {
+				hs = i
+			}
+			continue
+		}
+		if strings.HasPrefix(t, headerEnd) {
+			he = i
+			break
+		}
+	}
+	if hs < 0 || he < 0 {
+		return nil, perr("缺少 " + headerStart + " … " + headerEnd + " 注释头")
+	}
+	h, err := parseHeaderKeys(lines[hs+1 : he])
+	if err != nil {
+		return nil, err
+	}
+
+	// the source blocks, as pairs of line numbers (the opening and closing marker lines)
+	type span struct{ start, end int }
+	var spans []span
+	for i := 0; i < len(lines); i++ {
+		t := strings.TrimSpace(lines[i])
+		switch {
+		case strings.HasPrefix(t, sourceStart):
+			j := i + 1
+			for ; j < len(lines); j++ {
+				tt := strings.TrimSpace(lines[j])
+				if strings.HasPrefix(tt, sourceEnd) {
+					break
+				}
+				if strings.HasPrefix(tt, sourceStart) {
+					return nil, perr("第 %d 行的音源段没有用 %s 结束", i+1, sourceEnd)
+				}
+			}
+			if j >= len(lines) {
+				return nil, perr("第 %d 行的音源段没有用 %s 结束", i+1, sourceEnd)
+			}
+			spans = append(spans, span{i, j})
+			i = j
+		case strings.HasPrefix(t, sourceEnd):
+			return nil, perr("第 %d 行多了一个 %s", i+1, sourceEnd)
+		}
+	}
+
+	if h.API == APIVersion {
+		if len(spans) > 0 {
+			return nil, perr("带音源段（%s）的插件要写 @api %d", sourceStart, APIVersionPack)
+		}
+		return &File{Header: h, Sources: []Source{{ID: h.ID, Name: h.Name, Hosts: h.Hosts}}, Texts: []string{src}}, nil
+	}
+	if len(spans) == 0 {
+		return nil, perr("@api %d 的插件至少要有一个音源段（%s … %s）；只有一个音源就写 @api %d",
+			APIVersionPack, sourceStart, sourceEnd, APIVersion)
+	}
+	if len(spans) > MaxSources {
+		return nil, perr("一个插件最多 %d 个音源", MaxSources)
+	}
+	if len(h.Hosts) > 0 {
+		return nil, perr("@api %d 的插件头不写 @hosts：网站写在各音源头的 @hosts 上", APIVersionPack)
+	}
+
+	f := &File{Header: h}
+	seen := map[string]bool{}
+	for i, sp := range spans {
+		s, err := parseSourceKeys(lines[sp.start+1 : sp.end])
+		if err != nil {
+			return nil, err
+		}
+		if seen[s.ID] {
+			return nil, perr("音源 @id %q 写了不止一次", s.ID)
+		}
+		seen[s.ID] = true
+		bodyEnd := len(lines)
+		if i+1 < len(spans) {
+			bodyEnd = spans[i+1].start
+		}
+		f.Sources = append(f.Sources, *s)
+		f.Texts = append(f.Texts, unitText(lines, spans[0].start, sp.end, bodyEnd))
+	}
+	return f, nil
+}
+
+// unitText is what one source compiles: the shared lead-in (lines before the first source block) and
+// this source's body (after its closing marker, up to the next block), the other lines blanked so an
+// error reports the line number it has in the file.
+func unitText(lines []string, leadIn, markerEnd, bodyEnd int) string {
+	var b strings.Builder
+	for i, ln := range lines {
+		switch {
+		case i < leadIn, i > markerEnd && i < bodyEnd:
+			b.WriteString(ln)
+		case strings.HasSuffix(ln, "\n"):
+			b.WriteString("\n")
+		}
+	}
+	return b.String()
+}
+
+// parseSourceKeys reads the @key lines of one ==OpenToneSource== block.
+func parseSourceKeys(lines []string) (*Source, error) {
+	s := &Source{Hosts: []string{}}
+	seen := map[string]bool{}
+	for _, line := range lines {
+		m := headerKey.FindStringSubmatch(strings.TrimSpace(line))
+		if m == nil {
+			continue
+		}
+		key, val := m[1], m[2]
+		if seen[key] {
+			return nil, perr("音源头里 @%s 写了不止一次", key)
+		}
+		seen[key] = true
+		switch key {
+		case "id":
+			s.ID = val
+		case "name":
+			s.Name = val
+		case "description":
+			s.Description = val
+		case "hosts":
+			for _, part := range strings.Split(val, ",") {
+				if p := strings.ToLower(strings.TrimSpace(part)); p != "" {
+					s.Hosts = append(s.Hosts, p)
+				}
+			}
+		default:
+			// unknown keys are ignored, as in the plugin header
+		}
+	}
+	return s, s.validate()
+}
+
+func (s *Source) validate() error {
+	if s.ID == "" {
+		return perr("音源缺必填的 @id")
+	}
+	if s.Name == "" {
+		return perr("音源 %s 缺必填的 @name", s.ID)
+	}
+	if !idRe.MatchString(s.ID) {
+		return perr("音源 @id %q 不合格：只能用小写字母开头，2～32 位小写字母、数字、- 或 _", s.ID)
+	}
+	if ReservedIDs[s.ID] {
+		return perr("音源 @id %q 是保留名", s.ID)
+	}
+	if utf8.RuneCountInString(s.Name) > 32 {
+		return perr("音源 %s 的 @name 超过 32 个字", s.ID)
+	}
+	if utf8.RuneCountInString(s.Description) > 200 {
+		return perr("音源 %s 的 @description 超过 200 字", s.ID)
+	}
+	if len(s.Hosts) > 32 {
+		return perr("音源 %s 的 @hosts 最多 32 项", s.ID)
+	}
+	for _, host := range s.Hosts {
+		if err := checkHostPattern(host); err != nil {
+			return perr("音源 %s：%s", s.ID, err.(*ParseError).Msg)
+		}
+	}
+	return nil
 }

@@ -1,10 +1,10 @@
 # 音源插件规格
 
-状态：**已实现**。实现说明见 wiki `platform/plugins.md`，插件作者看 `docs/PLUGIN-API.md`。接口已定为 `@api 1`，只增不改。
+状态：**已实现**。实现说明见 wiki `platform/plugins.md`，插件作者看 `docs/PLUGIN-API.md`。接口已定为 `@api 1`（单音源）与 `@api 2`（一个插件多个音源），只增不改。
 
 ## 1. 目标与范围
 
-把“歌从哪来”从主程序里拿出去。一个音源就是一个 JS 文件，由用户（或用户让 AI）导入，在 sidecar 内嵌的沙箱里运行，对上层表现为现有的 Go 接口 `provider.Provider`。排序、换源、映射、下载队列和现有 Agent 工具都不用改。
+把“歌从哪来”从主程序里拿出去。一个**插件**是一个 JS 文件，由用户（或用户让 AI）导入；插件里有一个或多个**音源**（`@api 1` 就是一个音源、音源 id = 插件 id；`@api 2` 可以带多个）。每个音源在 sidecar 内嵌的沙箱里独立运行，对上层表现为现有的 Go 接口 `provider.Provider`。排序、换源、映射、下载队列和现有 Agent 工具都不用改。
 
 本规格覆盖：
 - 插件运行时（goja 沙箱 + `ot.*` 宿主接口）与适配层 `pluginProvider`；
@@ -54,13 +54,57 @@ module.exports = {
 };
 ```
 
+一个文件带多个音源时写 `@api 2`：插件头之后可以有**共用的前置代码**（每个音源的沙箱里都会先执行它），然后每个音源一段 `// ==OpenToneSource==` … `// ==/OpenToneSource==`，每段之后是这个音源的 `module.exports`：
+
+```js
+// ==OpenTonePlugin==
+// @id          demo-pack
+// @name        示例音源包
+// @version     1.0.0
+// @api         2
+// @author      someone
+// ==/OpenTonePlugin==
+
+// 共用前置代码（可选）：出现在第一个音源头之前
+function md5hex(s) { /* … */ }
+
+// ==OpenToneSource==
+// @id          alpha
+// @name        甲音源
+// @hosts       api.alpha.example, *.cdn.alpha.example
+// @description 可选
+// ==/OpenToneSource==
+module.exports = {
+  settings: [ /* 与 @api 1 相同 */ ],
+  async search(keyword, page, pageSize) { /* … */ },
+  async url(song, quality) { /* … */ },
+};
+
+// ==OpenToneSource==
+// @id          beta
+// @name        乙音源
+// @hosts       beta.example
+// ==/OpenToneSource==
+module.exports = { /* … */ };
+```
+
+`@api 2` 的规则：
+
+- 有音源段 ⇔ `@api 2`。`@api 2` 而没有任何音源段：拒绝。`@api 1` 的文件里出现 `// ==OpenToneSource==`：拒绝，并说明「带音源段的插件要写 @api 2」。旧版本应用遇到 `@api 2` 会以「@api 2 不受支持」拒绝，这是有意的。
+- 音源头的键：`@id`（必填，规则同插件 id：`^[a-z][a-z0-9_-]{1,31}$`，`local` 保留）、`@name`（必填，≤ 32 字）、`@hosts`（规则同现在的插件头）、`@description`（可选，≤ 200 字）。同一个键写两次、未知键的处理与插件头一致。音源 id 可以等于插件 id，但同一文件里不得重复。
+- 一个插件最多 32 个音源；整个文件仍 ≤ 1 MB。
+- 每个音源段的代码 = 共用前置代码 + 该段正文（从它的 `// ==/OpenToneSource==` 之后到下一个 `// ==OpenToneSource==` 之前或文件末尾）。编译时保持行号与原文件一致（不属于这个音源的行换成空行），报错里的行号才对得上。
+- 每个音源各自满足现在对单个插件的要求：`search` 与 `url` 至少导出一个；`stream`、`settings` 的校验照旧；能力由导出的函数决定。一个音源在沙箱里加载失败不影响其它音源；但整份文件一个音源都加载不起来时，插件在检查阶段就拒绝安装。
+- 注释头与音源段都按**行**识别，主程序不解析 JS 语法：`// ==OpenTonePlugin==`、`// ==/OpenTonePlugin==`、`// ==OpenToneSource==`、`// ==/OpenToneSource==` 必须从这一行的开头写（前面只允许空白），这一行除它之外不要写别的内容。字符串、模板字符串、块注释里出现同样的一行也会被当成头/音源段——不要把这些标记放进代码或注释文本里。
+- 「批量导入」里把多个 `// ==OpenTonePlugin==` 头拼在一个 `.js` 里的容错写法照旧（`sidecar/internal/setup/setup.go` 的 `splitPlugins`）：先按插件头切段，每段再按上面的规则解析（可以是 `@api 1`，也可以是带音源段的 `@api 2`）。
+
 | 头字段 | 必填 | 规则 |
 |---|---|---|
-| `@id` | 是 | `^[a-z][a-z0-9_-]{1,31}$`；同一台机器上唯一；**就是平台 id**，歌单、映射、`song_ref` 都按它引用歌，发布后不要改；`local` 保留 |
-| `@name` | 是 | 显示名，≤ 32 字 |
-| `@version` | 是 | semver 的 `x.y.z`（可带 `-pre`） |
-| `@api` | 是 | 目前只有 `1`；主程序不认识的版本拒绝安装 |
-| `@hosts` | 否 | 插件会访问的全部域名（`ot.http`、`url()`、封面、播放跳转），逗号分隔；`example.com` 精确匹配，`*.example.com` 匹配任意子域（不含 `example.com` 本身）；不允许 `*`、IP 字面量、`localhost`。不写 = 插件不能联网（纯假数据插件） |
+| `@id` | 是 | 插件 id，`^[a-z][a-z0-9_-]{1,31}$`，同一台机器上（未卸载的插件里）唯一；`local` 保留。**它不是平台 id**：歌单、映射、`song_ref` 按音源 id 引用歌。一个插件带一个音源（`@api 1`）时音源 id 就是它 |
+| `@name` | 是 | 插件显示名，≤ 32 字 |
+| `@version` | 是 | semver 的 `x.y.z`（可带 `-pre`）。音源没有自己的版本，`PluginProvider.PluginVersion()` 返回所属插件的版本 |
+| `@api` | 是 | `1` 或 `2`（见下）；主程序不认识的版本拒绝安装 |
+| `@hosts` | 否 | 只有 `@api 1` 的插件头能写：它会访问的全部域名，逗号分隔。`@api 2` 写在每个音源头上；插件头出现 `@hosts` 即拒绝。插件整体的 hosts（表里的 `hosts` 列、确认框总览）= 各音源 hosts 的并集 |
 | `@author` `@homepage` `@description` | 否 | 只用于展示；`@homepage` 必须是 https；`@description` ≤ 200 字 |
 | `@updateURL` `@downloadURL` | 否 | 含义同用户脚本（Tampermonkey 文档）的同名键：新版本发布在哪里。必须是 https、不带用户名口令。**本期只解析并记下，不做自动更新**；从链接安装而头部没写时，记下的就是安装来源地址 |
 
@@ -88,7 +132,7 @@ module.exports = {
 | `vip` `preview` | boolean | 需要会员 / 只能试听 |
 | `extra` | {string: string} | **插件自己的数据**，原样保存在歌单、队列、映射里；之后 `url(song)`、`lyrics(song)` 收到的 song 带着它。合计 ≤ 2 KB。键 `playable` `vip` `preview` `preview_only` 归主程序用，插件写了会被删掉 |
 
-`platform`/`source` 由主程序填成插件的 `@id`，插件写了也会被覆盖。
+`platform`/`source` 由主程序填成提供这首歌的**音源**的 `@id`（不是插件 id），插件写了也会被覆盖。
 
 - **List**（榜单、歌单、专辑）：`{ id, name, cover?, creator?, count?, desc?, playCount? }`。
 - **Category**：`{ id, name, group?, hot? }`。
@@ -149,23 +193,23 @@ ot.http.get(url, opts) / ot.http.post(url, opts)   // 简写
 
 ### 4.3 `ot.store`
 
-每个插件自己的小键值存储，比如缓存一个匿名 token：
+每个**音源**自己的小键值存储（同一个插件里的音源各一份，互相读不到），比如缓存一个匿名 token：
 - 接口：`await get(key)`、`await set(key, value, ttlSeconds?)`、`await delete(key)`。
-- 限额：值是字符串，单值 ≤ 64 KB，每个插件合计 ≤ 1 MB。
-- 存放：SQLite `kv` 表，键为 `plugin:<id>:<key>`。kv 不是业务数据，允许物理删。
-- 卸载插件时一并清除。
+- 限额：值是字符串，单值 ≤ 64 KB，每个音源合计 ≤ 1 MB。
+- 存放：SQLite `kv` 表，键为 `plugin:<音源 id>:<key>`。kv 不是业务数据，允许物理删。
+- 卸载插件时清除它全部音源的；升级时被移除的音源也按卸载清掉。
 
 ### 4.4 `ot.settings`
 
-插件在 `module.exports.settings` 里声明设置项：
+每个音源在自己的 `module.exports.settings` 里声明设置项：
 - 每项字段：`key`、`label`、`type: "text" | "password" | "select" | "switch"`，可选 `options`、`default`、`help`、`placeholder`；
 - 最多 20 项，`key` 符合 `^[a-zA-Z][a-zA-Z0-9_]{0,31}$`。
 
-用户在「音源」页填写，插件用 `ot.settings.get(key)` 读（同步，返回字符串；`switch` 是 `"true"`/`"false"`；没填过就用 `default`，没有 default 返回 `""`）。改设置后，下一次调用就能读到新值。
+用户在「音源」页按音源填写（`plugin-settings.json` 里按音源 id 分节），插件用 `ot.settings.get(key)` 读自己那一节（同步，返回字符串；`switch` 是 `"true"`/`"false"`；没填过就用 `default`，没有 default 返回 `""`）。改设置后，下一次调用就能读到新值。一个音源读不到另一个音源的设置。
 
 ### 4.5 其它
 
-- `ot.log.debug / info / warn(...)`：写进 sidecar 日志。前缀是插件 id，经现有脱敏，每插件每分钟最多 60 条。
+- `ot.log.debug / info / warn(...)`：写进 sidecar 日志。前缀是音源 id，经现有脱敏，每音源每分钟最多 60 条。
 - `ot.error(code, message)`：见 §3。
 - `ot.env`：`{ app: "<主程序版本>", api: 1, platform: "desktop" | "android" }`，只读。
 - `await ot.sleep(ms)`：≤ 3000 毫秒，且不超过本次调用的剩余时间。用于重试退避。
@@ -178,9 +222,9 @@ ot.http.get(url, opts) / ot.http.post(url, opts)   // 简写
 | 单次调用 | `search` 10 秒（api 层每平台 12 秒，插件要先于它给出自己的错误）；其它列表类 15 秒；`url` 20 秒；`lyrics` 10 秒 |
 | 超时与打断 | 到点后调用方立即返回超时，同时对 VM 发 `Interrupt`；被打断的 VM **丢弃不复用** |
 | 正则 | 每次匹配最长 1 秒（`regexp2.DefaultMatchTimeout`），超时在 JS 里抛 RangeError。goja 的正则回溯不检查打断标志，不设这个上限，病态正则会无限卡住（实测 `/^(a+)+$/` 跑了 7 分钟仍未结束） |
-| 并发 | 每个插件一个 VM 池，最多 4 个 VM，按需创建。goja 的 VM 不能多线程共用。池满时排队，排队时间计入超时。各 VM 分别执行顶层代码，**模块级变量不在调用之间共享**，跨调用的状态放 `ot.store` |
-| 卡死的 VM | 原生操作（如 `new Array(3e7).fill(0)`）打断不了，会在后台跑完才停。同一插件这样的 VM 达到 4 个时，新调用直接失败（`plugin_busy`），直到它们退出 |
-| 熔断 | 搜索连续失败 5 次（超时、报错、结果不合格；`not_found` 不算），该插件的搜索暂停 60 秒，期间直接返回 `plugin_paused`。播放、下载、歌词不熔断（用户主动的操作） |
+| 并发 | 每个**音源**一个 VM 池，最多 4 个 VM，按需创建（同一个插件的音源之间不共用 VM）。goja 的 VM 不能多线程共用。池满时排队，排队时间计入超时。各 VM 分别执行该音源的顶层代码，**模块级变量不在调用之间共享**，跨调用的状态放 `ot.store` |
+| 卡死的 VM | 原生操作（如 `new Array(3e7).fill(0)`）打断不了，会在后台跑完才停。同一音源这样的 VM 达到 4 个时，新调用直接失败（`plugin_busy`），直到它们退出 |
+| 熔断 | 搜索连续失败 5 次（超时、报错、结果不合格；`not_found` 不算），该**音源**的搜索暂停 60 秒，期间直接返回 `plugin_paused`。播放、下载、歌词不熔断（用户主动的操作） |
 | 结果 | Go 侧按 §3 校验；结构不对算失败，不会把半截数据交给上层 |
 | 异常 | JS 异常、panic 都被捕获，只影响这一次调用 |
 
@@ -190,7 +234,7 @@ ot.http.get(url, opts) / ot.http.post(url, opts)   // 简写
 
 主程序自己不收集任何平台凭证。插件可以声明 `password` 类型的设置项，让用户自己填 Cookie、token 之类，这是用户的选择。规则：
 
-1. **只存在本机**：存放在 `config.toml` 同目录的 `plugin-settings.json`（0600，与 `agent.toml` 同等对待），不进数据库、不进会话导出、不上传。卸载插件时删掉它的那一份。
+1. **只存在本机**：存放在 `config.toml` 同目录的 `plugin-settings.json`（0600，与 `agent.toml` 同等对待），按音源 id 分节，不进数据库、不进会话导出、不上传。卸载插件时删掉它全部音源的那几节；升级移除某个音源时删掉那一节。
 2. **不进日志**：`password` 项的值加入日志脱敏（`logsink.AddSecret`）；插件发出的请求与播放、下载请求，日志里不记录 `Cookie` / `Authorization` 头的值。
 3. **不给模型看**：Agent 与外部 agent 的插件工具只返回“某设置项填了没有”，不返回值，也**不能改设置项**。设置只能在界面里改。
 4. `url()` 返回的 `Cookie` / `Authorization` 头照常用于播放代理与下载请求；`url` 与跳转都限定在 `@hosts` 内，跳转到不同域名时这两个头由标准库去掉。
@@ -198,18 +242,20 @@ ot.http.get(url, opts) / ot.http.post(url, opts)   // 简写
 ## 6. 适配层 `pluginProvider`（Go）
 
 - 实现 `provider.Provider`：
-  - `ID()` 是 `@id`，`Name()` 是 `@name`，`Caps()` 由导出函数推出，`ProxyHeaders()` 是 `stream.headers`；
+  - `ID()` 是音源的 `@id`，`Name()` 是音源的 `@name`，`Caps()` 由这个音源导出的函数推出，`ProxyHeaders()` 是它的 `stream.headers`；
+  - `PluginID()` / `PluginVersion()` 是所属插件的 id 与版本（`PluginProvider` 接口），`provider.Info` 的 `pluginId` 用它填；本地音乐等非插件音源没有；
   - `Download()` 返回“不支持”，下载队列改走 URL + 抓取。
 - 现在按具体类型判断的 `provider.StreamPolicyOf`、`HasNativeDownload` 改为查询可选接口（`StreamPolicer`），插件实现它，返回 `stream.cacheFirst` / `stream.ext`。
 - `URLResult` 新增可选 `Headers`。播放代理（`api/media.go`）与下载（`download/queue.go`）经 `provider.FetchHeaders(p, ur)` 合并使用。内置平台不受影响。
 - 插件歌曲的抓取（播放、缓存、下载）走带公网地址检查的客户端（`netguard`）。封面代理 `/api/cover` 对所有平台都加公网地址检查（内置平台的封面本来就在公网）。
 - 插件歌曲进入上层后，与内置平台的歌没有区别：`rank` 打分、换源、映射、`song_ref`、软删、`*_by` 全部照旧。
-- `provider.Info` 增加 `plugin`、`version`（只有插件才有，内置平台的 `/api/platforms` 输出不变）。`provider.Registry` 增加 `Remove(id)`。
+- `provider.Info` 增加 `plugin`、`version`、`pluginId`（只有插件音源才有，本地音乐的 `/api/platforms` 输出不变）。`provider.Registry` 增加 `Remove(id)`。
 - 新包 `sidecar/internal/plugin`：
-  - `Parse`：头与静态检查；
+  - `ParseHeader` / `ParseFile`：插件头、音源段与静态检查；
+  - `LoadPack`：把整份文件编译成若干可运行单元（每个音源一个 `Plugin`：自己的 VM 池、导出声明、沙箱）；
   - `Runtime`：VM 池、事件循环、超时、宿主接口；
   - `Provider`：适配层；
-  - `Manager`：安装、启停、卸载、启动时加载。
+  - `Manager`：安装、启停、卸载、启动时加载（按插件，内部按音源）。
 - 新包 `sidecar/internal/netguard`：公网地址检查与带检查的 `http.Client`。
 - 手机上同样可用：goja 是纯 Go，跟着 `libopentone.so` 一起编。
 
@@ -218,10 +264,11 @@ ot.http.get(url, opts) / ot.http.post(url, opts)   // 简写
 ### 7.1 存放
 
 - 文件：`<数据目录>/plugins/<id>.js`。
-- 表 `plugins`（迁移 user_version 10）：
-  - 列：`rowid` 主键，`plugin_id, name, version, api, hosts(JSON), sha256, origin(file|url|text|builtin), source_url, enabled, installed_at, updated_at, created_by, updated_by, deleted_at, deleted_by`；
-  - `plugin_id` 在未删除的行里唯一（部分唯一索引）。
-- 安装同 id 的已装插件 = 原行就地更新：升级、重装、降级都允许，确认框里分别标明。卸载 = 软删行 + 删文件（在 `os.Remove` 守卫里登记）+ 清 `ot.store` 与设置项。卸载后再装同 id = 新行。
+- 表 `plugins`（迁移 user_version 10；13 加 `sources`）：
+  - 列：`rowid` 主键，`plugin_id, name, version, api, sources(JSON), hosts(JSON), sha256, origin(file|url|text|builtin), source_url, enabled, installed_at, updated_at, created_by, updated_by, deleted_at, deleted_by`；
+  - `sources` 是 `[{id, name, hosts}]` 的 JSON 数组；迁移前写入的旧行是 `'[]'`，读出来按「单音源：id = plugin_id、name = name、hosts = hosts」处理，数据不用迁移；
+  - `plugin_id` 在未删除的行里唯一（部分唯一索引）。音源 id 在未删除的插件里唯一由管理器保证（索引 + 冲突规则），不另建表。
+- 安装同 id 的已装插件 = 原行就地更新：升级、重装、降级都允许，确认框里分别标明；升级后音源可以增减，被移除的音源像卸载一样清掉它的 `ot.store` 与设置项，新增的音源默认启用。卸载 = 软删行 + 删文件（在 `os.Remove` 守卫里登记）+ 清它全部音源的 `ot.store` 与设置项。卸载后再装同 id = 新行。
 - 启动时按表加载。文件缺失，或 sha256 与表里不一致（安装后被改过），就不加载，在列表里显示错误，提示重新安装。
 - 设置项的值：`plugin-settings.json`，见 §5.1。
 - 迁移 12（O1a）加了 `update_url` / `download_url` 两列：`@updateURL` / `@downloadURL` 的值（从链接安装而头部没写时是那个链接），空表示没有。**只存不用**，没有自动更新，也没有检查更新的接口。
@@ -229,23 +276,24 @@ ot.http.get(url, opts) / ot.http.post(url, opts)   // 简写
 ### 7.2 启用与平台开关
 
 两层开关，含义不同：
-- **插件启用 / 停用**（`plugins.enabled`）：停用 = 插件不运行，从注册表拿掉。歌单里它的歌保留，但播放会失败，走现有的失败处理与换源（不静默换源）。
-- **平台开关与优先级**（设置「平台」一节，`config.toml` 的 `platforms` / `platformOrder`）：插件平台和内置平台一样出现在这里，只决定是否参与搜索与换源候选。
+- **插件启用 / 停用**（`plugins.enabled`）：停用 = 整个插件不运行，它全部音源一起从注册表拿掉。歌单里它的歌保留，但播放会失败，走现有的失败处理与换源（不静默换源）。
+- **平台开关与优先级**（设置「平台」一节，`config.toml` 的 `platforms` / `platformOrder`）：按**音源 id**，是插件音源还是本地音乐都一样，只决定这个音源是否参与搜索与换源候选。插件停用时这些开关置灰（状态还是同一个）。
 
-**装好默认启用**：安装时 `enabled = 1`。若 `config.toml` 的 `platforms` 不为空，把新 id 追加进去，否则它不会参与搜索。
+**装好默认启用**：安装时 `enabled = 1`。若 `config.toml` 的 `platforms` 不为空，把新插件的每个音源 id（升级时只把新增的音源 id）追加进去，否则它不会参与搜索。
 
 ### 7.3 HTTP 接口（全部 `s.auth`）
 
 | 接口 | 作用 |
 |---|---|
-| `GET /api/plugins` | `{plugins: [...], builtin: [...]}`：已装插件的元数据、能力、域名、启用、加载错误、设置项声明与“是否已填”；`builtin` 是随包附带的音源（目前只有 `jamendo-cc`），用来显示「装上 / 更新 Jamendo」，未安装也列出 |
-| `POST /api/plugins/inspect` `{text}` 或 `{url}` | 只检查不安装：解析头、沙箱试加载、算 sha256；返回预览与一个 `stageId`（内存保留 10 分钟）。同 id 已装时给出 `kind`（`install`/`upgrade`/`reinstall`/`downgrade`）、旧版本与**新增的域名** |
+| `GET /api/plugins` | `{plugins: [...], builtin: [...]}`：已装插件的元数据、能力、域名、启用、加载错误、设置项声明与“是否已填”；每个插件带 `sources: [{id, name, description?, hosts, caps?, running, error?, settings, stuck?}]`（单音源插件也有一项，顶层 `hosts` 是并集、`caps` 是并、`settings` 多音源时为空数组）；`builtin` 是随包附带的音源（目前只有 `jamendo-cc`），用来显示「装上 / 更新 Jamendo」，未安装也列出 |
+| `POST /api/plugins/inspect` `{text}` 或 `{url}` | 只检查不安装：解析头与音源段、逐音源在沙箱里试加载、算 sha256；返回预览与一个 `stageId`（内存保留 10 分钟）。预览带 `sources`（每个音源自己的 `newHosts`）、升级的 `addedSources` / `removedSources`、会接管的已装单音源插件 `takeover`。同 id 已装时给出 `kind`（`install`/`upgrade`/`reinstall`/`downgrade`）、旧版本与**新增的域名** |
 | `POST /api/plugins` `{stageId}` | 界面确认框里点「安装」：装的就是刚才检查过的那份字节，不会被偷换 |
 | `PUT /api/plugins/{id}` `{enabled}` | 启用 / 停用 |
 | `DELETE /api/plugins/{id}` | 卸载 |
 | `POST /api/plugins/{id}/reload` | 丢弃 VM 池并清除熔断（插件状态出问题时用） |
-| `GET /api/plugins/{id}/settings` | 设置项的值；`password` 项只返回是否已填 |
-| `PUT /api/plugins/{id}/settings` `{values}` | 改设置；`password` 项传 `null` 表示不改，传 `""` 表示清空 |
+| `GET /api/plugins/{id}/settings` | 设置项的值；`password` 项只返回是否已填。单音源插件照旧；多音源插件返回 400，提示用带音源的地址 |
+| `PUT /api/plugins/{id}/settings` `{values}` | 改设置；`password` 项传 `null` 表示不改，传 `""` 表示清空。多音源插件同样 400 |
+| `GET` / `PUT /api/plugins/{id}/sources/{sid}/settings` | 某一个音源的设置项，形状与上面相同（`sid` 必须属于这个插件，否则 400） |
 
 从链接下载插件：只许 https，≤ 1 MB，10 秒超时，跟随跳转不超过 3 次，同样做公网地址检查。
 
@@ -253,8 +301,8 @@ ot.http.get(url, opts) / ot.http.post(url, opts)   // 简写
 
 | 工具 | 风险 | 来源 | 说明 |
 |---|---|---|---|
-| `list_plugins` | read | app / mcp / cli | 已装插件、能力、域名、启用、加载错误、设置项是否已填（不含值） |
-| `inspect_plugin` | read | app / mcp / cli | `{url}` 或 `{code}`：检查不安装，返回预览或可读的错误。AI 写插件时用它自查 |
+| `list_plugins` | read | app / mcp / cli | 已装插件、它提供的音源（各自的 id、名称、能力、域名、是否在运行、设置项是否已填）、启用、加载错误（不含设置项的值）。歌曲里的平台 id 是音源 id，不是插件 id |
+| `inspect_plugin` | read | app / mcp / cli | `{url}` 或 `{code}`：检查不安装，逐音源试加载，返回预览（含音源、升级增删、接管）或可读的错误。AI 写插件时用它自查 |
 | `install_plugin` | write | app / mcp / cli | `{url}` 或 `{code}`：检查后**一定在 OpenTone 窗口里弹安装确认框**，用户点「安装」才装，70 秒不操作视为拒绝。审批模式是“自动”、或对话里已批准，都照样弹；窗口没开就失败（`ui_offline`） |
 | `set_plugin_enabled` | write | app / mcp / cli | 启用 / 停用 |
 | `uninstall_plugin` | destructive | app / mcp / cli | 卸载。按现有规则确认：app 内走对话审批，外部 agent 走窗口确认 |
@@ -265,17 +313,19 @@ ot.http.get(url, opts) / ot.http.post(url, opts)   // 简写
 
 ### 7.5 界面
 
-- 设置新增「音源」一节（桌面与手机），放在「平台」一节之前，包含：
-  - 已装插件列表：名称、版本、作者、能力、域名、启用开关、加载错误；
-  - 每项的 `⋯` 菜单：设置 / 详情 / 重新加载 / 卸载；
+- 设置新增「音源」一节（桌面与手机），放在「平台」一节之前，**一张卡一个插件**，包含：
+  - 插件卡头：名称、版本、作者、整体启用开关、加载错误；只有一个音源时把音源 id 与网站并进卡头，不显得啰嗦；**单音源的卡头不再放平台开关**（卡头只留一个「启用」，平台开关只在「平台」一节，免得两个并排的开关分不清）；
+  - 卡里逐行列出它的音源（多音源时）：名字、id、能力、要访问的网站、这一行的「启用 <音源名>」开关（就是 `config.toml` 的 `platforms`，不另造一套；不带「搜索」文字，`title` 写「关掉后不参与搜索与换源；歌单里它的歌仍可播放」）、设置入口（有设置项才显示）、这个音源自己的加载错误；某个音源有未填的 `password` 设置时在**那一行**标「待填写」；插件停用时开关置灰；
+  - 每项的 `⋯` 菜单：设置 / 详情 / 重新加载 / 卸载（设置入口指向第一个声明了设置项的音源；多音源在每行各有「设置」）；
   - 「添加音源」菜单：从文件 / 从链接，以及「装上 Jamendo（CC 音乐）」（已装同一版本时不显示；随包版本更新时显示「更新 Jamendo」）。选中后走与导入相同的确认框，装好不弹设置框。
 - 从文件：`<input type="file" accept=".js">` 读成文本发给 `inspect`，桌面与 Android 的 WebView 都可用。不做“把文件拖进窗口”：Tauri 的原生拖放会吞掉网页的拖放事件。
 - 安装确认框，手动三种入口与 AI 安装共用一个组件，显示：
-  - 名称、版本、作者、主页、**将访问的网站**、提供的功能、需要填写的设置项、sha256 前 12 位、来源（文件 / 链接 / AI 提交的代码）；
+  - 名称、版本、作者、主页、**逐个音源列出**它的名字、id、将访问的网站、提供的功能与需要填写的设置项；总览的 hosts 仍是并集；sha256 前 12 位、来源（文件 / 链接 / AI 提交的代码）；
+  - 升级时标出新增的音源、移除的音源（及其设置与存储会清掉）；安装会接管已单独安装的单音源插件时，写明「会接管已单独安装的：X、Y（它们的设置保留）」；
   - 提示：“这是第三方代码，OpenTone 不提供也不审核；它能访问上面列出的网站，能占用本机资源。”
   - 升级时标题为「升级 X a → b」，新增域名单独高亮。
-- 设置框：按声明的设置项渲染表单。`password` 项显示“已填写”和「更换 / 清空」，不回显原值。
-- 平台列表里，插件平台带「插件」标记与版本；平台开关、优先级沿用现有设置。
+- 设置框：按声明的设置项渲染表单，按音源分别保存。`password` 项显示“已填写”和「更换 / 清空」，不回显原值。
+- 平台列表里，插件音源带「插件」标记与版本；平台开关、优先级沿用现有设置（同一个音源 id）。
 
 ### 7.6 批量导入（一个文件配完音源与模型）
 
@@ -294,24 +344,36 @@ ot.http.get(url, opts) / ot.http.post(url, opts)   // 简写
 - **上限**：输入 ≤ 16 MB；zip 条目 ≤ 64 个、单个解压后 ≤ 1 MB、总解压 ≤ 16 MB；插件 ≤ 32 个、模型服务 ≤ 32 个。非 UTF-8 文本拒绝。
 - **Key**：`.env` 或 YAML 里带 Key 的 zip 等于把 Key 给了拿到文件的人。Key 只进 sidecar 的暂存（内存，10 分钟，用过即删），确认框只显示「带 Key」，接口与日志里没有 Key。
 - **随包音源**：`POST /api/setup/inspect` 还接受 `{"builtin":"jamendo-cc"}`（第四个输入形态，与 `text` / `data` / `url` 互斥），来源是 sidecar 里 `go:embed` 的那份 `sidecar/internal/plugin/examples/jamendo-cc.js`；确认框里的来源写「随 OpenTone 附带」，`origin` 为 `builtin`，其余流程与普通导入完全相同（含确认、启用、事件）。未知的 id 返回 400。首次启动时 sidecar 用同一套 inspect → install 自动装上并启用（只做一次，卸载后不会装回；见 `docs/wiki/business/startup.md`）；设置与引导里的「装上 Jamendo」也走这一条。随包版本的 `clientId` 设置项带默认值 `38d7ab83`（Jamendo 公开的公用 id，可能被限流），用户可以换成自己申请的；429 或鉴权失败时报错里给出「可换成自己的 client_id（设置 → 音源 → Jamendo → 设置）」与 `developer.jamendo.com`。
-- **接口**（只给界面，不是给 AI 的工具）：`POST /api/setup/inspect` 识别并逐个检查，返回 `{stageId, name, plugins[], models[], skipped[]}`；`POST /api/setup/apply` 只应用勾选的项，逐项给结果。插件仍是一次确认覆盖一批：确认框里逐个列出、可逐项取消。
+- **接口**（只给界面，不是给 AI 的工具）：`POST /api/setup/inspect` 识别并逐个检查，返回 `{stageId, name, plugins[], models[], skipped[]}`，每个插件项带着它的音源清单（`sources`，形状同检查预览），界面据此逐音源列出；`POST /api/setup/apply` 只应用勾选的项，逐项给结果。插件仍是一次确认覆盖一批：确认框里逐个列出、可逐项取消。
+
+### 7.7 订阅里的音源
+
+订阅（一个 https 清单；在「设置 → 音源」里添加，见 [plugins.md](wiki/platform/plugins.md)）里的插件只在内存里运行，安装、升级、卸载、确认仍按整份插件。订阅刷新时：
+
+- 某个已批准的插件新增了音源，只要新音源的 `@hosts` 都在这个插件**已批准**的网站范围内，就直接载入、不重新确认——各音源的设置与 `ot.store` 互不可见，新音源读不到别的音源的凭证。新增了范围外的网站，整份插件才转为「待确认」，用户确认后才载入。
+- 刷新后不再提供的音源：摘下 provider、清掉它的 `ot.store`，但用户填的设置项保留（设置是用户的，取消订阅也一样）。
+- 同一订阅里两个插件声明了同一个音源 id：先出现的载入，后出现的报冲突、不载入，不会静默顶掉。
 
 ## 8. 测试与验收
 
 **Go 单测**（`internal/plugin`、`internal/netguard`）：
-- 解析：缺字段、坏 id、坏版本、`@api 2`、`@hosts` 含 `*`/IP/localhost、超 1 MB、保留名 → 拒绝，且错误可读。
+- 解析：缺字段、坏 id、坏版本、不认识的 `@api`、`@hosts` 含 `*`/IP/localhost、超 1 MB、保留名 → 拒绝，且错误可读；`@api 2` 的合格文件、每条拒绝规则各一例（没有音源段、`@api 1` 带音源段、插件头带 `@hosts`、音源 id 重复 / 不合格 / 保留名、超过 32 个音源、未闭合的音源段），以及编译后行号与原文件一致。
 - 沙箱：
   - 死循环、await 之后的死循环、永不落定的 Promise、病态正则都按时结束；原生长操作时调用方按时返回；
   - 加载时联网被拒；越权域名、跳转出界、访问回环 / 私网、超大响应、超时 → 失败；
   - `require`/`fetch` 不存在；异常不影响下一次调用；VM 池并发正确（`-race`）；卡死 VM 上限；熔断。
 - 宿主接口：crypto 与已知向量对比；`ot.store` 的配额与 TTL；`ot.settings` 的读取与默认值；跳转到别的主机时去掉 Cookie。
+- 隔离：音源甲访问音源乙声明的网站被拒；甲读不到乙的设置与 `ot.store`；共用前置代码两边都能用，但各自一份状态。
 - 适配：校验与截断（缺 id、超长、extra 超 2 KB、保留键）；`extra` 往返；错误码映射；能力推导。
 - 管理：
   - inspect → install 只认 stageId；升级、重装、降级的判定与新增域名；
-  - 卸载 = 软删 + 删文件 + 清 `ot.store` 与设置；
+  - 装一个多音源插件注册每一个音源（各自能搜、取地址）；停用 / 启用 / 卸载 / 重启覆盖全部音源；一个音源加载失败其余仍可用；
+  - 升级增删音源：被删的 `ot.store` 与设置清掉、新增的默认启用；
+  - 四条冲突规则各一例；接管后设置与 `ot.store` 还在、旧行软删、旧文件删除；
+  - 卸载 = 软删 + 删文件 + 清全部音源的 `ot.store` 与设置；
   - 重启后恢复；文件被改动时拒绝加载；
-  - 默认启用并追加进 `platforms`；
-  - 设置项不出现在工具结果与日志里。
+  - 默认启用并把每个音源 id 追加进 `platforms`；
+  - 设置项不出现在工具结果与日志里；多音源插件的顶层设置接口返回 400，逐音源接口可用。
 - 工具：`install_plugin` 在 auto 模式和已批准时仍下发窗口确认；拒绝、超时、窗口离线三种情况。
 
 测试里用 `httptest` 起假的上游，需要放行回环：sidecar 增加隐藏参数 `--plugin-allow-loopback`（只给测试和 e2e 用，界面里没有入口）。
@@ -320,6 +382,7 @@ ot.http.get(url, opts) / ot.http.post(url, opts)   // 简写
 
 **e2e**：新增套件 `plugins`（双内核），内容：
 - 从文件导入测试插件，检查确认框内容；
+- 装一个 2 音源的假插件：确认框列出两个音源，设置里一张卡两行、各自开关，搜索里两个平台都出结果，卸载后两个都消失；
 - 填设置项；
 - 搜索出插件结果并播放；
 - 停用后搜索不再出现；

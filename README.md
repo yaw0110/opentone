@@ -181,20 +181,35 @@ DEEPSEEK_API_KEY=sk-…
 
 <p align="center"><img src="docs/images/sources.png" alt="音源设置"></p>
 
-插件是一个带头部注释的 JS 文件：
+插件是一个带头部注释的 JS 文件，一个插件可以带一个或多个音源（音源才是歌里的平台 id）。多音源插件写成 `@api 2`：
 
 ```js
 // ==OpenTonePlugin==
-// @id          hello
-// @name        Hello 音源
+// @id          hello-pack
+// @name        Hello 音源包
 // @version     1.0.0
-// @api         1
+// @api         2
 // ==/OpenTonePlugin==
+
+// ==OpenToneSource==
+// @id          alpha
+// @name        甲音源
+// @hosts       api.alpha.example
+// ==/OpenToneSource==
 module.exports = {
   async search(q, page) { return { songs: [/* … */], hasMore: false }; },
   async url(song)       { return { url: "https://…", ext: "mp3" }; },
 };
+
+// ==OpenToneSource==
+// @id          beta
+// @name        乙音源
+// @hosts       beta.example
+// ==/OpenToneSource==
+module.exports = { /* 同上 */ };
 ```
+
+只有一个音源时照旧用 `@api 1`（音源 id = 插件 id），已有插件不用改。
 
 - 写插件：[`docs/PLUGIN-API.md`](docs/PLUGIN-API.md)（给作者的指南）、[`docs/PLUGIN-SPEC.md`](docs/PLUGIN-SPEC.md)（规格）、[`docs/plugin-examples/`](docs/plugin-examples/)（示例）。`jamendo-cc.js` 现在只留一份，位于 [`sidecar/internal/plugin/examples/`](sidecar/internal/plugin/examples/)（随包编译进 sidecar）。
 - 写完后可以用 `opentone-plugin-check` 对真实接口逐项检查：`cd sidecar && go run ./cmd/opentone-plugin-check -q <关键词> /path/to/plugin.js`。

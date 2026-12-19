@@ -132,3 +132,52 @@ module.exports = {
 };
 `;
 }
+
+// 一个插件带两个音源（@api 2）：共用一个 JS 文件与一段前置代码，各自 search/url，名字里带音源 id 以便区分。
+export function multiSourcePlugin(port, { id = "e2epack", name = "E2E 测试音源包", version = "1.0.0" } = {}) {
+  return `// ==OpenTonePlugin==
+// @id          ${id}
+// @name        ${name}
+// @version     ${version}
+// @api         2
+// @author      OpenTone e2e
+// @description 两个音源共用一个 JS 文件，只有假数据
+// ==/OpenTonePlugin==
+
+// 共用前置代码：每个音源的沙箱里都会先执行
+const AUDIO = "http://127.0.0.1:${port}/plugin-audio/";
+function song(source, q) {
+  return { id: source + "-1", name: q + "（" + source + "）", artist: "测试歌手", duration: 30 };
+}
+
+// ==OpenToneSource==
+// @id          ${id}a
+// @name        ${name}·甲
+// @description 第一个音源
+// ==/OpenToneSource==
+module.exports = {
+  stream: { ext: "wav" },
+  settings: [{ key: "token", label: "Token", type: "password" }],
+  async search(q, page) {
+    return page > 1 ? { songs: [], hasMore: false } : { songs: [song("${id}a", q)], hasMore: false };
+  },
+  async url(s) {
+    return { url: AUDIO + s.id + ".wav", ext: "wav", headers: { "X-E2E-Token": ot.settings.get("token") || "none" } };
+  },
+};
+
+// ==OpenToneSource==
+// @id          ${id}b
+// @name        ${name}·乙
+// ==/OpenToneSource==
+module.exports = {
+  stream: { ext: "wav" },
+  async search(q, page) {
+    return page > 1 ? { songs: [], hasMore: false } : { songs: [song("${id}b", q)], hasMore: false };
+  },
+  async url(s) {
+    return { url: AUDIO + s.id + ".wav", ext: "wav" };
+  },
+};
+`;
+}

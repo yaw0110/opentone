@@ -14,7 +14,18 @@ const box = ref<HTMLElement | null>(null);
 const pv = computed(() => req.value?.inspect);
 const title = computed(() => (pv.value ? feedTitle(pv.value.host, pv.value.existing) : ""));
 const rows = computed(() =>
-  (pv.value?.plugins ?? []).map((p) => ({ p, hosts: feedHostRows(p.hosts, pv.value?.existing ? (p.newHosts ?? []) : []), caps: capLabels(p.caps) })),
+  (pv.value?.plugins ?? []).map((p) => ({
+    p,
+    hosts: feedHostRows(p.hosts, pv.value?.existing ? (p.newHosts ?? []) : []),
+    caps: capLabels(p.caps),
+    srcs: (p.sources ?? []).map((s) => ({
+      id: s.id,
+      name: s.name,
+      caps: capLabels(s.caps),
+      hosts: feedHostRows(s.hosts, pv.value?.existing ? (s.newHosts ?? []) : []),
+      settings: s.settings,
+    })),
+  })),
 );
 
 function choose(ok: boolean) {
@@ -45,20 +56,40 @@ useDialogFocus(() => !!req.value, box, () => choose(false));
               </div>
               <p v-if="r.p.description" class="muted desc">{{ r.p.description }}</p>
               <dl class="kv">
-                <div>
-                  <dt>将访问的网站</dt>
-                  <dd>
-                    <ul v-if="r.hosts.length" class="hosts" aria-label="将访问的网站">
-                      <li v-for="h in r.hosts" :key="h.host" :class="{ fresh: h.isNew }">
-                        <span class="mono">{{ h.host }}</span>
-                        <span v-if="h.isNew" class="tag warn">新增</span>
-                      </li>
-                    </ul>
-                    <span v-else class="muted">不联网</span>
-                  </dd>
-                </div>
-                <div v-if="r.p.settings.length"><dt>需要填写</dt><dd>{{ settingsLine(r.p.settings) }}</dd></div>
-                <div><dt>提供的功能</dt><dd>{{ r.caps.join("、") || "—" }}</dd></div>
+                <!-- 一个订阅项可以带多个音源：每个音源列出自己的网站、能力与设置 -->
+                <template v-if="r.srcs.length">
+                  <div v-for="sx in r.srcs" :key="sx.id" :data-testid="`feed-source-${sx.id}`">
+                    <dt>音源</dt>
+                    <dd>
+                      <div class="src-title"><strong>{{ sx.name }}</strong><span class="mono faint">{{ sx.id }}</span></div>
+                      <div class="src-caps">{{ sx.caps.join("、") || "—" }}</div>
+                      <ul v-if="sx.hosts.length" class="hosts" aria-label="将访问的网站">
+                        <li v-for="h in sx.hosts" :key="h.host" :class="{ fresh: h.isNew }">
+                          <span class="mono">{{ h.host }}</span>
+                          <span v-if="h.isNew" class="tag warn">新增</span>
+                        </li>
+                      </ul>
+                      <span v-else class="muted">不联网</span>
+                      <div v-if="sx.settings.length" class="src-settings">需要填写：{{ settingsLine(sx.settings) }}</div>
+                    </dd>
+                  </div>
+                </template>
+                <template v-else>
+                  <div>
+                    <dt>将访问的网站</dt>
+                    <dd>
+                      <ul v-if="r.hosts.length" class="hosts" aria-label="将访问的网站">
+                        <li v-for="h in r.hosts" :key="h.host" :class="{ fresh: h.isNew }">
+                          <span class="mono">{{ h.host }}</span>
+                          <span v-if="h.isNew" class="tag warn">新增</span>
+                        </li>
+                      </ul>
+                      <span v-else class="muted">不联网</span>
+                    </dd>
+                  </div>
+                  <div v-if="r.p.settings.length"><dt>需要填写</dt><dd>{{ settingsLine(r.p.settings) }}</dd></div>
+                  <div><dt>提供的功能</dt><dd>{{ r.caps.join("、") || "—" }}</dd></div>
+                </template>
                 <div><dt>校验码</dt><dd class="mono">{{ shortSha(r.p.sha256) }}</dd></div>
               </dl>
             </li>
@@ -164,6 +195,21 @@ useDialogFocus(() => !!req.value, box, () => choose(false));
 .hosts li.fresh .mono {
   color: var(--text);
   font-weight: 500;
+}
+.src-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.src-caps {
+  color: var(--text-2);
+  font-size: var(--fs-s);
+}
+.src-settings {
+  margin-top: 4px;
+  font-size: var(--fs-s);
+  overflow-wrap: anywhere;
 }
 .skipped > li {
   display: flex;

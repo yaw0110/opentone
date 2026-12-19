@@ -107,6 +107,38 @@ describe("the subscribe confirmation", () => {
     expect(items[1].textContent).toContain("不联网");
   });
 
+  it("lists each source of a plugin that brings several, with its own sites", async () => {
+    await open(
+      inspect({
+        existing: true,
+        plugins: [
+          plugin("pack", {
+            hosts: ["api.alpha.example", "beta.example"],
+            sources: [
+              {
+                id: "alpha",
+                name: "甲音源",
+                hosts: ["api.alpha.example", "cdn.alpha.example"],
+                caps: { search: true, url: true, toplist: false, lyrics: false, download: false },
+                settings: [{ key: "cookie", label: "Cookie", type: "password" }],
+                newHosts: ["cdn.alpha.example"],
+              },
+              { id: "beta", name: "乙音源", hosts: ["beta.example"], caps: { search: true, url: false, toplist: false, lyrics: false, download: false }, settings: [], newHosts: [] },
+            ],
+          }),
+        ],
+      }),
+    );
+    const alpha = document.body.querySelector('[data-testid="feed-source-alpha"]');
+    const beta = document.body.querySelector('[data-testid="feed-source-beta"]');
+    expect(alpha?.textContent).toContain("甲音源");
+    expect(alpha?.querySelector(".fresh")?.textContent).toContain("cdn.alpha.example");
+    expect(alpha?.textContent).toContain("Cookie（凭证）");
+    expect(beta?.textContent).toContain("乙音源");
+    expect(beta?.textContent).toContain("beta.example");
+    expect(beta?.querySelector(".fresh")).toBeNull();
+  });
+
   it("says which entries will not load, and why", async () => {
     await open(
       inspect({

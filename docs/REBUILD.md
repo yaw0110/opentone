@@ -363,3 +363,10 @@
 - **不合理** 用户 2026-12-19 定了「开箱即用」：主程序不内置商业平台，但随包的这个 CC 音乐音源应当第一次打开就能搜、能播，而不是要用户先做一步配置。也不能每次启动都补装——用户卸载是明确的决定。
 - **改成**（2026-12-19，O1f）sidecar 打开数据库后、监听前跑一次 `sidecar/internal/api/seed.go:Server.seedDefaults`：只有 `plugins` 表从来没有过任何行（`sidecar/internal/store/plugins.go:DB.PluginRowsEver`，卸载后的行也算）且没有任何订阅的库，才用与导入相同的 inspect → install 装上 `plugin.Builtins()`（记 `system`、`origin` `builtin`、默认启用）；其它情况只写 kv 标记 `defaults_seeded`，写过不再清，卸载后不会装回。安装失败不写标记，下次启动再试。应用默认开启（`boot.Start`），Go 测试直接 `api.New` 时默认关闭，e2e 与 `scripts/mcp-replay.sh` 用隐藏参数 `--no-default-sources` 关闭（`welcome` 套件除外）。首次启动引导的出现条件不再把 `builtin` 插件算成用户自己的配置，引导照旧出现。
 - **影响** 全新数据目录第一次启动后 `/api/plugins` 与 `/api/platforms` 就有启用的 Jamendo，卸载后重启不再出现。没有数据库迁移；老库（有过插件或订阅）不会被补装。文档与引导文案同步改写；`CLAUDE.md` 硬规则里「不自动安装」一句随之更新。
+
+### R-55 一个插件带多个音源，安装与管理按插件
+
+- **原来** 一个 `// ==OpenTonePlugin==` 文件只能是一个音源，插件 id 就是音源 id：装三个同一家平台的音源就要写三个文件、装三次，设置页三张卡、卸载三次；它们共用的签名、请求封装和设置只能各抄一份。反过来，用户想「一个音源包」一起升级也做不到。
+- **不合理** 同一来源的多个音源本来就是一个整体：同一份代码、同一批网站、同一个版本；逐文件管理只是把实现细节漏给了用户。歌曲里的 `source`、歌单、映射、下载记录又都按音源 id 存，不能为了合并管理而改 id、迁移数据。
+- **改成**（2026-12-19，分支 `feat/plugin-sources`）文件格式新增 `@api 2`：插件头（id、名字、版本、作者、主页、更新地址）下可以写多个 `// ==OpenToneSource==` 段，每段有自己的 `@id`、`@name`、`@hosts`、`@description`、设置项与能力；第一个音源段之前的代码是共用前置代码，会先在每个音源的沙箱里执行。每个音源仍是独立沙箱（自己的 VM 池、hosts 白名单、`ot.store` 前缀、设置分节），音源 id 全局唯一。安装、升级、启停、卸载按插件：装一个插件带来一批音源，升级可以增删音源，新增的默认启用，删掉的清掉它的 `ot.store` 与设置。冲突按音源 id 判：新插件的音源 id 撞上另一个多音源插件或订阅插件就拒绝；撞上已单独安装的旧单音源插件（`@api 1`，音源 id = 插件 id）则接管——旧插件软删、删文件，但设置、`ot.store` 与 `platforms` / `platformOrder` 里的位置保留，新插件接着用。`@api 1` 单音源插件与已有用户数据完全照旧，不需要迁移。数据库迁移 13 给 `plugins` 加 `sources` 列（旧行读出按单音源处理）；`plugin.Info` / `Preview` / 订阅与批量导入结果加音源清单；新增 `GET/PUT /api/plugins/{id}/sources/{sid}/settings`，多音源插件的旧设置路由返回 400 并提示带音源；`provider.Info` 加 `pluginId`；AI 工具输出加 `sources` / `added_sources` / `removed_sources` / `takeover`；设置页一张卡一个插件、卡内逐音源一行，安装 / 批量导入 / 订阅确认框逐个列出音源与网站。
+- **影响** 用户可以一次装、一次升、一次卸一组同源音源；旧单音源插件、旧库、旧歌单、旧设置与 `ot.store` 数据都不受影响。随包的 Jamendo 仍是 `@api 1`。多音源插件的顶层 `settings` 为空数组（设置在各自音源下），读旧路由会拿到 400；前端 `PluginInfo.sources`、`Preview.sources` 等字段由后端总是给出。冲突与接管只在管理器里判（音源 id 索引），没有另建表。

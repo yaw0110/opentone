@@ -20,7 +20,7 @@ type Caps struct {
 	Album            bool `json:"album"`
 }
 
-// Info is the public platform descriptor. Plugin and Version are set only for 音源插件.
+// Info is the public platform descriptor. Plugin, Version and PluginID are set only for 音源插件.
 // DefaultEnabled: a source counts as enabled until the user unticks it (plugins are on once installed).
 type Info struct {
 	ID             string `json:"id"`
@@ -29,6 +29,9 @@ type Info struct {
 	DefaultEnabled bool   `json:"defaultEnabled"`
 	Plugin         bool   `json:"plugin,omitempty"`
 	Version        string `json:"version,omitempty"`
+	// PluginID is the id of the installed plugin that provides this source (the unit installed,
+	// upgraded and uninstalled); a source id is what songs and playlists refer to.
+	PluginID string `json:"pluginId,omitempty"`
 }
 
 // URLResult is a playable URL plus best-effort preview flag. Headers (plugins only) are sent
@@ -45,6 +48,8 @@ type URLResult struct {
 type PluginProvider interface {
 	Provider
 	PluginVersion() string
+	// PluginID is the plugin (the file) this source came from.
+	PluginID() string
 }
 
 // IsPlugin reports whether p is a 音源插件.
@@ -165,7 +170,7 @@ func (r *Registry) Infos() []Info {
 			DefaultEnabled: true,
 		}
 		if pp, ok := p.(PluginProvider); ok {
-			info.Plugin, info.Version = true, pp.PluginVersion()
+			info.Plugin, info.Version, info.PluginID = true, pp.PluginVersion(), pp.PluginID()
 		}
 		out = append(out, info)
 	}

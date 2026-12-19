@@ -22,7 +22,7 @@ updated: 2026-12-13
 
 ## 规则
 
-1. **搜哪些平台**：搜索框下方的平台开关，与设置页是同一份，存 `config.toml`（`platforms`、`platformOrder`）。平台就是用户装的音源插件，装好默认启用；清单与能力以 sidecar 的注册表为准，前端不写死（硬规则）。一个音源都没有时搜索页显示「还没有音源 → 去导入音源」。
+1. **搜哪些平台**：搜索框下方的平台开关，与设置页是同一份，存 `config.toml`（`platforms`、`platformOrder`）。平台就是已安装插件提供的音源，装好默认启用；清单与能力以 sidecar 的注册表为准，前端不写死（硬规则）。一个音源都没有时搜索页显示「还没有音源 → 去导入音源」。
 2. **「哪首排第几」只在 sidecar**：前端只按返回的 `rank` 取歌，不自己打分、不自己合并（硬规则；旧的前端 rank.ts 已移除，R-30）。
 3. **打分**（`sidecar/internal/rank/rank.go:songScore`）：`标题匹配 50 × TitleSimilarity + 原唱倾向 30 × OriginalScore × 原唱共识 + 平台优先级 20 × PlatformScore`，权重来自 `sidecar/internal/rank/rank.go:Weights`，前端可读 `GET /api/rank/weights`。
    - `TitleSimilarity`：查询与歌名完全相同 1；歌名包含查询时，查询是歌名里被分隔符隔开的独立片段 0.85，否则 0.45；查询包含歌名按比例 0.5–0.9；其余用 bigram Dice 系数 ×0.7。查询是「歌名+歌手」（任意顺序）算 1；只搜歌手名封顶 0.5。
@@ -94,6 +94,6 @@ sequenceDiagram
 
 - 改权重或打分：同步 `sidecar/internal/rank/rank_test.go`，并确认换源候选打分（`sidecar/internal/provider/match.go`）共用的 `NotOriginalRecording` 词表没被意外改动。
 - 改 `/api/search` 响应形状：跑契约快照 `go test ./internal/api -run Contract -update` 并检查 diff。
-- 新增平台 = 写一个音源插件，主程序不加平台代码；前端平台标签来自 `/api/platforms`。
+- 新增平台 = 在音源插件里写一个音源（一个插件可以带多个音源），主程序不加平台代码；前端平台标签来自 `/api/platforms`。
 - 搜索新增的过滤必须放在 `searchPlatform` 里（缓存之后），不要写进 `searchOne`。
 - 注意 `sidecar/internal/rank/rank.go` 文件头注释写着「Port of app/src/utils/rank.ts」，该前端文件已不存在，不要去找。

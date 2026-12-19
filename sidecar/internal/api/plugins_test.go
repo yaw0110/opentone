@@ -459,3 +459,67 @@ func TestPluginSongThroughDownloadPlaylistAndRestart(t *testing.T) {
 		t.Fatalf("settings lost after restart: %v", h)
 	}
 }
+
+func hasPlatform(ids []string, id string) bool {
+	for _, x := range ids {
+		if x == id {
+			return true
+		}
+	}
+	return false
+}
+
+// A source the user had switched off in 平台 keeps that switch when another plugin takes it over: the
+// taken-over id is not new on this machine, so OnInstalled must not add it back to config.toml.
+func TestPluginTakeoverKeepsTheSourceSwitchedOff(t *testing.T) {
+	e := newPluginEnv(t)
+	f := e.srv.cfg.Get()
+	f.Platforms = []string{"netease"}
+	if err := e.srv.cfg.Put(f); err != nil {
+		t.Fatal(err)
+	}
+	solo := `// ==OpenTonePlugin==
+// @id          solo
+// @name        单音源
+// @version     1.0.0
+// @api         1
+// ==/OpenTonePlugin==
+module.exports = { async search() { return { songs: [], hasMore: false }; } };`
+	code, pv := e.do(t, "POST", "/api/plugins/inspect", map[string]any{"text": solo, "origin": "file"})
+	if code != 200 {
+		t.Fatalf("inspect solo %d %v", code, pv)
+	}
+	if code, info := e.do(t, "POST", "/api/plugins", map[string]any{"stageId": pv["stageId"]}); code != 200 {
+		t.Fatalf("install solo %d %v", code, info)
+	}
+	if got := e.srv.cfg.Get().Platforms; !hasPlatform(got, "solo") {
+		t.Fatalf("a new plugin should be enabled: %v", got)
+	}
+	// the user switches it off (the list is not empty: an empty list means "no filtering at all")
+	f = e.srv.cfg.Get()
+	f.Platforms = []string{"netease"}
+	if err := e.srv.cfg.Put(f); err != nil {
+		t.Fatal(err)
+	}
+	pack := `// ==OpenTonePlugin==
+// @id          pack
+// @name        音源包
+// @version     1.0.0
+// @api         2
+// ==/OpenTonePlugin==
+// ==OpenToneSource==
+// @id          solo
+// @name        单音源
+// ==/OpenToneSource==
+module.exports = { async search() { return { songs: [], hasMore: false }; } };`
+	code, pv = e.do(t, "POST", "/api/plugins/inspect", map[string]any{"text": pack, "origin": "file"})
+	if code != 200 {
+		t.Fatalf("inspect pack %d %v", code, pv)
+	}
+	if code, info := e.do(t, "POST", "/api/plugins", map[string]any{"stageId": pv["stageId"]}); code != 200 {
+		t.Fatalf("install pack %d %v", code, info)
+	}
+	if got := e.srv.cfg.Get().Platforms; hasPlatform(got, "solo") {
+		t.Fatalf("taking over the source turned it back on: %v", got)
+	}
+}

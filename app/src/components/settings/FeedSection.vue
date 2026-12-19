@@ -101,7 +101,7 @@ function statusClass(p: FeedPluginResult) {
       </button>
     </div>
     <p class="muted blurb">
-      订阅一个音源清单的 https 地址，它提供的音源只放在内存里：不保存到这台设备，每次启动重新获取，退出后清除，所以不能单独停用或卸载，只能取消订阅。订阅方可以随时更换插件代码，所以只订阅你信任的人给的地址。
+      订阅一个音源清单的 https 地址，它提供的音源（一个插件可以带多个音源）只放在内存里：不保存到这台设备，每次启动重新获取，退出后清除，所以不能单独停用或卸载，只能取消订阅。订阅方可以随时更换插件代码，所以只订阅你信任的人给的地址。
     </p>
 
     <form v-if="adding" class="adding" data-testid="feed-form" @submit.prevent="submit">

@@ -233,6 +233,14 @@ describe("the summary after importing", () => {
     expect(s.text).toBe("已导入 1 个音源");
   });
 
+  it("a plugin with several sources lists every source's settings to fill", () => {
+    const s = setupSummary(
+      ok({ plugins: [{ id: "p", name: "音源包", ok: true, settingsToFill: ["甲音源：Cookie", "乙音源：Token"] }] }),
+      { activate: -1 },
+    );
+    expect(s.fill).toEqual([{ name: "音源包", settings: ["甲音源：Cookie", "乙音源：Token"] }]);
+  });
+
   it("failures are kept, with their reasons, and named by what the confirmation showed", () => {
     const s = setupSummary(
       ok({
