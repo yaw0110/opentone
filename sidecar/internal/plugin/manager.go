@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -85,23 +86,36 @@ type Manager struct {
 	env     Env
 	mu      sync.Mutex
 	entries map[string]*entry
-	stages  map[string]*stage
+	// bySource is 音源 id → plugin id, rebuilt from the live entries whenever it is needed (the ids of
+	// one plugin are fixed by its row, so it never goes stale between two uses).
+	bySource map[string]string
+	stages   map[string]*stage
 	// inspectSem bounds concurrent inspections (each runs plugin code in a fresh VM).
 	inspectSem chan struct{}
 }
 
+// entry is one installed (or subscribed) plugin: its row, and the sources it provides.
 type entry struct {
 	row    store.PluginRow
-	header *Header   // static header read from the file (nil when unreadable)
-	prov   *Provider // nil when disabled or failed to load
-	decls  *Plugin   // last loaded plugin, kept for its declarations (settings, caps) after disabling
-	err    string    // load error
-	feed   string    // the subscription it came from ("" = installed); a feed plugin lives in memory only
+	header *Header // static header read from the file (nil when unreadable)
+	pack   *Pack   // last loaded file (nil when disabled or failed to load)
+	units  []*unit // one per source of pack, in file order; nil until loaded
+	err    string  // load error of the whole file
+	feed   string  // the subscription it came from ("" = installed); a feed plugin lives in memory only
+}
+
+// unit is one 音源 of an entry: its provider (nil when the plugin is stopped, or this source failed to
+// load) and the declarations of its last load, kept for the settings list after disabling.
+type unit struct {
+	src   Source
+	prov  *Provider
+	decls *Plugin
+	err   string // why this source did not load ("" = fine)
 }
 
 type stage struct {
 	id        string
-	plugin    *Plugin
+	pack      *Pack
 	src       string
 	origin    string
 	sourceURL string
@@ -112,7 +126,8 @@ type stage struct {
 
 // NewManager builds the manager; call LoadAll to load what is installed.
 func NewManager(o ManagerOptions) *Manager {
-	m := &Manager{o: o, entries: map[string]*entry{}, stages: map[string]*stage{}, inspectSem: make(chan struct{}, maxInspect)}
+	m := &Manager{o: o, entries: map[string]*entry{}, bySource: map[string]string{}, stages: map[string]*stage{},
+		inspectSem: make(chan struct{}, maxInspect)}
 	m.env = Env{
 		KV: dbKV{o.DB},
 		Setting: func(id, key string) (string, bool) {
@@ -173,10 +188,10 @@ func (m *Manager) open(e *entry) {
 // loadRow reads the file of row and, when row is enabled, runs the plugin. It touches no manager state,
 // so callers run it without m.mu: loading executes plugin code. A plugin that panics while loading is
 // an error, never a crash of the sidecar.
-func (m *Manager) loadRow(row store.PluginRow) (h *Header, p *Plugin, err error) {
+func (m *Manager) loadRow(row store.PluginRow) (h *Header, pack *Pack, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			h, p, err = nil, nil, fmt.Errorf("加载时崩溃：%v", r)
+			h, pack, err = nil, nil, fmt.Errorf("加载时崩溃：%v", r)
 		}
 		if err != nil {
 			log.Printf("plugin %s: load: %v", row.PluginID, err)
@@ -186,31 +201,36 @@ func (m *Manager) loadRow(row store.PluginRow) (h *Header, p *Plugin, err error)
 	if err != nil {
 		return nil, nil, err
 	}
-	if hh, err := ParseHeader(src); err == nil {
-		h = hh
+	if f, ferr := ParseFile(src); ferr == nil {
+		h = f.Header
 	}
 	if !row.Enabled {
 		return h, nil, nil
 	}
-	p, err = Load(strings.TrimPrefix(src, "\uFEFF"), m.env)
-	if err == nil && p.ID != row.PluginID {
-		p.Close()
-		return h, nil, fmt.Errorf("文件里的 @id 是 %s，与安装记录 %s 不一致", p.ID, row.PluginID)
+	pack, err = LoadPack(strings.TrimPrefix(src, "\uFEFF"), m.env)
+	if err == nil && pack.Header.ID != row.PluginID {
+		pack.Close()
+		return h, nil, fmt.Errorf("文件里的 @id 是 %s，与安装记录 %s 不一致", pack.Header.ID, row.PluginID)
 	}
-	return h, p, err
+	return h, pack, err
 }
 
 // loadInto loads id from its file without holding m.mu, then attaches the result if the entry is
 // still the same install and still wants to run.
 func (m *Manager) loadInto(row store.PluginRow) {
-	h, p, err := m.loadRow(row)
+	h, pack, err := m.loadRow(row)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	e, ok := m.entries[row.PluginID]
-	if !ok || e.row.SHA256 != row.SHA256 || !e.row.Enabled || e.prov != nil {
-		if p != nil {
-			p.Close()
+	if !ok || e.row.SHA256 != row.SHA256 || !e.row.Enabled {
+		if pack != nil {
+			pack.Close()
 		}
+		return
+	}
+	// a pack already in use stays, unless one of its sources failed and a reload is retrying it
+	if e.pack != nil && !e.hasFailedUnit() {
+		pack.Close()
 		return
 	}
 	e.header, e.err = h, ""
@@ -218,8 +238,9 @@ func (m *Manager) loadInto(row store.PluginRow) {
 		e.err = err.Error()
 		return
 	}
-	if p != nil {
-		m.activate(e, p)
+	if pack != nil {
+		m.activate(e, pack)
+		m.rebuildIndexLocked()
 	}
 }
 
@@ -240,23 +261,62 @@ func (m *Manager) readFile(row store.PluginRow) (string, error) {
 	return string(b), nil
 }
 
-func (m *Manager) activate(e *entry, p *Plugin) {
-	if e.prov != nil {
-		e.prov.Plugin().Close()
+// holdPack makes pack the entry's file without running anything: the declarations are kept (the
+// settings list needs them after a disable), no provider is registered.
+func (m *Manager) holdPack(e *entry, pack *Pack) {
+	if e.pack != nil && e.pack != pack {
+		m.deactivate(e)
+		e.pack.Close()
 	}
-	e.prov = NewProvider(p)
-	e.decls = p
-	m.o.Registry.Replace(e.prov)
-	m.registerSecrets(p)
+	e.pack = pack
+	e.units = make([]*unit, len(pack.Units))
+	for i, u := range pack.Units {
+		e.units[i] = &unit{src: u.Source, decls: u.Plugin, err: u.Err}
+	}
+	e.err = ""
 }
 
-func (m *Manager) deactivate(e *entry) {
-	if e.prov == nil {
-		return
+// activate holds pack and registers one provider per source that loaded. A source that failed to load
+// keeps its error and the rest of the plugin runs.
+func (m *Manager) activate(e *entry, pack *Pack) {
+	m.holdPack(e, pack)
+	for _, un := range e.units {
+		if un.decls == nil {
+			if un.err != "" {
+				log.Printf("plugin %s: source %s: %s", e.row.PluginID, un.src.ID, un.err)
+			}
+			continue
+		}
+		un.prov = NewProvider(un.decls)
+		m.o.Registry.Replace(un.prov)
+		m.registerSecrets(un.decls)
 	}
-	m.o.Registry.Remove(e.row.PluginID)
-	e.prov.Plugin().Close()
-	e.prov = nil
+}
+
+// deactivate unregisters every source of e and stops handing out its VMs. The declarations and the
+// compiled script stay, so enabling the plugin again needs no reload; Close is for when it leaves.
+func (m *Manager) deactivate(e *entry) {
+	for _, un := range e.units {
+		if un.prov == nil {
+			continue
+		}
+		m.o.Registry.Remove(un.src.ID)
+		un.prov.Plugin().Reset()
+		un.prov = nil
+	}
+}
+
+// rebuildIndexLocked updates 音源 id → plugin id from the live entries. m.mu is held.
+func (m *Manager) rebuildIndexLocked() {
+	idx := make(map[string]string, len(m.entries))
+	for id, e := range m.entries {
+		for _, s := range e.row.SourcesOf() {
+			if _, taken := idx[s.ID]; !taken {
+				idx[s.ID] = id
+			}
+		}
+	}
+	m.bySource = idx
 }
 
 // registerSecrets hides the plugin's password settings in the log.
@@ -281,28 +341,51 @@ type InspectInput struct {
 	Origin string // file | text (ignored for URL)
 }
 
-// Preview is what the install confirmation shows.
+// Preview is what the install confirmation shows. The top-level fields describe the plugin; Hosts is
+// the union of its sources' hosts, Caps the union of their capabilities, and Settings its sources'
+// settings when it has only one (a plugin with several keeps them per source, see Sources).
 type Preview struct {
-	StageID     string        `json:"stageId"`
-	ExpiresAt   int64         `json:"expiresAt"`
+	StageID        string          `json:"stageId"`
+	ExpiresAt      int64           `json:"expiresAt"`
+	ID             string          `json:"id"`
+	Name           string          `json:"name"`
+	Version        string          `json:"version"`
+	Author         string          `json:"author,omitempty"`
+	Homepage       string          `json:"homepage,omitempty"`
+	Description    string          `json:"description,omitempty"`
+	Hosts          []string        `json:"hosts"`
+	Caps           provider.Caps   `json:"caps"`
+	Settings       []SettingDecl   `json:"settings"`
+	SHA256         string          `json:"sha256"`
+	Size           int             `json:"size"`
+	Origin         string          `json:"origin"`
+	SourceURL      string          `json:"sourceUrl,omitempty"`
+	UpdateURL      string          `json:"updateURL,omitempty"`   // @updateURL, or the link it was installed from
+	DownloadURL    string          `json:"downloadURL,omitempty"` // @downloadURL, or that link
+	Kind           string          `json:"kind"`                  // install | upgrade | reinstall | downgrade
+	OldVersion     string          `json:"oldVersion,omitempty"`
+	NewHosts       []string        `json:"newHosts"`
+	Sources        []SourcePreview `json:"sources"`
+	AddedSources   []SourceRef     `json:"addedSources"`
+	RemovedSources []SourceRef     `json:"removedSources"`
+	Takeover       []SourceRef     `json:"takeover"` // single-source plugins this install replaces
+}
+
+// SourcePreview is one 音源 of a plugin as the install confirmation shows it.
+type SourcePreview struct {
 	ID          string        `json:"id"`
 	Name        string        `json:"name"`
-	Version     string        `json:"version"`
-	Author      string        `json:"author,omitempty"`
-	Homepage    string        `json:"homepage,omitempty"`
 	Description string        `json:"description,omitempty"`
 	Hosts       []string      `json:"hosts"`
 	Caps        provider.Caps `json:"caps"`
 	Settings    []SettingDecl `json:"settings"`
-	SHA256      string        `json:"sha256"`
-	Size        int           `json:"size"`
-	Origin      string        `json:"origin"`
-	SourceURL   string        `json:"sourceUrl,omitempty"`
-	UpdateURL   string        `json:"updateURL,omitempty"`   // @updateURL, or the link it was installed from
-	DownloadURL string        `json:"downloadURL,omitempty"` // @downloadURL, or that link
-	Kind        string        `json:"kind"`                  // install | upgrade | reinstall | downgrade
-	OldVersion  string        `json:"oldVersion,omitempty"`
 	NewHosts    []string      `json:"newHosts"`
+}
+
+// SourceRef names a 音源 (or the plugin that provides it) by id and name.
+type SourceRef struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // Inspect checks a plugin without installing it. A *ParseError is the user-facing reason.
@@ -349,31 +432,52 @@ func (m *Manager) inspect(ctx context.Context, in InspectInput, sourceURL, batch
 	case <-ctx.Done():
 		return nil, perr("检查插件的请求太多，稍后再试")
 	}
-	p, err := func() (p *Plugin, err error) {
+	pack, err := func() (p *Pack, err error) {
 		defer func() { <-m.inspectSem }()
 		defer func() {
 			if r := recover(); r != nil {
 				p, err = nil, perr("加载时崩溃：%v", r)
 			}
 		}()
-		return Load(src, m.env)
+		return LoadPack(src, m.env)
 	}()
 	if err != nil {
 		return nil, err
 	}
-	pv := &Preview{ID: p.ID, Name: p.Name, Version: p.Version, Author: p.Author, Homepage: p.Homepage,
-		Description: p.Description, Hosts: p.Hosts, Caps: CapsOf(p.Exports), Settings: p.Settings, SHA256: p.SHA256,
-		Size: p.Size, Origin: origin, SourceURL: sourceURL, Kind: "install", NewHosts: []string{},
-		UpdateURL: updateAddress(p.UpdateURL, sourceURL), DownloadURL: updateAddress(p.DownloadURL, sourceURL)}
+	if err := packError(pack); err != nil {
+		pack.Close()
+		return nil, err
+	}
+	h := pack.Header
+	pv := &Preview{ID: h.ID, Name: h.Name, Version: h.Version, Author: h.Author, Homepage: h.Homepage,
+		Description: h.Description, Hosts: SourceHosts(pack.Sources), Caps: previewCaps(pack), Settings: previewSettings(pack),
+		SHA256: pack.SHA256, Size: pack.Size, Origin: origin, SourceURL: sourceURL, Kind: "install",
+		NewHosts: []string{}, Sources: []SourcePreview{}, AddedSources: []SourceRef{}, RemovedSources: []SourceRef{},
+		Takeover: []SourceRef{}, UpdateURL: updateAddress(h.UpdateURL, sourceURL), DownloadURL: updateAddress(h.DownloadURL, sourceURL)}
+	for _, u := range pack.Units {
+		sp := SourcePreview{ID: u.ID, Name: u.Name, Description: u.Description, Hosts: u.Hosts, NewHosts: []string{}, Settings: []SettingDecl{}}
+		if u.Plugin != nil {
+			sp.Caps, sp.Settings = CapsOf(u.Plugin.Exports), u.Plugin.Settings
+		}
+		pv.Sources = append(pv.Sources, sp)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if e, ok := m.entries[p.ID]; ok {
+	takeover, err := m.conflictLocked(pack)
+	if err != nil {
+		pack.Close()
+		return nil, err
+	}
+	for _, t := range takeover {
+		pv.Takeover = append(pv.Takeover, SourceRef{ID: t.row.PluginID, Name: t.row.Name})
+	}
+	if e, ok := m.entries[h.ID]; ok {
 		if e.feed != "" {
-			p.Close()
+			pack.Close()
 			return nil, ErrFeedPlugin
 		}
 		pv.OldVersion = e.row.Version
-		switch c := CompareVersions(p.Version, e.row.Version); {
+		switch c := CompareVersions(h.Version, e.row.Version); {
 		case c > 0:
 			pv.Kind = "upgrade"
 		case c < 0:
@@ -381,28 +485,114 @@ func (m *Manager) inspect(ctx context.Context, in InspectInput, sourceURL, batch
 		default:
 			pv.Kind = "reinstall"
 		}
-		old := map[string]bool{}
-		for _, h := range e.row.Hosts {
-			old[h] = true
+		old := map[string]store.PluginSource{}
+		for _, s := range e.row.SourcesOf() {
+			old[s.ID] = s
 		}
-		for _, h := range p.Hosts {
-			if !old[h] {
-				pv.NewHosts = append(pv.NewHosts, h)
+		kept := map[string]bool{}
+		for i := range pv.Sources {
+			sp := &pv.Sources[i]
+			kept[sp.ID] = true
+			if o, ok := old[sp.ID]; ok {
+				sp.NewHosts = missingHosts(sp.Hosts, o.Hosts)
+			} else {
+				sp.NewHosts = append([]string{}, sp.Hosts...)
+				pv.AddedSources = append(pv.AddedSources, SourceRef{ID: sp.ID, Name: sp.Name})
+			}
+			pv.NewHosts = append(pv.NewHosts, sp.NewHosts...)
+		}
+		for _, s := range old {
+			if !kept[s.ID] {
+				pv.RemovedSources = append(pv.RemovedSources, SourceRef{ID: s.ID, Name: s.Name})
 			}
 		}
 	} else {
-		pv.NewHosts = append(pv.NewHosts, p.Hosts...)
+		for i := range pv.Sources {
+			pv.Sources[i].NewHosts = append([]string{}, pv.Sources[i].Hosts...)
+			pv.AddedSources = append(pv.AddedSources, SourceRef{ID: pv.Sources[i].ID, Name: pv.Sources[i].Name})
+			pv.NewHosts = append(pv.NewHosts, pv.Sources[i].NewHosts...)
+		}
 	}
 	now := time.Now()
-	st := &stage{id: randomID(), plugin: p, src: src, origin: origin, sourceURL: sourceURL,
+	st := &stage{id: randomID(), pack: pack, src: src, origin: origin, sourceURL: sourceURL,
 		stagedAt: now, expires: now.Add(StageTTL), batch: batch}
 	if err := m.pruneStagesLocked(batch); err != nil {
-		p.Close()
+		pack.Close()
 		return nil, err
 	}
 	m.stages[st.id] = st
 	pv.StageID, pv.ExpiresAt = st.id, st.expires.UnixMilli()
 	return pv, nil
+}
+
+// packError is why a pack with no working source cannot be installed, else nil: a plugin that cannot
+// run any of its sources is refused as a whole (as a single-source plugin always was).
+func packError(pack *Pack) error {
+	for _, u := range pack.Units {
+		if u.Plugin != nil {
+			return nil
+		}
+	}
+	if len(pack.Units) == 0 {
+		return perr("插件没有任何音源")
+	}
+	return &ParseError{Msg: pack.Units[0].Err}
+}
+
+// previewCaps is the union of what the plugin's sources can do.
+func previewCaps(pack *Pack) provider.Caps {
+	var out provider.Caps
+	for _, u := range pack.Units {
+		if u.Plugin == nil {
+			continue
+		}
+		out = mergeCaps(out, CapsOf(u.Plugin.Exports))
+	}
+	return out
+}
+
+// previewSettings is a single-source plugin's settings; a plugin with several keeps them per source.
+func previewSettings(pack *Pack) []SettingDecl {
+	if len(pack.Units) == 1 && pack.Units[0].Plugin != nil {
+		return pack.Units[0].Plugin.Settings
+	}
+	return []SettingDecl{}
+}
+
+// conflictLocked is the sources a plugin about to be installed may not take, plus the single-source
+// plugins it takes over. m.mu is held.
+func (m *Manager) conflictLocked(pack *Pack) (takeover []*entry, err error) {
+	m.rebuildIndexLocked()
+	for _, u := range pack.Units {
+		owner, taken := m.bySource[u.ID]
+		if !taken || owner == pack.Header.ID {
+			continue
+		}
+		e := m.entries[owner]
+		// 接管: an @api 1 plugin installed on its own. The new plugin provides its source id, so its
+		// settings and ot.store stay in use.
+		if e != nil && e.feed == "" && e.row.API == APIVersion && owner == u.ID {
+			takeover = append(takeover, e)
+			continue
+		}
+		name := owner
+		if e != nil {
+			name = e.row.Name
+		}
+		return nil, perr("音源 %s 已由插件「%s」提供", u.ID, name)
+	}
+	return takeover, nil
+}
+
+// missingHosts is what of have is not in old, in order.
+func missingHosts(have, old []string) []string {
+	out := []string{}
+	for _, h := range have {
+		if !slices.Contains(old, h) {
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 // pruneStagesLocked drops expired stages and keeps the caps. Single inspections (install by hand, an
@@ -416,7 +606,7 @@ func (m *Manager) pruneStagesLocked(starting string) error {
 	batches := map[string]bool{}
 	for id, st := range m.stages {
 		if now.After(st.expires) {
-			st.plugin.Close()
+			st.pack.Close()
 			delete(m.stages, id)
 			continue
 		}
@@ -431,7 +621,7 @@ func (m *Manager) pruneStagesLocked(starting string) error {
 		if oldest == nil {
 			break
 		}
-		oldest.plugin.Close()
+		oldest.pack.Close()
 		delete(m.stages, oldest.id)
 		singles--
 	}
@@ -494,7 +684,7 @@ func (m *Manager) StagedPluginID(stageID string) (string, bool) {
 	if !ok || time.Now().After(st.expires) {
 		return "", false
 	}
-	return st.plugin.ID, true
+	return st.pack.Header.ID, true
 }
 
 // InspectBatch checks several plugins as one batch (the setup importer) and returns the batch's id.
@@ -558,11 +748,12 @@ func (m *Manager) Install(stageID, by string) (*Info, error) {
 	if !ok || time.Now().After(st.expires) {
 		m.mu.Unlock()
 		if ok {
-			st.plugin.Close()
+			st.pack.Close()
 		}
 		return nil, ErrStageGone
 	}
-	id := st.plugin.ID
+	pack := st.pack
+	id := pack.Header.ID
 	if err := os.MkdirAll(m.o.Dir, 0o700); err != nil {
 		m.mu.Unlock()
 		return nil, err
@@ -576,13 +767,31 @@ func (m *Manager) Install(stageID, by string) (*Info, error) {
 	}
 	if err := m.feedGuardLocked(id); err != nil {
 		m.mu.Unlock()
-		st.plugin.Close()
+		pack.Close()
 		return nil, err
 	}
-	_, existed := m.entries[id]
-	row, err := m.o.DB.SavePlugin(store.PluginRow{PluginID: id, Name: st.plugin.Name, Version: st.plugin.Version,
-		API: st.plugin.API, Hosts: st.plugin.Hosts, SHA256: st.plugin.SHA256, Origin: st.origin, SourceURL: st.sourceURL,
-		UpdateURL: updateAddress(st.plugin.UpdateURL, st.sourceURL), DownloadURL: updateAddress(st.plugin.DownloadURL, st.sourceURL)}, by)
+	// the state may have changed since the check: another install, a subscription reload
+	takeover, err := m.conflictLocked(pack)
+	if err != nil {
+		_ = os.Remove(tmp)
+		m.mu.Unlock()
+		pack.Close()
+		return nil, err
+	}
+	prev, existed := m.entries[id], false
+	var before []store.PluginSource
+	if prev != nil {
+		existed = true
+		before = prev.row.SourcesOf()
+	}
+	sources := make([]store.PluginSource, len(pack.Sources))
+	for i, s := range pack.Sources {
+		sources[i] = store.PluginSource{ID: s.ID, Name: s.Name, Hosts: s.Hosts}
+	}
+	row, err := m.o.DB.SavePlugin(store.PluginRow{PluginID: id, Name: pack.Header.Name, Version: pack.Header.Version,
+		API: pack.Header.API, Hosts: SourceHosts(pack.Sources), Sources: sources, SHA256: pack.SHA256,
+		Origin: st.origin, SourceURL: st.sourceURL,
+		UpdateURL: updateAddress(pack.Header.UpdateURL, st.sourceURL), DownloadURL: updateAddress(pack.Header.DownloadURL, st.sourceURL)}, by)
 	if err != nil {
 		_ = os.Remove(tmp)
 		m.mu.Unlock()
@@ -593,29 +802,97 @@ func (m *Manager) Install(stageID, by string) (*Info, error) {
 		m.mu.Unlock()
 		return nil, err
 	}
+	// 接管: these single-source plugins are now provided by this one. Their settings and ot.store stay
+	// (the source ids do not change); the rows and files go.
+	for _, old := range takeover {
+		m.takeOverLocked(old, by)
+	}
 	e := m.entries[id]
 	if e == nil {
 		e = &entry{}
 		m.entries[id] = e
 	}
-	e.row, e.err = row, ""
-	h := st.plugin.Header
+	e.row = row
+	h := pack.Header
 	e.header = &h
 	if row.Enabled {
-		m.activate(e, st.plugin)
+		m.activate(e, pack)
 	} else {
-		if e.decls != nil && e.decls != st.plugin {
-			e.decls.Close()
-		}
-		e.decls = st.plugin
+		m.holdPack(e, pack)
 	}
+	m.rebuildIndexLocked()
 	info := m.infoLocked(e)
+	// an upgrade may drop a source: its provider is gone now, and so are its store and settings
+	if existed {
+		now := map[string]bool{}
+		for _, s := range sources {
+			now[s.ID] = true
+		}
+		for _, s := range before {
+			if !now[s.ID] {
+				m.clearSourceLocked(s.ID)
+			}
+		}
+	}
 	m.mu.Unlock()
 	log.Printf("plugin %s: installed %s (%s) by %s", id, row.Version, st.origin, by)
-	if !existed && m.o.OnInstalled != nil {
-		m.o.OnInstalled(id)
+	added := make([]string, 0, len(sources))
+	was := map[string]bool{}
+	for _, s := range before {
+		was[s.ID] = true
+	}
+	for _, s := range sources {
+		if !was[s.ID] {
+			added = append(added, s.ID)
+		}
+	}
+	for _, sid := range added { // 装好默认启用, per 音源
+		if m.o.OnInstalled != nil {
+			m.o.OnInstalled(sid)
+		}
 	}
 	return info, nil
+}
+
+// takeOverLocked removes an @api 1 plugin whose id the new plugin now provides as a source: soft-deleted
+// row, file gone, nothing running. Its settings and ot.store stay in use under the same source id.
+func (m *Manager) takeOverLocked(old *entry, by string) {
+	id := old.row.PluginID
+	if _, err := m.o.DB.SoftDeletePlugin(id, by); err != nil {
+		log.Printf("plugin %s: take over: %v", id, err)
+	}
+	m.deactivate(old)
+	if old.pack != nil {
+		old.pack.Close()
+	}
+	delete(m.entries, id)
+	if err := os.Remove(m.file(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Printf("plugin %s: remove file: %v", id, err)
+	}
+	log.Printf("plugin %s: taken over by another plugin, by %s", id, by)
+}
+
+// clearSourceLocked removes what belonged to a source nothing provides any more: its ot.store and its
+// settings. The user's platform order and playlists keep the id (it may come back).
+func (m *Manager) clearSourceLocked(id string) {
+	if err := m.o.DB.PluginKVDeletePrefix("plugin:" + id + ":"); err != nil {
+		log.Printf("source %s: clear store: %v", id, err)
+	}
+	if m.o.Settings != nil {
+		if err := m.o.Settings.Replace(id, nil); err != nil {
+			log.Printf("source %s: clear settings: %v", id, err)
+		}
+	}
+}
+
+// mergeCaps is the union of a plugin's sources' capabilities.
+func mergeCaps(a, b provider.Caps) provider.Caps {
+	return provider.Caps{
+		Search: a.Search || b.Search, Toplist: a.Toplist || b.Toplist, Lyrics: a.Lyrics || b.Lyrics,
+		URL: a.URL || b.URL, Download: a.Download || b.Download, Playlist: a.Playlist || b.Playlist,
+		PlaylistSearch: a.PlaylistSearch || b.PlaylistSearch, PlaylistCategory: a.PlaylistCategory || b.PlaylistCategory,
+		Album: a.Album || b.Album,
+	}
 }
 
 // updateAddress is where a plugin's new versions are published: what its header says (@updateURL /
@@ -770,7 +1047,14 @@ func (m *Manager) SetEnabled(id string, enabled bool, by string) (*Info, error) 
 	if !enabled {
 		m.deactivate(e)
 	}
-	needLoad, row := enabled && e.prov == nil, e.row
+	needLoad, row := false, e.row
+	if enabled {
+		if e.pack != nil {
+			m.activate(e, e.pack) // what this run already loaded: no need to read the file again
+		} else {
+			needLoad = true
+		}
+	}
 	m.mu.Unlock()
 	log.Printf("plugin %s: enabled=%v by %s", id, enabled, by)
 	if needLoad {
@@ -801,20 +1085,17 @@ func (m *Manager) Uninstall(id, by string) error {
 		return err
 	}
 	m.deactivate(e)
-	if e.decls != nil {
-		e.decls.Close()
+	if e.pack != nil {
+		e.pack.Close()
 	}
+	sources := e.row.SourcesOf()
 	delete(m.entries, id)
+	m.rebuildIndexLocked()
 	if err := os.Remove(m.file(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		log.Printf("plugin %s: remove file: %v", id, err)
 	}
-	if err := m.o.DB.PluginKVDeletePrefix("plugin:" + id + ":"); err != nil {
-		log.Printf("plugin %s: clear store: %v", id, err)
-	}
-	if m.o.Settings != nil {
-		if err := m.o.Settings.Replace(id, nil); err != nil {
-			log.Printf("plugin %s: clear settings: %v", id, err)
-		}
+	for _, s := range sources {
+		m.clearSourceLocked(s.ID) // every 音源 it provided goes with it
 	}
 	log.Printf("plugin %s: uninstalled by %s", id, by)
 	return nil
@@ -829,10 +1110,15 @@ func (m *Manager) Reload(id string) (*Info, error) {
 		return nil, ErrNotInstalled
 	}
 	retry, row := false, e.row
-	if e.prov != nil {
-		e.prov.Plugin().Reset()
-		e.prov.ResetBreaker()
-	} else if e.row.Enabled {
+	for _, un := range e.units {
+		if un.prov == nil {
+			continue
+		}
+		un.prov.Plugin().Reset()
+		un.prov.ResetBreaker()
+	}
+	// a source that failed to load gets another try too (its VM pool is rebuilt with the whole file)
+	if e.row.Enabled && (e.pack == nil || e.hasFailedUnit()) {
 		retry = true
 	}
 	m.mu.Unlock()
@@ -840,6 +1126,26 @@ func (m *Manager) Reload(id string) (*Info, error) {
 		m.loadInto(row)
 	}
 	return m.getOr(id)
+}
+
+// hasFailedUnit is true when some source of e did not load.
+func (e *entry) hasFailedUnit() bool {
+	for _, un := range e.units {
+		if un.decls == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// unitOf is the source sid of e, or nil when e does not provide it (or is not loaded).
+func (e *entry) unitOf(sid string) *unit {
+	for _, un := range e.units {
+		if un.src.ID == sid {
+			return un
+		}
+	}
+	return nil
 }
 
 // ---- listing ----
@@ -876,24 +1182,64 @@ type Info struct {
 	Settings    []SettingView  `json:"settings"`
 	Stuck       int            `json:"stuck,omitempty"`
 	Feed        string         `json:"feed,omitempty"` // the subscription it came from (an id, not the address)
+	Sources     []SourceInfo   `json:"sources"`        // what it provides; one entry for an @api 1 plugin
+}
+
+// SourceInfo is one 音源 of an installed plugin.
+type SourceInfo struct {
+	ID          string         `json:"id"`
+	Name        string         `json:"name"`
+	Description string         `json:"description,omitempty"`
+	Hosts       []string       `json:"hosts"`
+	Caps        *provider.Caps `json:"caps,omitempty"`
+	Running     bool           `json:"running"`
+	Error       string         `json:"error,omitempty"`
+	Settings    []SettingView  `json:"settings"`
+	Stuck       int            `json:"stuck,omitempty"`
 }
 
 func (m *Manager) infoLocked(e *entry) *Info {
 	in := &Info{ID: e.row.PluginID, Name: e.row.Name, Version: e.row.Version, Hosts: e.row.Hosts,
-		Enabled: e.row.Enabled, Running: e.prov != nil, Error: e.err, Origin: e.row.Origin, SourceURL: e.row.SourceURL,
+		Enabled: e.row.Enabled, Error: e.err, Origin: e.row.Origin, SourceURL: e.row.SourceURL,
 		UpdateURL: e.row.UpdateURL, DownloadURL: e.row.DownloadURL,
 		SHA256: e.row.SHA256, InstalledAt: e.row.InstalledAt, UpdatedAt: e.row.UpdatedAt, CreatedBy: e.row.CreatedBy,
-		UpdatedBy: e.row.UpdatedBy, Settings: []SettingView{}}
+		UpdatedBy: e.row.UpdatedBy, Settings: []SettingView{}, Sources: []SourceInfo{}}
 	if e.header != nil {
 		in.Author, in.Homepage, in.Description = e.header.Author, e.header.Homepage, e.header.Description
 	}
-	if e.decls != nil {
-		c := CapsOf(e.decls.Exports)
-		in.Caps = &c
-		in.Settings = m.settingViews(e.decls, false)
+	if len(e.units) == 0 {
+		// not loaded in this run: what the row says it provides, without capabilities or settings
+		for _, s := range e.row.SourcesOf() {
+			in.Sources = append(in.Sources, SourceInfo{ID: s.ID, Name: s.Name, Hosts: s.Hosts, Settings: []SettingView{}})
+		}
+		in.Feed = e.feed
+		return in
 	}
-	if e.prov != nil {
-		in.Stuck = e.prov.Plugin().Stuck()
+	var caps provider.Caps
+	haveCaps := false
+	for _, un := range e.units {
+		si := SourceInfo{ID: un.src.ID, Name: un.src.Name, Description: un.src.Description, Hosts: un.src.Hosts,
+			Error: un.err, Settings: []SettingView{}}
+		if un.decls != nil {
+			c := CapsOf(un.decls.Exports)
+			si.Caps = &c
+			si.Settings = m.settingViews(un.decls, false)
+			caps = mergeCaps(caps, c)
+			haveCaps = true
+		}
+		if un.prov != nil {
+			si.Running = true
+			si.Stuck = un.prov.Plugin().Stuck()
+			in.Running = true
+			in.Stuck += si.Stuck
+		}
+		in.Sources = append(in.Sources, si)
+	}
+	if haveCaps {
+		in.Caps = &caps
+	}
+	if len(e.units) == 1 {
+		in.Settings = in.Sources[0].Settings
 	}
 	in.Feed = e.feed
 	return in
@@ -950,7 +1296,11 @@ func (m *Manager) Get(id string) (*Info, bool) {
 // ErrNoDecls: the plugin has not been loaded in this run (disabled at start-up), so its settings are unknown.
 var ErrNoDecls = &ParseError{Msg: "这个插件没有在运行，启用后才能设置"}
 
-// Settings returns the declared settings with values (password values are never returned).
+// ErrMultiSourceSettings: a plugin with several sources keeps every source's settings separately.
+var ErrMultiSourceSettings = &ParseError{Msg: "这个插件有多个音源，请按音源设置（/api/plugins/{id}/sources/{sid}/settings）"}
+
+// Settings returns the declared settings with values (password values are never returned). A plugin
+// with several sources has no settings of its own: use SourceSettings.
 func (m *Manager) Settings(id string) ([]SettingView, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -958,31 +1308,73 @@ func (m *Manager) Settings(id string) ([]SettingView, error) {
 	if !ok {
 		return nil, ErrNotInstalled
 	}
-	if e.decls == nil {
-		return nil, ErrNoDecls
+	srcs := e.row.SourcesOf()
+	if len(srcs) > 1 {
+		return nil, ErrMultiSourceSettings
 	}
-	return m.settingViews(e.decls, true), nil
+	return m.sourceSettingsLocked(e, srcs[0].ID)
 }
 
-// PutSettings changes values: a nil value keeps the current one, "" clears it.
-func (m *Manager) PutSettings(id string, values map[string]*string) ([]SettingView, error) {
+// SourceSettings is the settings of one source of a plugin.
+func (m *Manager) SourceSettings(id, sid string) ([]SettingView, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	e, ok := m.entries[id]
 	if !ok {
 		return nil, ErrNotInstalled
 	}
-	if e.decls == nil {
+	if !slices.ContainsFunc(e.row.SourcesOf(), func(s store.PluginSource) bool { return s.ID == sid }) {
+		return nil, perr("这个插件没有音源 %q", sid)
+	}
+	return m.sourceSettingsLocked(e, sid)
+}
+
+func (m *Manager) sourceSettingsLocked(e *entry, sid string) ([]SettingView, error) {
+	un := e.unitOf(sid)
+	if un == nil || un.decls == nil {
+		return nil, ErrNoDecls
+	}
+	return m.settingViews(un.decls, true), nil
+}
+
+// PutSettings changes values: a nil value keeps the current one, "" clears it.
+func (m *Manager) PutSettings(id string, values map[string]*string) ([]SettingView, error) {
+	return m.putSourceSettings(id, "", values)
+}
+
+// PutSourceSettings is PutSettings for one source of a plugin with several.
+func (m *Manager) PutSourceSettings(id, sid string, values map[string]*string) ([]SettingView, error) {
+	return m.putSourceSettings(id, sid, values)
+}
+
+func (m *Manager) putSourceSettings(id, sid string, values map[string]*string) ([]SettingView, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e, ok := m.entries[id]
+	if !ok {
+		return nil, ErrNotInstalled
+	}
+	srcs := e.row.SourcesOf()
+	if sid == "" {
+		if len(srcs) > 1 {
+			return nil, ErrMultiSourceSettings
+		}
+		sid = srcs[0].ID
+	} else if !slices.ContainsFunc(srcs, func(s store.PluginSource) bool { return s.ID == sid }) {
+		return nil, perr("这个插件没有音源 %q", sid)
+	}
+	un := e.unitOf(sid)
+	if un == nil || un.decls == nil {
 		return nil, ErrNoDecls
 	}
 	if m.o.Settings == nil {
 		return nil, errors.New("settings unavailable")
 	}
 	decl := map[string]SettingDecl{}
-	for _, d := range e.decls.Settings {
+	for _, d := range un.decls.Settings {
 		decl[d.Key] = d
 	}
-	next := m.o.Settings.Values(id)
+	next := m.o.Settings.Values(sid)
 	for k, v := range values {
 		d, ok := decl[k]
 		if !ok {
@@ -1016,26 +1408,29 @@ func (m *Manager) PutSettings(id string, values map[string]*string) ([]SettingVi
 		}
 		next[k] = *v
 	}
-	if err := m.o.Settings.Replace(id, next); err != nil {
+	if err := m.o.Settings.Replace(sid, next); err != nil {
 		return nil, err
 	}
-	return m.settingViews(e.decls, true), nil
+	return m.settingViews(un.decls, true), nil
 }
 
 // Close stops every plugin (sidecar shutdown).
 func (m *Manager) Close() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for id, e := range m.entries {
-		if e.prov != nil {
-			e.prov.Plugin().Close()
+	for _, e := range m.entries {
+		if e.pack != nil {
+			e.pack.Close()
 		}
 		if e.feed != "" {
-			m.clearStore(id) // a subscription's plugin leaves nothing behind when the app closes
+			// a subscription's plugin leaves no store behind when the app closes (the user's settings stay)
+			for _, s := range e.row.SourcesOf() {
+				m.clearStore(s.ID)
+			}
 		}
 	}
 	for id, st := range m.stages {
-		st.plugin.Close()
+		st.pack.Close()
 		delete(m.stages, id)
 	}
 }

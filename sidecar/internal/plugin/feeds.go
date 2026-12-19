@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/yaw0110/opentone/sidecar/internal/netguard"
+	"github.com/yaw0110/opentone/sidecar/internal/store"
 )
 
 // OriginFeed is the origin of a plugin that came from a subscription: it lives in memory only.
@@ -183,7 +184,8 @@ type FeedLoad struct {
 	Name    string   `json:"name,omitempty"`
 	Version string   `json:"version,omitempty"`
 	Hosts   []string `json:"hosts"`
-	Status  string   `json:"status"` // loaded | needs_approval | conflict | error
+	Sources []Source `json:"sources"` // the 音源 it provides
+	Status  string   `json:"status"`  // loaded | needs_approval | conflict | error
 	Message string   `json:"message,omitempty"`
 }
 
@@ -196,7 +198,7 @@ const (
 )
 
 // loadGuarded loads one plugin source in the sandbox, bounded by the same semaphore as an inspection.
-func (m *Manager) loadGuarded(ctx context.Context, src string) (p *Plugin, err error) {
+func (m *Manager) loadGuarded(ctx context.Context, src string) (p *Pack, err error) {
 	select {
 	case m.inspectSem <- struct{}{}:
 	case <-ctx.Done():
@@ -208,7 +210,31 @@ func (m *Manager) loadGuarded(ctx context.Context, src string) (p *Plugin, err e
 			p, err = nil, perr("加载时崩溃：%v", r)
 		}
 	}()
-	return Load(strings.TrimPrefix(src, "\uFEFF"), m.env)
+	p, err = LoadPack(strings.TrimPrefix(src, "\uFEFF"), m.env)
+	if err == nil {
+		if perr := packError(p); perr != nil {
+			p.Close()
+			p, err = nil, perr
+		}
+	}
+	return p, err
+}
+
+// feedSources is the sources of pack as a FeedLoad lists them.
+func feedSources(pack *Pack) []Source {
+	if pack.Sources == nil {
+		return []Source{}
+	}
+	return pack.Sources
+}
+
+// feedRowSources is what the plugins table keeps of pack.
+func feedRowSources(pack *Pack) []store.PluginSource {
+	out := make([]store.PluginSource, len(pack.Sources))
+	for i, s := range pack.Sources {
+		out[i] = store.PluginSource{ID: s.ID, Name: s.Name, Hosts: s.Hosts}
+	}
+	return out
 }
 
 // extraHosts is what of have is not in allowed.
@@ -232,75 +258,116 @@ func extraHosts(have, allowed []string) []string {
 // there before (they are put into the enabled platforms by the caller).
 func (m *Manager) ReplaceFeed(ctx context.Context, feedID string, sources []string, approved map[string][]string, approveAll bool) (res []FeedLoad, newApproved map[string][]string, added []string) {
 	type loaded struct {
-		p  *Plugin
-		fl FeedLoad
+		pack *Pack
+		fl   FeedLoad
 	}
 	var ok []loaded
 	newApproved = map[string][]string{}
 	seen := map[string]bool{}
 	for _, src := range sources {
-		p, err := m.loadGuarded(ctx, src)
+		pack, err := m.loadGuarded(ctx, src)
 		if err != nil {
-			fl := FeedLoad{Hosts: []string{}, Status: FeedError, Message: err.Error()}
+			fl := FeedLoad{Hosts: []string{}, Sources: []Source{}, Status: FeedError, Message: err.Error()}
 			if h, herr := ParseHeader(src); herr == nil {
 				fl.ID, fl.Name, fl.Version = h.ID, h.Name, h.Version
 			}
 			res = append(res, fl)
 			continue
 		}
-		fl := FeedLoad{ID: p.ID, Name: p.Name, Version: p.Version, Hosts: slices.Clone(p.Hosts), Status: FeedLoaded}
-		if fl.Hosts == nil {
-			fl.Hosts = []string{}
-		}
+		h := pack.Header
+		hosts := SourceHosts(pack.Sources)
+		fl := FeedLoad{ID: h.ID, Name: h.Name, Version: h.Version, Hosts: hosts, Sources: feedSources(pack), Status: FeedLoaded}
 		switch {
-		case seen[p.ID]:
+		case seen[h.ID]:
 			fl.Status, fl.Message = FeedConflict, "订阅里有两个同名音源，只载入了先出现的"
-		case !approveAll && approved[p.ID] == nil:
+		case !approveAll && approved[h.ID] == nil:
 			fl.Status, fl.Message = FeedNeedsApproval, "订阅里多了这个音源，需要你确认后才会载入"
-		case !approveAll && len(extraHosts(p.Hosts, approved[p.ID])) > 0:
+		case !approveAll && len(extraHosts(hosts, approved[h.ID])) > 0:
 			fl.Status = FeedNeedsApproval
-			fl.Message = "更新后要访问新的网站：" + strings.Join(extraHosts(p.Hosts, approved[p.ID]), "、") + "，需要你确认后才会载入"
+			fl.Message = "更新后要访问新的网站：" + strings.Join(extraHosts(hosts, approved[h.ID]), "、") + "，需要你确认后才会载入"
 		}
 		if fl.Status != FeedLoaded {
-			p.Close()
+			pack.Close()
 			res = append(res, fl)
 			continue
 		}
-		seen[p.ID] = true
-		ok = append(ok, loaded{p: p, fl: fl})
+		seen[h.ID] = true
+		ok = append(ok, loaded{pack: pack, fl: fl})
 	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.rebuildIndexLocked()
 	keep := map[string]bool{}
 	for _, l := range ok {
-		id := l.p.ID
-		if e, taken := m.entries[id]; taken && e.feed != feedID {
-			l.p.Close()
-			l.fl.Status, l.fl.Message = FeedConflict, "已有同名音源（本地安装的或另一个订阅的），订阅里的这个没有载入"
+		h := l.pack.Header
+		// every 音源 must be free: an installed plugin's, or another subscription's, wins (a feed never
+		// takes over an installed single-source plugin)
+		conflict := ""
+		if e := m.entries[h.ID]; e != nil && e.feed != feedID {
+			conflict = "已有同名音源（本地安装的或另一个订阅的），订阅里的这个没有载入"
+		}
+		for _, u := range l.pack.Units {
+			if conflict != "" {
+				break
+			}
+			owner, taken := m.bySource[u.ID]
+			if !taken || owner == h.ID {
+				continue
+			}
+			if e := m.entries[owner]; e != nil && e.feed != feedID {
+				conflict = "已有同名音源（本地安装的或另一个订阅的），订阅里的这个没有载入"
+			} else {
+				conflict = "订阅里有两个音源用了同一个 id，只载入了先出现的"
+			}
+			break
+		}
+		if conflict != "" {
+			l.pack.Close()
+			l.fl.Status, l.fl.Message = FeedConflict, conflict
 			res = append(res, l.fl)
 			continue
 		}
-		e := m.entries[id]
+		e := m.entries[h.ID]
 		if e == nil {
 			e = &entry{}
-			m.entries[id] = e
-			added = append(added, id)
+			m.entries[h.ID] = e
 		}
+		var before []store.PluginSource
+		if e.row.PluginID != "" {
+			before = e.row.SourcesOf()
+		}
+		var wasSource, isSource = map[string]bool{}, map[string]bool{}
+		for _, s := range before {
+			wasSource[s.ID] = true
+		}
+		for _, u := range l.pack.Units {
+			isSource[u.ID] = true
+			if !wasSource[u.ID] {
+				added = append(added, u.ID)
+			}
+		}
+		keep[h.ID] = true
 		e.feed, e.err = feedID, ""
-		h := l.p.Header
-		e.header = &h
+		hdr := l.pack.Header
+		e.header = &hdr
 		if e.row.InstalledAt == 0 {
 			e.row.InstalledAt = nowMillis()
 		}
-		e.row.PluginID, e.row.Name, e.row.Version, e.row.API = id, l.p.Name, l.p.Version, l.p.API
-		e.row.Hosts, e.row.SHA256, e.row.Origin, e.row.Enabled = l.p.Hosts, l.p.SHA256, OriginFeed, true
+		e.row.PluginID, e.row.Name, e.row.Version, e.row.API = h.ID, h.Name, h.Version, h.API
+		e.row.Hosts, e.row.SHA256, e.row.Origin, e.row.Enabled = SourceHosts(l.pack.Sources), l.pack.SHA256, OriginFeed, true
+		e.row.Sources = feedRowSources(l.pack)
 		e.row.SourceURL, e.row.UpdateURL, e.row.DownloadURL = "", "", ""
 		e.row.UpdatedAt = nowMillis()
-		m.activate(e, l.p)
-		m.registerSecrets(l.p)
-		keep[id] = true
-		newApproved[id] = slices.Clone(l.p.Hosts)
+		m.activate(e, l.pack)
+		// a source the new version no longer has: its store goes with the source it belonged to (the
+		// user's settings stay, as when a subscription is removed)
+		for _, s := range before {
+			if !isSource[s.ID] {
+				m.clearStore(s.ID)
+			}
+		}
+		newApproved[h.ID] = slices.Clone(SourceHosts(l.pack.Sources))
 		res = append(res, l.fl)
 	}
 	// what this subscription provided before and does not now (or could not be loaded now) goes away
@@ -315,11 +382,13 @@ func (m *Manager) ReplaceFeed(ctx context.Context, feedID string, sources []stri
 // dropFeedEntryLocked stops a subscription plugin and clears its store; m.mu is held.
 func (m *Manager) dropFeedEntryLocked(id string, e *entry) {
 	m.deactivate(e)
-	if e.decls != nil {
-		e.decls.Close()
+	if e.pack != nil {
+		e.pack.Close()
 	}
 	delete(m.entries, id)
-	m.clearStore(id)
+	for _, s := range e.row.SourcesOf() {
+		m.clearStore(s.ID) // every 音源 it provided
+	}
 }
 
 func (m *Manager) clearStore(id string) {
@@ -384,38 +453,62 @@ func nowMillis() int64 { return time.Now().UnixMilli() }
 func (m *Manager) PreviewFeed(ctx context.Context, sources []string, approved map[string][]string) ([]*Preview, []FeedLoad) {
 	previews, failed := []*Preview{}, []FeedLoad{}
 	for _, src := range sources {
-		p, err := m.loadGuarded(ctx, src)
+		pack, err := m.loadGuarded(ctx, src)
 		if err != nil {
-			fl := FeedLoad{Hosts: []string{}, Status: FeedError, Message: err.Error()}
+			fl := FeedLoad{Hosts: []string{}, Sources: []Source{}, Status: FeedError, Message: err.Error()}
 			if h, herr := ParseHeader(src); herr == nil {
 				fl.ID, fl.Name, fl.Version = h.ID, h.Name, h.Version
 			}
 			failed = append(failed, fl)
 			continue
 		}
+		h := pack.Header
+		hosts := SourceHosts(pack.Sources)
 		m.mu.Lock()
-		e, taken := m.entries[p.ID]
+		m.rebuildIndexLocked()
+		taken := ""
+		if e := m.entries[h.ID]; e != nil && e.feed == "" {
+			taken = "已有同名音源（本地安装的），订阅里的这个不会载入"
+		}
+		for _, u := range pack.Units {
+			if owner, ok := m.bySource[u.ID]; ok {
+				if e := m.entries[owner]; e != nil && e.feed == "" {
+					taken = "已有同名音源（本地安装的），订阅里的这个不会载入"
+					break
+				}
+			}
+		}
 		m.mu.Unlock()
-		if taken && e.feed == "" {
-			failed = append(failed, FeedLoad{ID: p.ID, Name: p.Name, Version: p.Version, Hosts: slices.Clone(p.Hosts), Status: FeedConflict,
-				Message: "已有同名的本地安装音源，订阅里的这个不会载入"})
-			p.Close()
+		if taken != "" {
+			failed = append(failed, FeedLoad{ID: h.ID, Name: h.Name, Version: h.Version, Hosts: hosts,
+				Sources: feedSources(pack), Status: FeedConflict, Message: taken})
+			pack.Close()
 			continue
 		}
-		hosts := p.Hosts
-		if hosts == nil {
-			hosts = []string{}
-		}
 		newHosts := []string{}
-		if known, ok := approved[p.ID]; ok {
+		if known, ok := approved[h.ID]; ok {
 			newHosts = extraHosts(hosts, known)
 		} else {
 			newHosts = slices.Clone(hosts)
 		}
-		previews = append(previews, &Preview{ID: p.ID, Name: p.Name, Version: p.Version, Author: p.Author, Homepage: p.Homepage,
-			Description: p.Description, Hosts: hosts, Caps: CapsOf(p.Exports), Settings: p.Settings, SHA256: p.SHA256,
-			Size: p.Size, Origin: OriginFeed, Kind: "install", NewHosts: newHosts})
-		p.Close()
+		pv := &Preview{ID: h.ID, Name: h.Name, Version: h.Version, Author: h.Author, Homepage: h.Homepage,
+			Description: h.Description, Hosts: hosts, Caps: previewCaps(pack), Settings: previewSettings(pack),
+			SHA256: pack.SHA256, Size: pack.Size, Origin: OriginFeed, Kind: "install", NewHosts: newHosts,
+			Sources: []SourcePreview{}, AddedSources: []SourceRef{}, RemovedSources: []SourceRef{}, Takeover: []SourceRef{}}
+		for _, u := range pack.Units {
+			sp := SourcePreview{ID: u.ID, Name: u.Name, Description: u.Description, Hosts: u.Hosts, NewHosts: []string{}, Settings: []SettingDecl{}}
+			if u.Plugin != nil {
+				sp.Caps, sp.Settings = CapsOf(u.Plugin.Exports), u.Plugin.Settings
+			}
+			if known, ok := approved[h.ID]; ok {
+				sp.NewHosts = extraHosts(sp.Hosts, known)
+			} else {
+				sp.NewHosts = slices.Clone(sp.Hosts)
+			}
+			pv.Sources = append(pv.Sources, sp)
+		}
+		previews = append(previews, pv)
+		pack.Close()
 	}
 	return previews, failed
 }

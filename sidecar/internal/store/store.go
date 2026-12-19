@@ -138,7 +138,15 @@ var migrations = []string{
 	migrationPlugins,
 	migrationLocalTracks,
 	migrationPluginUpdateURL,
+	migrationPluginSources,
 }
+
+// migrationPluginSources (TASK-B): the sources a plugin provides, so the settings page and the API
+// know them without loading the plugin. Old rows read as a single source (id = plugin_id): an @api 1
+// plugin is exactly that, so no data is moved.
+const migrationPluginSources = `
+ALTER TABLE plugins ADD COLUMN sources TEXT NOT NULL DEFAULT '[]';
+`
 
 // migrationPluginUpdateURL (O1a): where the plugin says new versions are (@updateURL / @downloadURL
 // in its header). Only kept for now; nothing fetches them (docs/PLUGIN-SPEC.md §2). A plugin

@@ -24,6 +24,9 @@ type PluginRow struct {
 	// SourceURL instead.
 	UpdateURL   string
 	DownloadURL string
+	// Sources is what the plugin provides: one entry per 音源 (@api 2), or just the plugin itself
+	// (@api 1, and rows written before that column existed).
+	Sources     []PluginSource
 	Enabled     bool
 	InstalledAt int64
 	CreatedBy   string
@@ -32,14 +35,21 @@ type PluginRow struct {
 }
 
 const pluginCols = `seq, plugin_id, name, version, api, hosts, sha256, origin, source_url, update_url,
-	download_url, enabled, installed_at, created_by, updated_at, updated_by`
+	download_url, sources, enabled, installed_at, created_by, updated_at, updated_by`
+
+// PluginSource is one 音源 a plugin provides (the sources column of the plugins table).
+type PluginSource struct {
+	ID    string   `json:"id"`
+	Name  string   `json:"name"`
+	Hosts []string `json:"hosts"`
+}
 
 func scanPlugin(sc interface{ Scan(...any) error }) (PluginRow, error) {
 	var r PluginRow
-	var hosts string
+	var hosts, sources string
 	var enabled int
 	err := sc.Scan(&r.Seq, &r.PluginID, &r.Name, &r.Version, &r.API, &hosts, &r.SHA256, &r.Origin, &r.SourceURL,
-		&r.UpdateURL, &r.DownloadURL, &enabled, &r.InstalledAt, &r.CreatedBy, &r.UpdatedAt, &r.UpdatedBy)
+		&r.UpdateURL, &r.DownloadURL, &sources, &enabled, &r.InstalledAt, &r.CreatedBy, &r.UpdatedAt, &r.UpdatedBy)
 	if err != nil {
 		return r, err
 	}
@@ -48,7 +58,17 @@ func scanPlugin(sc interface{ Scan(...any) error }) (PluginRow, error) {
 	if r.Hosts == nil {
 		r.Hosts = []string{}
 	}
+	_ = json.Unmarshal([]byte(sources), &r.Sources)
 	return r, nil
+}
+
+// SourcesOf is what the plugin provides: the stored list, or the plugin itself as its one source
+// (an @api 1 plugin, and any row saved before the sources column).
+func (r PluginRow) SourcesOf() []PluginSource {
+	if len(r.Sources) > 0 {
+		return r.Sources
+	}
+	return []PluginSource{{ID: r.PluginID, Name: r.Name, Hosts: r.Hosts}}
 }
 
 // LivePlugins lists installed plugins in install order.
@@ -97,19 +117,24 @@ func (s *DB) SavePlugin(r PluginRow, by string) (PluginRow, error) {
 	if r.Hosts == nil {
 		hosts = []byte("[]")
 	}
+	sources, _ := json.Marshal(r.Sources)
+	if r.Sources == nil {
+		sources = []byte("[]")
+	}
 	res, err := s.db.Exec(`UPDATE plugins SET name = ?, version = ?, api = ?, hosts = ?, sha256 = ?, origin = ?,
-		source_url = ?, update_url = ?, download_url = ?, updated_at = ?, updated_by = ?
+		source_url = ?, update_url = ?, download_url = ?, sources = ?, updated_at = ?, updated_by = ?
 		WHERE plugin_id = ? AND deleted_at IS NULL`,
-		r.Name, r.Version, r.API, string(hosts), r.SHA256, r.Origin, r.SourceURL, r.UpdateURL, r.DownloadURL, now, by, r.PluginID)
+		r.Name, r.Version, r.API, string(hosts), r.SHA256, r.Origin, r.SourceURL, r.UpdateURL, r.DownloadURL,
+		string(sources), now, by, r.PluginID)
 	if err != nil {
 		return PluginRow{}, err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		if _, err := s.db.Exec(`INSERT INTO plugins (plugin_id, name, version, api, hosts, sha256, origin, source_url,
-			update_url, download_url, enabled, installed_at, created_by, updated_at, updated_by)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+			update_url, download_url, sources, enabled, installed_at, created_by, updated_at, updated_by)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
 			r.PluginID, r.Name, r.Version, r.API, string(hosts), r.SHA256, r.Origin, r.SourceURL, r.UpdateURL,
-			r.DownloadURL, now, by, now, by); err != nil {
+			r.DownloadURL, string(sources), now, by, now, by); err != nil {
 			return PluginRow{}, err
 		}
 	}
