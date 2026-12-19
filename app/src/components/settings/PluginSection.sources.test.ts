@@ -102,11 +102,20 @@ describe("a plugin with several sources", () => {
     expect(lines[0].textContent).toContain("alpha");
     expect(lines[0].textContent).toContain("alpha.example");
     expect(lines[1].textContent).toContain("beta.example、cdn.beta.example");
-    // one settings button, on the source that declares a setting
+    // the source with an unfilled password says so on its own line
+    expect(lines[0].textContent).toContain("待填写");
+    expect(lines[1].textContent).not.toContain("待填写");
+    // one settings button, on the source that declares a setting; it opens that source's dialog
     expect(lines[0].querySelectorAll("button")).toHaveLength(1);
     expect(lines[1].querySelectorAll("button")).toHaveLength(0);
-    // one 搜索 switch per source, one 启用 switch for the plugin
+    lines[0].querySelector<HTMLButtonElement>("button")!.click();
+    await tick();
+    expect(document.body.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe("示例音源包 · 甲 的设置");
+    // one switch per source (no separate 「搜索」 label) plus the plugin's 启用 switch
     expect(switches(row)).toHaveLength(3);
+    expect(lines[0].querySelector(".on-label")).toBeNull();
+    const a = lines[0].querySelector<HTMLInputElement>('input[aria-label="启用 甲"]')!;
+    expect(a.title).toBe("关掉后不参与搜索与换源；歌单里它的歌仍可播放");
   });
 
   it("each source's switch is the platform switch (config.toml platforms)", async () => {
@@ -116,8 +125,8 @@ describe("a plugin with several sources", () => {
     settings.selectedPlatforms = ["alpha"];
     await tick();
     const row = rowOf("url");
-    const a = row.querySelector<HTMLInputElement>('input[aria-label="在搜索和榜单里启用 甲"]')!;
-    const b = row.querySelector<HTMLInputElement>('input[aria-label="在搜索和榜单里启用 乙"]')!;
+    const a = row.querySelector<HTMLInputElement>('input[aria-label="启用 甲"]')!;
+    const b = row.querySelector<HTMLInputElement>('input[aria-label="启用 乙"]')!;
     expect(a.checked).toBe(true);
     expect(b.checked).toBe(false);
     b.click();
@@ -128,7 +137,7 @@ describe("a plugin with several sources", () => {
     srv.plugins = [info("pack", { enabled: false, running: false, sources: [source("alpha", { name: "甲" }), source("beta", { name: "乙" })] })];
     await mount();
     const row = rowOf("url");
-    expect(Array.from(row.querySelectorAll<HTMLInputElement>('input[aria-label^="在搜索和榜单里启用"]')).every((s) => s.disabled)).toBe(true);
+    expect(Array.from(row.querySelectorAll<HTMLInputElement>('[data-testid="plugin-source-row"] input[aria-label^="启用"]')).every((s) => s.disabled)).toBe(true);
     expect(row.querySelector<HTMLInputElement>('input[aria-label="启用 插件 pack"]')).not.toBeNull();
   });
 });
@@ -142,16 +151,16 @@ describe("a plugin with one source", () => {
     const head = row.querySelector('[data-testid="plugin-source-single"]');
     expect(head?.textContent).toContain("hello");
     expect(head?.textContent).toContain("hello.example");
-    // both the source's 搜索 switch and the plugin's 启用 switch stay reachable
-    expect(row.querySelector('input[aria-label="在搜索和榜单里启用 Hello"]')).not.toBeNull();
+    // the card keeps only the plugin's 启用 switch; the platform switch lives in 「平台」
+    expect(row.querySelectorAll("input.switch")).toHaveLength(1);
     expect(row.querySelector('input[aria-label="启用 单音源"]')).not.toBeNull();
   });
 
-  it("a subscription's plugin keeps its source switch but has no plugin switch", async () => {
+  it("a subscription's plugin has no switch in the card (its platform switch lives in 「平台」)", async () => {
     srv.plugins = [info("fed", { origin: "feed", feed: "f1", sourceUrl: undefined, sources: [source("fed", { name: "订阅音源" })] })];
     await mount();
     const row = rowOf("feed");
-    expect(row.querySelector('input[aria-label="在搜索和榜单里启用 订阅音源"]')).not.toBeNull();
+    expect(row.querySelectorAll("input.switch")).toHaveLength(0);
     expect(row.querySelector('input[aria-label="启用 插件 fed"]')).toBeNull();
   });
 });

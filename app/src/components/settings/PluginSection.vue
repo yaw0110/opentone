@@ -259,17 +259,6 @@ function when(ms: number) {
             <p v-if="p.error" class="faint error-line">{{ p.error }}</p>
           </div>
           <div class="head-actions">
-            <label v-if="sourcesOf(p).length === 1" class="check">
-              <input
-                type="checkbox"
-                class="switch"
-                :checked="sourceOn(sourcesOf(p)[0].id)"
-                :disabled="!p.enabled"
-                :aria-label="`在搜索和榜单里启用 ${sourcesOf(p)[0].name}`"
-                @change="toggleSource(sourcesOf(p)[0].id)"
-              />
-              <span class="on-label">搜索</span>
-            </label>
             <label v-if="!isFeedPlugin(p)" class="check">
               <input type="checkbox" class="switch" :checked="p.enabled" :aria-label="`启用 ${p.name}`" @change="toggle(p)" />
               <span class="on-label">启用</span>
@@ -288,6 +277,7 @@ function when(ms: number) {
                 <span class="mono faint">{{ s.id }}</span>
                 <span v-if="s.error" class="tag danger">未载入</span>
                 <span v-else-if="!s.running" class="tag warn">未运行</span>
+                <span v-if="s.missing.length" class="tag">待填写</span>
               </div>
               <div class="source-sub muted">
                 <span>{{ s.caps.join("、") || "—" }}</span>
@@ -303,10 +293,10 @@ function when(ms: number) {
                   class="switch"
                   :checked="sourceOn(s.id)"
                   :disabled="!p.enabled"
-                  :aria-label="`在搜索和榜单里启用 ${s.name}`"
+                  :aria-label="`启用 ${s.name}`"
+                  title="关掉后不参与搜索与换源；歌单里它的歌仍可播放"
                   @change="toggleSource(s.id)"
                 />
-                <span class="on-label">搜索</span>
               </label>
               <button v-if="s.settings.length" type="button" class="btn sm ghost" @click="openSettings(p, s.id)">设置</button>
             </div>
