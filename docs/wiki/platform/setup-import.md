@@ -60,7 +60,7 @@ updated: 2026-12-19（一个插件多个音源：插件项带 sources）
 11. 识别结果的暂存（`StageRegistry`）只在内存里：含模型的 Key，**不落盘、不进日志**；10 分钟过期（`setup.StageTTL`，与 `plugin.StageTTL` 一致），**用过即删**：`apply` 先取出暂存，同一次导入的第二次确认一律「已过期或已经用过」。
 12. 响应里**永远没有 Key**，只有 `hasKey`；`duplicateOf` 给出地址与模型名都相同的已存服务的 id（地址比较忽略末尾斜杠与大小写），确认框据此标「将更新已有服务」。
 13. `apply` 逐项执行、互不影响：插件经 `Manager.Install(stageId, actor)` 装（操作人取请求的 actor，界面即 `user`；装好默认启用走 `enableNewPlatform`），模型经现有的 `checkService` 校验后 `Config.SaveService` 保存。已存服务被更新时**导入没带 Key 就保留旧 Key**；不带 `activate` 时只有原本没有任何在用服务才把第一个设为在用。
-14. 插件的 `settingsToFill` 列出仍然空着、也没有默认值的设置项（要填 Cookie、client id 的插件），界面提示去「设置 → 音源」填。它取自插件的顶层 `settings`，所以只对单音源插件有值；多音源插件的设置在各音源下（结果的 `sources` 带过去），设置页的「待填写」标记会把它们都算上。
+14. 插件的 `settingsToFill` 列出仍然空着、也没有默认值的设置项（要填 Cookie、client id 的插件），界面提示去「设置 → 音源」填。它把插件**每个音源**的待填设置都算上；多音源时标签带上音源名（`甲音源：Cookie`），单音源仍是原来的纯标签。设置页每张卡的「待填写」标记与它一致。
 14a. **确认框里可选的「测试」与「从服务取模型名」用的是这次导入带来的 Key**：`POST /api/agent/config/test` 与 `POST /api/agent/models` 认 `{stageId, index}`（`Server.stagedModel` 读暂存，不取走，所以之后照样能 `apply`），Key 只用一次、不出 sidecar。见 [model-services.md](../agent/model-services.md)。
 15. 装完发**一次** `plugins` 事件（`action: imported`），窗口刷新一次列表。
 16. 日志只记「导入了几个插件、几个模型、谁确认的」（`setup: imported 3/3 plugins, 1/1 models by user`），不记地址里的凭证与 Key，请求体从不记录；日志出口的 `logsink.Redact` 兜底。
