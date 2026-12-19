@@ -215,6 +215,7 @@ func New(opts Options) (*Server, error) {
 	mux.HandleFunc("/api/mcp/status", s.auth(s.handleMCPStatus))
 	mux.HandleFunc("/api/mcp/clients", s.auth(s.handleMCPClients))
 	mux.HandleFunc("/api/mcp/install", s.auth(s.handleMCPInstall))
+	mux.HandleFunc("/api/mcp/install-all", s.auth(s.handleMCPInstallAll))
 	mux.HandleFunc("/api/tools", s.toolAuth(s.handleTools))
 	mux.HandleFunc("/api/tools/call", s.toolAuth(s.handleToolCall))
 	s.agentRoutes(mux)

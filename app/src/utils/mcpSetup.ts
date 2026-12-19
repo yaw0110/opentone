@@ -128,6 +128,30 @@ export function mcpSetupDownloadText(allowDownload: boolean): string {
   return "现在开着（你之前打开过），接入不会改它；不想让外部 agent 下载，就在设置里关掉";
 }
 
+/** The clients the guide's one ask is about: installed, writable, not connected yet. */
+export function mcpPendingClients(clients: MCPClientState[]): MCPClientState[] {
+  return clients.filter((c) => c.installed && c.writable && !c.written);
+}
+
+/**
+ * The guide's single ask before 全部接入: what gets written, that the switch opens, and what the
+ * clients may do afterwards. Download permission is stated as it is — the write never changes it.
+ */
+export function mcpBulkIntro(masterOn: boolean, allowDownload = false): string {
+  const can = allowDownload ? "也能发起下载" : "不能下载";
+  let text = `会往下面这些应用各自的配置文件里加一条 opentone；接入后它们能搜索、播放和改歌单，${can}。`;
+  if (allowDownload) text += "下载权限现在开着，保持不动。";
+  if (!masterOn) text += "外部 agent 总开关现在是关的，点「全部接入」会一并打开。";
+  return text;
+}
+
+/** One line of the per-client result: written, already current, or why it failed. */
+export function mcpBulkStatusText(r: { status?: string; error?: string }): string {
+  if (r.error) return "没接入：" + r.error;
+  if (r.status === "unchanged") return "内容已是最新";
+  return "已接入";
+}
+
 /** Clients that only read their config at startup: the user has to quit and reopen them. */
 export const mcpRestartClients: MCPSetupId[] = ["claude-desktop"];
 

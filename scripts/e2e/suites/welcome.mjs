@@ -1,6 +1,6 @@
 // 首次启动引导（O1d / R7 + R9 + R10）：出现条件与内容、引进来的 zip 一次配完并进入 Agent 模式、
 // 跳过后不再出现且设置里能重开、已有数据的环境不出现、本机音乐、随包 Jamendo（首启自带/手动装/取消/不弹设置框）、
-// 本机模型「使用」、外部客户端（隔离 HOME 里预置了别的条目）一键接入、手机视口。
+// 本机模型「使用」、外部客户端（隔离 HOME 里预置了 Claude Desktop 与 Cursor 的别的条目）一键全部接入、手机视口。
 // 环境：S_SOURCES=0、S_MODEL=none、S_DETECT=1、S_SEED=1（只在这个套件让 sidecar 首启装 Jamendo）；
 // 假本机模型起在 FAKE_PORT，探测地址由 --agent-detect-ollama 指过去。不搜索、不开榜单，sidecar 不会访问 jamendo.com。
 // 不联网：假音源不声明 @hosts，音频与导入的模型都指向本机假服务器。
@@ -18,15 +18,21 @@ const AUTH = "sk-e2e-welcome-0123456789";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MUSIC = path.join(HOME_DIR, "Music");
 const CLAUDE = path.join(HOME_DIR, "Library", "Application Support", "Claude", "claude_desktop_config.json");
+const CURSOR = path.join(HOME_DIR, ".cursor", "mcp.json");
 const OTHER = { mcpServers: { other: { command: "/bin/echo", args: ["hello"] } }, keepMe: 7 };
+const OTHER_CURSOR = { mcpServers: { existing: { command: "/bin/true" } }, keepCursor: "yes" };
 
-// 隔离的 HOME 里：有一个 ~/Music（引导页才显示「加为本地音乐文件夹」），以及一个已有别的条目的
-// Claude Desktop 配置（外部客户端一项才出现）。都在 sidecar 的 HOME 里，不碰开发者的真实目录。
+// 隔离的 HOME 里：有一个 ~/Music（引导页才显示「加为本地音乐文件夹」），以及已有别的条目的
+// Claude Desktop 与 Cursor 配置（外部客户端一项才出现）。都在 sidecar 的 HOME 里，不碰开发者的真实目录。
 if (!HOME_DIR) throw new Error("OT_HOME 未设置：请经 scripts/e2e/run.sh 运行");
 fs.mkdirSync(MUSIC, { recursive: true });
 fs.copyFileSync(path.resolve(HERE, "../../../sidecar/internal/local/testdata/tagged.mp3"), path.join(MUSIC, "晴天.mp3"));
 fs.mkdirSync(path.dirname(CLAUDE), { recursive: true });
 fs.writeFileSync(CLAUDE, JSON.stringify(OTHER, null, 2));
+fs.mkdirSync(path.dirname(CURSOR), { recursive: true });
+fs.writeFileSync(CURSOR, JSON.stringify(OTHER_CURSOR, null, 2));
+const CLAUDE_ORIGINAL = fs.readFileSync(CLAUDE);
+const CURSOR_ORIGINAL = fs.readFileSync(CURSOR);
 
 /* ---- 一个 stored zip：清单 + 3 个假音源 + 带模型的 .env（沿用 setup 套件的写法） ---- */
 function local(bufs, name, body) {
@@ -136,7 +142,9 @@ await T("W00", "全新环境：已自带 Jamendo，仍没有模型与本地文�
   check(/设置 → 音源/.test(musicText), "说明可以在设置里停用或卸载");
   check((await g.getByRole("button", { name: /装上 Jamendo|更新 Jamendo/ }).count()) === 0, "已自带：没有「装上 Jamendo」按钮");
   check(/助手用你自己的模型服务/.test(t), "有模型一项（SetupGuide）");
-  check(await g.getByText(/已经在用别的 AI 客户端/).isVisible().catch(() => false), "预置了 Claude Desktop 配置 → 外部客户端一项出现");
+  check(await g.getByText(/已经在用别的 AI 客户端/).isVisible().catch(() => false), "预置了 Claude Desktop 与 Cursor 配置 → 外部客户端一项出现");
+  check(t.includes(CLAUDE) && t.includes(CURSOR), "这一节列出两个客户端的配置文件路径");
+  check(await g.getByRole("button", { name: "全部接入" }).isVisible(), "有一个「全部接入」按钮");
   check(await g.getByRole("button", { name: "跳过，以后在设置里配" }).isVisible(), "有跳过");
   check(await g.getByRole("button", { name: "进入", exact: true }).isVisible(), "有进入");
   await shot("guide");
@@ -268,29 +276,45 @@ await T("W05", "本机音乐：加 ~/Music → 走现有扫描、显示首数、
   await sleep(500);
 });
 
-await T("W06", "外部客户端：预置的 Claude Desktop 配置 → 一键接入 → 其它条目保留、总开关开、下载权限仍关", async ({ check, shot }) => {
+await T("W06", "外部客户端：预置两份配置 → 一次「全部接入」→ 两份都写入、原有条目与未知键保留、总开关开、下载仍关、不弹确认框", async ({ check, shot }) => {
   await openGuide();
   const g = guide();
-  const row = g.locator(".client").filter({ hasText: "Claude Desktop" });
-  await row.waitFor({ timeout: 10000 });
+  const sec = g.locator("section.item").filter({ has: p.getByRole("heading", { name: "已经在用别的 AI 客户端？" }) });
+  await sec.waitFor({ timeout: 10000 });
+  const before = await sec.innerText();
+  check(/Claude Desktop/.test(before) && /Cursor/.test(before), "两个检测到的客户端都列出：" + before.replace(/\n/g, " ").slice(0, 160));
+  check(before.includes(CLAUDE) && before.includes(CURSOR), "列出各自的配置文件路径");
+  check(/加一条 opentone/.test(before) && /不能下载/.test(before), "说明会往这些文件里写什么、下载权限不变");
+  check(/总开关/.test(before) && /一并打开/.test(before), "总开关关着时说明会一并打开");
+  // 不点这个按钮：两份配置文件一个字节都不变（W00-W05 一路开着引导页也没有写过）
+  check(
+    fs.readFileSync(CLAUDE).equals(CLAUDE_ORIGINAL) && fs.readFileSync(CURSOR).equals(CURSOR_ORIGINAL),
+    "不点「全部接入」时两份配置文件字节不变",
+  );
   check((await api("/api/config")).mcp?.enabled !== true, "接入前外部 agent 总开关是关的");
-  await row.getByRole("button", { name: "一键接入" }).click();
-  const dlg = p.getByRole("dialog", { name: "接入 Claude Desktop" });
-  await dlg.waitFor({ timeout: 10000 });
-  const t = await dlg.innerText();
-  check(/总开关/.test(t) && /现在是关的，确认后打开/.test(t), "确认框说明会一并打开总开关：" + t.replace(/\n/g, " ").slice(0, 200));
-  check(/下载权限/.test(t) && /保持关闭/.test(t), "下载权限保持关闭：" + t.replace(/\n/g, " ").slice(-160));
-  await shot("mcp-confirm");
-  await dlg.getByRole("button", { name: /接入并开启/ }).click();
-  await sleep(2000);
-  const conf = JSON.parse(fs.readFileSync(CLAUDE, "utf8"));
-  check(conf.mcpServers?.other?.command === "/bin/echo", "其它条目原样保留：" + JSON.stringify(conf.mcpServers));
-  check(conf.keepMe === 7, "条目外未知键也保留");
-  check(!!conf.mcpServers?.opentone, "多了 OpenTone 条目");
+  check((await sec.getByRole("button", { name: "一键接入" }).count()) === 0, "不再逐个「一键接入」");
+
+  await sec.getByRole("button", { name: "全部接入" }).click();
+  await sleep(300);
+  check((await p.getByRole("dialog", { name: /接入/ }).count()) === 0, "点「全部接入」直接执行，不弹确认框");
+  await sleep(2500);
+
+  const claude = JSON.parse(fs.readFileSync(CLAUDE, "utf8"));
+  check(claude.mcpServers?.other?.command === "/bin/echo", "Claude Desktop 的其它条目原样保留：" + JSON.stringify(claude.mcpServers));
+  check(claude.keepMe === 7, "Claude Desktop 条目外未知键也保留");
+  check(!!claude.mcpServers?.opentone, "Claude Desktop 多了 OpenTone 条目");
+  const cursor = JSON.parse(fs.readFileSync(CURSOR, "utf8"));
+  check(cursor.mcpServers?.existing?.command === "/bin/true", "Cursor 的其它条目原样保留：" + JSON.stringify(cursor.mcpServers));
+  check(cursor.keepCursor === "yes", "Cursor 条目外未知键也保留");
+  check(!!cursor.mcpServers?.opentone, "Cursor 多了 OpenTone 条目");
+
   const hub = await api("/api/config");
   check(hub.mcp?.enabled === true, "外部 agent 总开关变为开");
   check(hub.mcp?.allowDownload !== true, "下载权限仍是关");
-  check(/已接入/.test(await row.innerText()), "那一行显示已接入");
+  const after = await sec.innerText();
+  check(/已完成/.test(after), "全部接入后这一节显示已完成：" + after.replace(/\n/g, " ").slice(0, 120));
+  check(/已接入/.test(after) && /重启 Claude Desktop/.test(after), "逐个列出结果，并保留重启 Claude Desktop 的提示");
+  await shot("mcp-all");
   await g.getByRole("button", { name: "进入", exact: true }).click();
   await sleep(500);
 });

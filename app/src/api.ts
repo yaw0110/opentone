@@ -1251,6 +1251,33 @@ export function installMCP(client: MCPInstallResult["client"], opts: { openMaste
   return post<MCPInstallResult>("/api/mcp/install", { client, openMaster: opts.openMaster === true });
 }
 
+/** One client of installAllMCP: the write result, or why this client was not written. */
+export interface MCPBulkResult {
+  client: MCPInstallResult["client"];
+  name: string;
+  path: string;
+  status?: MCPInstallResult["status"];
+  backup?: string;
+  disabled?: boolean;
+  error?: string;
+}
+
+export interface MCPBulkInstallResult {
+  results: MCPBulkResult[];
+  /** Only with openMaster and at least one successful write. */
+  mcpEnabled?: boolean;
+  /** Clients were written but [mcp].enabled could not be saved. */
+  masterError?: string;
+}
+
+/**
+ * Merge the opentone entry into every installed writable client at once (the first-start guide's
+ * single ask). Each client is independent; the master switch opens only if one write succeeded.
+ */
+export function installAllMCP(opts: { openMaster?: boolean } = {}) {
+  return post<MCPBulkInstallResult>("/api/mcp/install-all", { openMaster: opts.openMaster === true });
+}
+
 /** Merge the opentone entry into ~/.workbuddy/mcp.json (keeps the user's other servers). */
 export function installMCPWorkBuddy() {
   return installMCP("workbuddy");

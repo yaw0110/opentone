@@ -219,6 +219,186 @@ func TestMCPInstallOpensMasterSwitchOnlyWhenAsked(t *testing.T) {
 	}
 }
 
+// The guide's one button: every installed writable client gets the entry in one call, with the
+// user's other entries and unknown keys kept, and the master switch opens only because a write
+// succeeded. A client that is not installed is left alone.
+func TestMCPInstallAllWritesEveryInstalledClient(t *testing.T) {
+	home := isolateHome(t)
+	srv := toolServer(t, t.TempDir())
+	if runtime.GOOS == "windows" {
+		t.Skip("layout checked on unix")
+	}
+	claudeDir := claudeConfigDir(home)
+	if err := os.MkdirAll(claudeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	claudePath := filepath.Join(claudeDir, "claude_desktop_config.json")
+	if err := os.WriteFile(claudePath, []byte(`{"mcpServers":{"team":{"command":"y"}},"globalShortcut":"Cmd+Shift+Space"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cursorDir := filepath.Join(home, ".cursor")
+	if err := os.MkdirAll(cursorDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cursorPath := filepath.Join(cursorDir, "mcp.json")
+	if err := os.WriteFile(cursorPath, []byte(`{"mcpServers":{"other":{"command":"x"}},"cursorUnknown":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	rr := credReq(t, srv, "POST", "/api/mcp/install-all", "t", false, `{"openMaster":true}`)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("install-all: %d %s", rr.Code, rr.Body.String())
+	}
+	var res struct {
+		Results    []bulkInstallResult `json:"results"`
+		MCPEnabled bool                `json:"mcpEnabled"`
+		MasterErr  string              `json:"masterError"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Results) != 2 || res.MasterErr != "" || !res.MCPEnabled {
+		t.Fatalf("results %+v", res)
+	}
+	for _, r := range res.Results {
+		if r.Error != "" || r.Status != "added" || r.Backup == "" {
+			t.Fatalf("%s: %+v", r.Client, r)
+		}
+	}
+
+	for path, keep := range map[string]string{claudePath: "globalShortcut", cursorPath: "cursorUnknown"} {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var saved map[string]any
+		if err := json.Unmarshal(raw, &saved); err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		if _, ok := saved["mcpServers"].(map[string]any)["opentone"]; !ok {
+			t.Fatalf("%s has no opentone entry: %s", path, raw)
+		}
+		if _, ok := saved[keep]; !ok {
+			t.Fatalf("%s lost %s: %s", path, keep, raw)
+		}
+	}
+	// WorkBuddy was not installed: no file was created for it.
+	if _, err := os.Stat(filepath.Join(home, ".workbuddy", "mcp.json")); !os.IsNotExist(err) {
+		t.Fatalf("workbuddy config created without the client: %v", err)
+	}
+	mcp := mcpConfig(t, srv)["mcp"].(map[string]any)
+	if mcp["enabled"] != true || mcp["allowDownload"] != false {
+		t.Fatalf("mcp switches %#v", mcp)
+	}
+
+	// Idempotent: everything is already current, the files stay as they are, the switch stays on.
+	before, _ := os.ReadFile(claudePath)
+	rr = credReq(t, srv, "POST", "/api/mcp/install-all", "t", false, `{"openMaster":true}`)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("second install-all: %d %s", rr.Code, rr.Body.String())
+	}
+	res = struct {
+		Results    []bulkInstallResult `json:"results"`
+		MCPEnabled bool                `json:"mcpEnabled"`
+		MasterErr  string              `json:"masterError"`
+	}{}
+	if err := json.Unmarshal(rr.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range res.Results {
+		if r.Error != "" || r.Status != "unchanged" || r.Backup != "" {
+			t.Fatalf("second %s: %+v", r.Client, r)
+		}
+	}
+	after, _ := os.ReadFile(claudePath)
+	if string(before) != string(after) {
+		t.Fatal("unchanged install rewrote the file")
+	}
+}
+
+// One broken client config does not stop the other client from being written; the switch opens
+// because at least one write succeeded.
+func TestMCPInstallAllKeepsGoingAfterAFailure(t *testing.T) {
+	home := isolateHome(t)
+	srv := toolServer(t, t.TempDir())
+	if runtime.GOOS == "windows" {
+		t.Skip("layout checked on unix")
+	}
+	claudeDir := claudeConfigDir(home)
+	if err := os.MkdirAll(claudeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(claudeDir, "claude_desktop_config.json"), []byte(`{"mcpServers":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cursorDir := filepath.Join(home, ".cursor")
+	if err := os.MkdirAll(cursorDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cursorDir, "mcp.json"), []byte(`{"mcpServers":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	rr := credReq(t, srv, "POST", "/api/mcp/install-all", "t", false, `{"openMaster":true}`)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("install-all: %d %s", rr.Code, rr.Body.String())
+	}
+	var res struct {
+		Results    []bulkInstallResult `json:"results"`
+		MCPEnabled bool                `json:"mcpEnabled"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]bulkInstallResult{}
+	for _, r := range res.Results {
+		byID[r.Client] = r
+	}
+	if byID["claude-desktop"].Error == "" || byID["claude-desktop"].Status != "" {
+		t.Fatalf("bad claude config: %+v", byID["claude-desktop"])
+	}
+	if byID["cursor"].Error != "" || byID["cursor"].Status != "added" {
+		t.Fatalf("cursor not written: %+v", byID["cursor"])
+	}
+	if !res.MCPEnabled {
+		t.Fatalf("master switch not opened after a successful write: %s", rr.Body.String())
+	}
+	if cfg := mcpConfig(t, srv)["mcp"].(map[string]any); cfg["enabled"] != true {
+		t.Fatalf("master switch off: %#v", cfg)
+	}
+}
+
+// Nothing could be written: the master switch stays off and no error is invented per client.
+func TestMCPInstallAllLeavesTheSwitchOffWhenAllFail(t *testing.T) {
+	home := isolateHome(t)
+	srv := toolServer(t, t.TempDir())
+	if runtime.GOOS == "windows" {
+		t.Skip("layout checked on unix")
+	}
+	claudeDir := claudeConfigDir(home)
+	if err := os.MkdirAll(claudeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(claudeDir, "claude_desktop_config.json"), []byte(`[1,2]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	rr := credReq(t, srv, "POST", "/api/mcp/install-all", "t", false, `{"openMaster":true}`)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("install-all: %d %s", rr.Code, rr.Body.String())
+	}
+	var res map[string]any
+	if err := json.Unmarshal(rr.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := res["mcpEnabled"]; ok {
+		t.Fatalf("master switch reported without a write: %#v", res)
+	}
+	if cfg := mcpConfig(t, srv)["mcp"].(map[string]any); cfg["enabled"] != false {
+		t.Fatalf("master switch opened without a write: %#v", cfg)
+	}
+}
+
 // A config.toml that cannot be rewritten: the entry is still written into the
 // client's file, but the master switch stays off and the response says so instead of
 // claiming it was opened.
