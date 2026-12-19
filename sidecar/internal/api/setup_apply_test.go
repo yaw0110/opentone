@@ -240,3 +240,48 @@ func TestPluginInstallTakesTheConfigLock(t *testing.T) {
 		})
 	}
 }
+
+// A plugin with several sources reports every source's still-empty settings, each labelled with the
+// source it belongs to (a setting with a default is not "to fill").
+func TestSetupApplyListsEverySourceSettingsToFill(t *testing.T) {
+	e := newSetupEnv(t)
+	pack := `// ==OpenTonePlugin==
+// @id          pack
+// @name        音源包
+// @version     1.0.0
+// @api         2
+// ==/OpenTonePlugin==
+// ==OpenToneSource==
+// @id          alpha
+// @name        甲音源
+// ==/OpenToneSource==
+module.exports = {
+  settings: [{ key: "cookie", label: "Cookie", type: "password" }],
+  async search() { return { songs: [], hasMore: false }; },
+};
+// ==OpenToneSource==
+// @id          beta
+// @name        乙音源
+// ==/OpenToneSource==
+module.exports = {
+  settings: [
+    { key: "token", label: "Token", type: "password" },
+    { key: "region", label: "地区", type: "select", options: ["cn", "global"], default: "cn" },
+  ],
+  async search() { return { songs: [], hasMore: false }; },
+};`
+	m := e.inspect(t, map[string]any{"text": pack})
+	code, res, raw := e.do(t, "POST", "/api/setup/apply", map[string]any{"stageId": m["stageId"], "plugins": stageIDs(m)})
+	if code != 200 {
+		t.Fatalf("%d %s", code, raw)
+	}
+	p := listOf(res, "plugins")[0].(map[string]any)
+	fill, _ := p["settingsToFill"].([]any)
+	var got []string
+	for _, x := range fill {
+		got = append(got, x.(string))
+	}
+	if len(got) != 2 || !contains(got[0], "甲音源：Cookie") || !contains(got[1], "乙音源：Token") {
+		t.Fatalf("settingsToFill %v", got)
+	}
+}

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/yaw0110/opentone/sidecar/internal/store"
 )
 
 // multiSrc is one source of a manager test plugin: search and url, on <id>.example.
@@ -234,6 +236,7 @@ func TestManagerTakesOverASingleSourcePlugin(t *testing.T) {
 		async search() { return [{ id: "1", name: "solo" }]; }
 	};`)
 	f.install(t, solo, OriginFile)
+	f.installed = nil // only sources that are really new may reach OnInstalled
 	if err := f.db.PluginKVSet("plugin:solo:k", "kept", time.Time{}); err != nil {
 		t.Fatal(err)
 	}
@@ -265,6 +268,83 @@ func TestManagerTakesOverASingleSourcePlugin(t *testing.T) {
 	p, ok := f.reg.Get("solo")
 	if !ok || p.(*Provider).PluginID() != "pack" {
 		t.Fatal("the new plugin must provide the source")
+	}
+	if len(f.installed) != 0 {
+		t.Fatalf("taking over a source must not treat it as new: %v", f.installed)
+	}
+}
+
+func TestManagerUpgradingADisabledPluginKeepsItsSourcesOff(t *testing.T) {
+	f := newMgr(t)
+	f.install(t, packJS("1.0.0", "", multiSrc("alpha", "")), OriginFile)
+	if _, err := f.m.SetEnabled("demo-pack", false, "user"); err != nil {
+		t.Fatal(err)
+	}
+	f.installed = nil
+	info := f.install(t, packJS("2.0.0", "", multiSrc("alpha", "")), OriginFile)
+	if len(f.installed) != 0 {
+		t.Fatalf("upgrading a disabled plugin treated its source as new: %v", f.installed)
+	}
+	if info.Enabled || info.Running {
+		t.Fatalf("the upgrade switched the plugin on: %+v", info)
+	}
+}
+
+func TestManagerInstallLeavesNothingWhenTheDatabaseFails(t *testing.T) {
+	f := newMgr(t)
+	pv, err := f.m.Inspect(context.Background(), InspectInput{Text: packJS("1.0.0", "", multiSrc("alpha", ""), multiSrc("beta", "")), Origin: OriginFile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.Install(pv.StageID, "user"); err == nil {
+		t.Fatal("install succeeded with the database closed")
+	}
+	for _, name := range []string{"demo-pack.js", "demo-pack.js.tmp"} {
+		if _, err := os.Stat(filepath.Join(f.dir, "plugins", name)); !os.IsNotExist(err) {
+			t.Fatalf("%s left behind: %v", name, err)
+		}
+	}
+	if len(f.m.List()) != 0 {
+		t.Fatalf("a failed install reached the registry: %+v", f.m.List())
+	}
+	if len(f.installed) != 0 {
+		t.Fatalf("a failed install enabled its sources: %v", f.installed)
+	}
+}
+
+func TestManagerLoadAllKeepsTheFirstOwnerOfADuplicateSource(t *testing.T) {
+	f := newMgr(t)
+	f.install(t, packJSAs("a-pack", "包甲", "1.0.0", "", multiSrc("alpha", "")), OriginFile)
+	text := packJSAs("b-pack", "包乙", "1.0.0", "", multiSrc("alpha", ""))
+	if err := os.WriteFile(filepath.Join(f.dir, "plugins", "b-pack.js"), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A row that a broken (pre-transaction) install left behind: two live plugins claiming one source.
+	if _, err := f.db.SavePlugin(store.PluginRow{PluginID: "b-pack", Name: "包乙", Version: "1.0.0", API: 2,
+		Hosts:   []string{"alpha.example"},
+		Sources: []store.PluginSource{{ID: "alpha", Name: "音源 alpha", Hosts: []string{"alpha.example"}}},
+		SHA256:  sha([]byte(text)), Origin: OriginFile}, "user"); err != nil {
+		t.Fatal(err)
+	}
+	f.m.Close()
+	f.reg.Remove("alpha")
+	f.m = f.newManager()
+	if err := f.m.LoadAll(); err != nil {
+		t.Fatal(err)
+	}
+	p, ok := f.reg.Get("alpha")
+	if !ok || p.(*Provider).PluginID() != "a-pack" {
+		t.Fatal("the later row replaced the source the first one provides")
+	}
+	info, ok := f.m.Get("b-pack")
+	if !ok || len(info.Sources) != 1 || !strings.Contains(info.Sources[0].Error, "已由插件「包甲」提供") {
+		t.Fatalf("the duplicate source was not reported: %+v", info)
+	}
+	if info.Sources[0].Running {
+		t.Fatal("the duplicate source must not run")
 	}
 }
 

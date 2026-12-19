@@ -123,6 +123,60 @@ func TestFeedRefreshKeepsStoreOfSourcesItStillHas(t *testing.T) {
 	}
 }
 
+func TestFeedRefusesTwoPluginsWithTheSameSource(t *testing.T) {
+	f := newMgr(t)
+	a := packJSAs("feed-a", "甲包", "1.0.0", "", multiSrc("same", ""))
+	b := packJSAs("feed-b", "乙包", "1.0.0", "", multiSrc("same", ""))
+	res, _, added := f.m.ReplaceFeed(context.Background(), "f1", []string{a, b}, nil, true)
+	byID := map[string]FeedLoad{}
+	for _, fl := range res {
+		byID[fl.ID] = fl
+	}
+	if len(res) != 2 || byID["feed-a"].Status != FeedLoaded || byID["feed-b"].Status != FeedConflict ||
+		!strings.Contains(byID["feed-b"].Message, "同一个 id") {
+		t.Fatalf("two plugins with one source: %+v", res)
+	}
+	if len(added) != 1 || added[0] != "same" {
+		t.Fatalf("added %v", added)
+	}
+	p, ok := f.reg.Get("same")
+	if !ok || p.(*Provider).PluginID() != "feed-a" {
+		t.Fatalf("the later plugin replaced the earlier one: %v", p)
+	}
+}
+
+func TestPreviewFeedRefusesTwoPluginsWithTheSameSource(t *testing.T) {
+	f := newMgr(t)
+	a := packJSAs("feed-a", "甲包", "1.0.0", "", multiSrc("same", ""))
+	b := packJSAs("feed-b", "乙包", "1.0.0", "", multiSrc("same", ""))
+	pvs, failed := f.m.PreviewFeed(context.Background(), []string{a, b}, nil)
+	if len(pvs) != 1 || pvs[0].ID != "feed-a" {
+		t.Fatalf("previews %+v", pvs)
+	}
+	if len(failed) != 1 || failed[0].Status != FeedConflict || !strings.Contains(failed[0].Message, "同一个 id") {
+		t.Fatalf("failed %+v", failed)
+	}
+	if _, ok := f.reg.Get("same"); ok {
+		t.Fatal("previewing must not load the plugin")
+	}
+}
+
+func TestFeedNewSourceWithinApprovedHostsNeedsNoApproval(t *testing.T) {
+	f := newMgr(t)
+	v1 := packJSAs("feed-pack", "订阅包", "1.0.0", "", multiSrc("alpha", ""))
+	_, approved, _ := f.m.ReplaceFeed(context.Background(), "f1", []string{v1}, nil, true)
+	gamma := multiSrc("gamma", "")
+	gamma.hosts = "alpha.example" // already within what the user approved for this plugin
+	v2 := packJSAs("feed-pack", "订阅包", "2.0.0", "", multiSrc("alpha", ""), gamma)
+	res, _, _ := f.m.ReplaceFeed(context.Background(), "f1", []string{v2}, approved, false)
+	if len(res) != 1 || res[0].Status != FeedLoaded {
+		t.Fatalf("a new source inside the approved hosts needed approval again: %+v", res)
+	}
+	if p, ok := f.reg.Get("gamma"); !ok || p.(*Provider).PluginID() != "feed-pack" {
+		t.Fatal("the new source inside the approved hosts was not loaded")
+	}
+}
+
 func TestClosingTheAppClearsFeedStoreButNotSettings(t *testing.T) {
 	f := newMgr(t)
 	text := packJSAs("feed-pack", "订阅包", "1.0.0", "", multiSrc("alpha", ""))

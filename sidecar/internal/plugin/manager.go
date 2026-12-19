@@ -161,9 +161,25 @@ func (m *Manager) LoadAll() error {
 	if err != nil {
 		return err
 	}
+	names := make(map[string]string, len(rows))
 	for _, row := range rows {
+		names[row.PluginID] = row.Name
+	}
+	// Duplicate source ids across rows are a broken database (they should not happen once a takeover
+	// is atomic): the first row owns the id, the later one keeps the source with an error instead of
+	// silently replacing the provider.
+	taken := map[string]string{} // 音源 id → plugin id loaded before this row
+	for _, row := range rows {
+		skip := map[string]string{}
+		for _, s := range row.SourcesOf() {
+			if owner, dup := taken[s.ID]; dup {
+				skip[s.ID] = names[owner]
+				continue
+			}
+			taken[s.ID] = row.PluginID
+		}
 		e := &entry{row: row}
-		m.open(e)
+		m.open(e, skip)
 		m.mu.Lock()
 		m.entries[row.PluginID] = e
 		m.mu.Unlock()
@@ -171,9 +187,10 @@ func (m *Manager) LoadAll() error {
 	return nil
 }
 
-// open reads the header and, when enabled, loads and registers the plugin. Caller owns e and holds
-// no lock (LoadAll, before e is shared).
-func (m *Manager) open(e *entry) {
+// open reads the header and, when enabled, loads and registers the plugin. skip names the sources
+// another row already provides (source id → its plugin's name): those are not registered. Caller
+// owns e and holds no lock (LoadAll, before e is shared).
+func (m *Manager) open(e *entry, skip map[string]string) {
 	h, p, err := m.loadRow(e.row)
 	e.header, e.err = h, ""
 	if err != nil {
@@ -181,7 +198,7 @@ func (m *Manager) open(e *entry) {
 		return
 	}
 	if p != nil {
-		m.activate(e, p)
+		m.activateExcept(e, p, skip)
 	}
 }
 
@@ -278,9 +295,19 @@ func (m *Manager) holdPack(e *entry, pack *Pack) {
 
 // activate holds pack and registers one provider per source that loaded. A source that failed to load
 // keeps its error and the rest of the plugin runs.
-func (m *Manager) activate(e *entry, pack *Pack) {
+func (m *Manager) activate(e *entry, pack *Pack) { m.activateExcept(e, pack, nil) }
+
+// activateExcept is activate, leaving out the sources in skip (source id → the plugin that already
+// provides it, from LoadAll): each keeps a readable error and offers no settings.
+func (m *Manager) activateExcept(e *entry, pack *Pack, skip map[string]string) {
 	m.holdPack(e, pack)
 	for _, un := range e.units {
+		if owner, dup := skip[un.src.ID]; dup {
+			un.decls = nil
+			un.err = fmt.Sprintf("音源 %s 已由插件「%s」提供，这个没有载入", un.src.ID, owner)
+			log.Printf("plugin %s: source %s: %s", e.row.PluginID, un.src.ID, un.err)
+			continue
+		}
 		if un.decls == nil {
 			if un.err != "" {
 				log.Printf("plugin %s: source %s: %s", e.row.PluginID, un.src.ID, un.err)
@@ -754,29 +781,48 @@ func (m *Manager) Install(stageID, by string) (*Info, error) {
 	}
 	pack := st.pack
 	id := pack.Header.ID
+	tmp := m.file(id) + ".tmp"
+	// Every early return before the new pack is attached to the entry leaves the file and the
+	// registry as they were: the tmp goes, the staged VM is closed.
+	installed := false
+	defer func() {
+		if !installed {
+			_ = os.Remove(tmp)
+			pack.Close()
+		}
+	}()
 	if err := os.MkdirAll(m.o.Dir, 0o700); err != nil {
 		m.mu.Unlock()
 		return nil, err
 	}
 	// tmp file, then the row, then the rename: a failed database write leaves the old file and row
 	// matching each other.
-	tmp := m.file(id) + ".tmp"
 	if err := os.WriteFile(tmp, []byte(st.src), 0o600); err != nil {
 		m.mu.Unlock()
 		return nil, err
 	}
 	if err := m.feedGuardLocked(id); err != nil {
 		m.mu.Unlock()
-		pack.Close()
 		return nil, err
 	}
 	// the state may have changed since the check: another install, a subscription reload
 	takeover, err := m.conflictLocked(pack)
 	if err != nil {
-		_ = os.Remove(tmp)
 		m.mu.Unlock()
-		pack.Close()
 		return nil, err
+	}
+	// A source is new only when this machine had no such id before: one that a taken-over plugin
+	// already provided keeps the user's switch and order.
+	known := make(map[string]bool, len(m.bySource))
+	// Installed rows count even while their plugin is disabled (such a source is not in bySource):
+	// an upgrade of a disabled plugin must not treat its sources as new and switch them back on.
+	for _, e := range m.entries {
+		for _, s := range e.row.SourcesOf() {
+			known[s.ID] = true
+		}
+	}
+	for sid := range m.bySource {
+		known[sid] = true
 	}
 	prev, existed := m.entries[id], false
 	var before []store.PluginSource
@@ -788,22 +834,26 @@ func (m *Manager) Install(stageID, by string) (*Info, error) {
 	for i, s := range pack.Sources {
 		sources[i] = store.PluginSource{ID: s.ID, Name: s.Name, Hosts: s.Hosts}
 	}
-	row, err := m.o.DB.SavePlugin(store.PluginRow{PluginID: id, Name: pack.Header.Name, Version: pack.Header.Version,
+	gone := make([]string, 0, len(takeover))
+	for _, old := range takeover {
+		gone = append(gone, old.row.PluginID)
+	}
+	// The new row and the removal of the plugins it takes over are one transaction: a failure here
+	// leaves both the table and the registry as they were.
+	row, err := m.o.DB.SavePluginTakingOver(store.PluginRow{PluginID: id, Name: pack.Header.Name, Version: pack.Header.Version,
 		API: pack.Header.API, Hosts: SourceHosts(pack.Sources), Sources: sources, SHA256: pack.SHA256,
 		Origin: st.origin, SourceURL: st.sourceURL,
-		UpdateURL: updateAddress(pack.Header.UpdateURL, st.sourceURL), DownloadURL: updateAddress(pack.Header.DownloadURL, st.sourceURL)}, by)
+		UpdateURL: updateAddress(pack.Header.UpdateURL, st.sourceURL), DownloadURL: updateAddress(pack.Header.DownloadURL, st.sourceURL)}, by, gone)
 	if err != nil {
-		_ = os.Remove(tmp)
 		m.mu.Unlock()
 		return nil, err
 	}
 	if err := os.Rename(tmp, m.file(id)); err != nil {
-		_ = os.Remove(tmp)
 		m.mu.Unlock()
 		return nil, err
 	}
 	// 接管: these single-source plugins are now provided by this one. Their settings and ot.store stay
-	// (the source ids do not change); the rows and files go.
+	// (the source ids do not change); the rows are already gone, the files go now.
 	for _, old := range takeover {
 		m.takeOverLocked(old, by)
 	}
@@ -834,15 +884,12 @@ func (m *Manager) Install(stageID, by string) (*Info, error) {
 			}
 		}
 	}
+	installed = true
 	m.mu.Unlock()
 	log.Printf("plugin %s: installed %s (%s) by %s", id, row.Version, st.origin, by)
 	added := make([]string, 0, len(sources))
-	was := map[string]bool{}
-	for _, s := range before {
-		was[s.ID] = true
-	}
 	for _, s := range sources {
-		if !was[s.ID] {
+		if !known[s.ID] {
 			added = append(added, s.ID)
 		}
 	}
@@ -854,13 +901,11 @@ func (m *Manager) Install(stageID, by string) (*Info, error) {
 	return info, nil
 }
 
-// takeOverLocked removes an @api 1 plugin whose id the new plugin now provides as a source: soft-deleted
-// row, file gone, nothing running. Its settings and ot.store stay in use under the same source id.
+// takeOverLocked removes an @api 1 plugin whose id the new plugin now provides as a source: its row
+// was already soft-deleted by SavePluginTakingOver; the file and the running provider go now. Its
+// settings and ot.store stay in use under the same source id.
 func (m *Manager) takeOverLocked(old *entry, by string) {
 	id := old.row.PluginID
-	if _, err := m.o.DB.SoftDeletePlugin(id, by); err != nil {
-		log.Printf("plugin %s: take over: %v", id, err)
-	}
 	m.deactivate(old)
 	if old.pack != nil {
 		old.pack.Close()

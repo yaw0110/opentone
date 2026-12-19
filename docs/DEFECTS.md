@@ -893,3 +893,13 @@ D-07 到 D-10 的复现方式相同：把下面列出的新测试原样放到旧
 **采用** 方案 1。已经在等这次调用的并发请求仍然拿到同一个结果。
 
 **留痕** `sidecar/internal/tools/idem.go`（`notRun`、`Replays.Do`）；`TestReplaysForgetWhatDidNotRun`；`docs/wiki/agent/tools.md`「幂等键」；e2e `plugins` P07/P08 恢复通过。
+
+## D-55 同一订阅里两个插件声明同一个音源 id，后者静默顶掉前者
+
+**现象** `Manager.ReplaceFeed` 只在第一遍循环前重建一次音源索引，本批接受的插件不更新它；判断重复用的 `seen` 只记插件 id。两个插件各带一个同 id 的音源时，两个都报 `loaded`，注册表里只剩后一个，用户在确认框里看到两个、实际只有一个在跑。
+
+**复现** `sidecar/internal/plugin/feeds_sources_test.go`「TestFeedRefusesTwoPluginsWithTheSameSource」「TestPreviewFeedRefusesTwoPluginsWithTheSameSource」：修复前两个都 `loaded`，第二个把第一个的 provider 换掉。
+
+**方案** 在循环内登记本批已占用的音源 id（音源 id → 插件 id），后来的插件按 `FeedConflict` 处理，文案沿用「订阅里有两个音源用了同一个 id，只载入了先出现的」；`PreviewFeed` 同样维护本批的插件 id 与音源 id，确认框里就能看到冲突。
+
+**留痕** `sidecar/internal/plugin/feeds.go:Manager.ReplaceFeed`、`Manager.PreviewFeed`；`docs/PLUGIN-SPEC.md` §7.7、`docs/wiki/platform/plugins.md` 订阅规则 4。

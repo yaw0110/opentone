@@ -109,9 +109,8 @@ func (s *DB) PluginRowsEver() (int, error) {
 	return n, err
 }
 
-// SavePlugin installs r.PluginID: the live row is updated in place (upgrade / reinstall /
-// downgrade keep installed_at, created_by and enabled), otherwise a new row is inserted enabled.
-func (s *DB) SavePlugin(r PluginRow, by string) (PluginRow, error) {
+// savePlugin writes r.PluginID through ex: update in place, else insert enabled.
+func savePlugin(ex execer, r PluginRow, by string) error {
 	now := time.Now().UnixMilli()
 	hosts, _ := json.Marshal(r.Hosts)
 	if r.Hosts == nil {
@@ -121,22 +120,57 @@ func (s *DB) SavePlugin(r PluginRow, by string) (PluginRow, error) {
 	if r.Sources == nil {
 		sources = []byte("[]")
 	}
-	res, err := s.db.Exec(`UPDATE plugins SET name = ?, version = ?, api = ?, hosts = ?, sha256 = ?, origin = ?,
+	res, err := ex.Exec(`UPDATE plugins SET name = ?, version = ?, api = ?, hosts = ?, sha256 = ?, origin = ?,
 		source_url = ?, update_url = ?, download_url = ?, sources = ?, updated_at = ?, updated_by = ?
 		WHERE plugin_id = ? AND deleted_at IS NULL`,
 		r.Name, r.Version, r.API, string(hosts), r.SHA256, r.Origin, r.SourceURL, r.UpdateURL, r.DownloadURL,
 		string(sources), now, by, r.PluginID)
 	if err != nil {
-		return PluginRow{}, err
+		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		if _, err := s.db.Exec(`INSERT INTO plugins (plugin_id, name, version, api, hosts, sha256, origin, source_url,
+		_, err = ex.Exec(`INSERT INTO plugins (plugin_id, name, version, api, hosts, sha256, origin, source_url,
 			update_url, download_url, sources, enabled, installed_at, created_by, updated_at, updated_by)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
 			r.PluginID, r.Name, r.Version, r.API, string(hosts), r.SHA256, r.Origin, r.SourceURL, r.UpdateURL,
-			r.DownloadURL, string(sources), now, by, now, by); err != nil {
+			r.DownloadURL, string(sources), now, by, now, by)
+	}
+	return err
+}
+
+// SavePlugin installs r.PluginID: the live row is updated in place (upgrade / reinstall /
+// downgrade keep installed_at, created_by and enabled), otherwise a new row is inserted enabled.
+func (s *DB) SavePlugin(r PluginRow, by string) (PluginRow, error) {
+	if err := savePlugin(s.db, r, by); err != nil {
+		return PluginRow{}, err
+	}
+	got, err := s.LivePlugin(r.PluginID)
+	if err != nil || got == nil {
+		return PluginRow{}, errors.Join(err, errors.New("plugin row missing after save"))
+	}
+	return *got, nil
+}
+
+// SavePluginTakingOver installs r and soft-deletes the single-source plugins it takes over in one
+// transaction: either the new row and every removal happen, or nothing does.
+func (s *DB) SavePluginTakingOver(r PluginRow, by string, takeover []string) (PluginRow, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return PluginRow{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := savePlugin(tx, r, by); err != nil {
+		return PluginRow{}, err
+	}
+	now := time.Now().UnixMilli()
+	for _, id := range takeover {
+		if _, err := tx.Exec(`UPDATE plugins SET deleted_at = ?, deleted_by = ?, updated_at = ?, updated_by = ?
+			WHERE plugin_id = ? AND deleted_at IS NULL`, now, by, now, by, id); err != nil {
 			return PluginRow{}, err
 		}
+	}
+	if err := tx.Commit(); err != nil {
+		return PluginRow{}, err
 	}
 	got, err := s.LivePlugin(r.PluginID)
 	if err != nil || got == nil {

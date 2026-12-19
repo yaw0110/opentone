@@ -264,6 +264,9 @@ func (m *Manager) ReplaceFeed(ctx context.Context, feedID string, sources []stri
 	var ok []loaded
 	newApproved = map[string][]string{}
 	seen := map[string]bool{}
+	// 音源 ids this batch already accepted: the registry is rebuilt only once, so a later plugin of
+	// the same subscription must not silently replace an earlier one's source.
+	usedSource := map[string]string{}
 	for _, src := range sources {
 		pack, err := m.loadGuarded(ctx, src)
 		if err != nil {
@@ -277,9 +280,18 @@ func (m *Manager) ReplaceFeed(ctx context.Context, feedID string, sources []stri
 		h := pack.Header
 		hosts := SourceHosts(pack.Sources)
 		fl := FeedLoad{ID: h.ID, Name: h.Name, Version: h.Version, Hosts: hosts, Sources: feedSources(pack), Status: FeedLoaded}
+		duplicate := ""
+		for _, u := range pack.Units {
+			if _, dup := usedSource[u.ID]; dup {
+				duplicate = "订阅里有两个音源用了同一个 id，只载入了先出现的"
+				break
+			}
+		}
 		switch {
 		case seen[h.ID]:
 			fl.Status, fl.Message = FeedConflict, "订阅里有两个同名音源，只载入了先出现的"
+		case duplicate != "":
+			fl.Status, fl.Message = FeedConflict, duplicate
 		case !approveAll && approved[h.ID] == nil:
 			fl.Status, fl.Message = FeedNeedsApproval, "订阅里多了这个音源，需要你确认后才会载入"
 		case !approveAll && len(extraHosts(hosts, approved[h.ID])) > 0:
@@ -292,6 +304,9 @@ func (m *Manager) ReplaceFeed(ctx context.Context, feedID string, sources []stri
 			continue
 		}
 		seen[h.ID] = true
+		for _, u := range pack.Units {
+			usedSource[u.ID] = h.ID
+		}
 		ok = append(ok, loaded{pack: pack, fl: fl})
 	}
 
@@ -452,6 +467,10 @@ func nowMillis() int64 { return time.Now().UnixMilli() }
 // cannot be loaded, or whose id belongs to an installed plugin, is returned as a FeedLoad.
 func (m *Manager) PreviewFeed(ctx context.Context, sources []string, approved map[string][]string) ([]*Preview, []FeedLoad) {
 	previews, failed := []*Preview{}, []FeedLoad{}
+	// What earlier plugins of this same batch would provide, so a later one's duplicate id or source
+	// is reported here too instead of silently replacing it when the subscription loads.
+	usedIDs := map[string]bool{}
+	usedSource := map[string]string{}
 	for _, src := range sources {
 		pack, err := m.loadGuarded(ctx, src)
 		if err != nil {
@@ -467,13 +486,19 @@ func (m *Manager) PreviewFeed(ctx context.Context, sources []string, approved ma
 		m.mu.Lock()
 		m.rebuildIndexLocked()
 		taken := ""
-		if e := m.entries[h.ID]; e != nil && e.feed == "" {
+		if usedIDs[h.ID] {
+			taken = "订阅里有两个同名音源，只载入了先出现的"
+		} else if e := m.entries[h.ID]; e != nil && e.feed == "" {
 			taken = "已有同名音源（本地安装的），订阅里的这个不会载入"
 		}
-		for _, u := range pack.Units {
-			if owner, ok := m.bySource[u.ID]; ok {
-				if e := m.entries[owner]; e != nil && e.feed == "" {
+		if taken == "" {
+			for _, u := range pack.Units {
+				if e := m.entries[m.bySource[u.ID]]; e != nil && e.feed == "" {
 					taken = "已有同名音源（本地安装的），订阅里的这个不会载入"
+					break
+				}
+				if _, dup := usedSource[u.ID]; dup {
+					taken = "订阅里有两个音源用了同一个 id，只载入了先出现的"
 					break
 				}
 			}
@@ -484,6 +509,10 @@ func (m *Manager) PreviewFeed(ctx context.Context, sources []string, approved ma
 				Sources: feedSources(pack), Status: FeedConflict, Message: taken})
 			pack.Close()
 			continue
+		}
+		usedIDs[h.ID] = true
+		for _, u := range pack.Units {
+			usedSource[u.ID] = h.ID
 		}
 		newHosts := []string{}
 		if known, ok := approved[h.ID]; ok {

@@ -454,9 +454,17 @@ func (s *Server) handleSetupApply(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		res := setupResultPlugin{ID: info.ID, Name: info.Name, Ok: true, Sources: info.Sources}
-		for _, sv := range info.Settings {
-			if !sv.Set && sv.Default == "" {
-				res.SettingsToFill = append(res.SettingsToFill, sv.Label)
+		// Every source's still-empty settings; with several sources, the label says which one.
+		for _, src := range info.Sources {
+			for _, sv := range src.Settings {
+				if sv.Set || sv.Default != "" {
+					continue
+				}
+				label := sv.Label
+				if len(info.Sources) > 1 {
+					label = src.Name + "：" + label
+				}
+				res.SettingsToFill = append(res.SettingsToFill, label)
 			}
 		}
 		view.Plugins = append(view.Plugins, res)
