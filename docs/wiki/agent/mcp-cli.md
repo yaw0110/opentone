@@ -41,6 +41,7 @@ related: [agent/architecture.md, agent/tools.md, agent/records-traceability.md, 
 updated: 2026-12-18（W2c：卡片每行点一下播这一首、按钮合成一排、UI 回执不再打包票，补「MCP Apps 排错」）
 updated: 2026-12-19（O1e：一键接入扩到 Claude Desktop 与 Cursor、`GET /api/mcp/clients`、同一确认里可开总开关；审查修正：按客户端给提示、确认框按真实下载权限、符号链接与原权限、总开关失败上报、只留 3 份备份、官方出处；O1d：首次启动引导里的同一个一键接入）
 updated: 2026-12-19（D-56：UI 会话里卡片工具的 structuredContent 是模型回执与卡片字段的合并，`present_songs` 的 outputSchema 随之按会话能力分叉；排错补这种「schema 不符」）
+updated: 2026-12-19（D-56 第二轮：outputSchema 的 `required` 只列一定出现的键，`obj()` 按「省略/只在/才有」自动排除；严格校验与可选字段用例）
 updated: 2026-12-17（B3 结构化错误码、B4 outputSchema 与 2026-07-28）
 updated: 2026-12-17（B2 幂等键 D-50；B3 结构化错误码；B4 outputSchema 与 2026-07-28）
 ---
@@ -129,9 +130,9 @@ sequenceDiagram
 ### outputSchema（B4）
 
 - `tools/list` 里每个工具都带 `outputSchema`，手写在 `sidecar/internal/api/mcp_output.go` 的 `outputSchemas`（不引 schema 生成库），描述 `tools/call` 成功时 `structuredContent` 的形状——也就是模型那份。
-- 写法约定：`type: object`，键 `properties`；必有的键进 `required`，**可能没有的键不进**（或单独在描述里写明“只在…时出现 / 没…时省略”）。要从头挡掉拼错的键，可选键同样列进 `properties`；额外键一律 `additionalProperties: false`，无参数工具的输入是规范推荐的 `{type: object, additionalProperties: false}`。只用到 2020-12 里 `type`/`description`/`enum`/`items`/`required`/`properties`/`additionalProperties`/`anyOf`，不用 `format`、`pattern` 这类各家支持不一的东西。
+- 写法约定：`type: object`，键 `properties`；`required` **只列每次调用都一定出现的键**。描述里带「省略」「只在」「才有」的属性由 `obj()` 自动排除出 `required`，不靠测试放宽——严格的客户端会按 `required` 拒收缺键的结果（D-56）；个别实际会缺省但说明没标的键显式补标记或显式给 `required`。要从头挡掉拼错的键，可选键同样列进 `properties`；额外键一律 `additionalProperties: false`，无参数工具的输入是规范推荐的 `{type: object, additionalProperties: false}`。只用到 2020-12 里 `type`/`description`/`enum`/`items`/`required`/`properties`/`additionalProperties`/`anyOf`，不用 `format`、`pattern` 这类各家支持不一的东西。
 - 窗口回执类工具（`create_playlist`、`play`、`get_now_playing` 等）由窗口决定实际字段，它们的 schema 只把 `tools/call` 保证有的键列为 `required`，并允许额外键——窗口多加字段不会让客户端的校验失败。
-- 一致性有测试兜底：`sidecar/internal/api/mcp_output_test.go` 的 `TestOutputSchemasCoverEveryTool`（每个工具都得有、形状是对象）与 `TestOutputSchemasMatchResults`（把 34 个工具都真跑一遍，逐键比对类型、枚举和多余键）。结果的字段一改，这里就会红。
+- 一致性有测试兜底：`sidecar/internal/api/mcp_output_test.go` 的 `TestOutputSchemasCoverEveryTool`（每个工具都得有、形状是对象）与 `TestOutputSchemasMatchResults`（把 34 个工具都真跑一遍，逐键比对类型、枚举和多余键）。校验按严格 JSON Schema 语义（`required` 缺一个就失败、`additionalProperties: false` 多一个就失败），不再按说明豁免；`TestOutputSchemaRequiredHasNoOptionalKeys` 递归守卫所有 schema（含 UI 合并形状与数组项），`TestOutputSchemaOptionalResults` 覆盖 play 三种 mode、download_songs 入队/重复/待映射、present_songs 有/无 actions 等字段时有时无的返回。结果的字段一改，这里就会红。
 
 ### stdio 桥
 

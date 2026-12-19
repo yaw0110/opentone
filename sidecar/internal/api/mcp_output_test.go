@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 
@@ -234,6 +233,148 @@ func TestUIOutputSchemasMatchResults(t *testing.T) {
 	}
 }
 
+// TestOutputSchemaRequiredHasNoOptionalKeys is the D-56 guard: a strict host rejects a result missing
+// a key in required, so no schema may list a property whose own description says it only comes sometimes.
+func TestOutputSchemaRequiredHasNoOptionalKeys(t *testing.T) {
+	srv := schemaTestServer(t, schemaRegistry(t))
+	for name, out := range srv.outputs {
+		checkOptionalKeys(t, name, out.Schema)
+		if tool, ok := srv.toolReg.Lookup(name); ok {
+			if ui := srv.uiOutputSchema(tool); ui != nil {
+				checkOptionalKeys(t, name+"/ui", ui)
+			}
+		}
+	}
+}
+
+func checkOptionalKeys(t *testing.T, at string, schema map[string]any) {
+	t.Helper()
+	if schema == nil {
+		return
+	}
+	if items, ok := schema["items"].(map[string]any); ok {
+		checkOptionalKeys(t, at+"[]", items)
+		return
+	}
+	props, _ := schema["properties"].(map[string]any)
+	for _, k := range requiredList(schema) {
+		if optionalProp(props[k]) {
+			t.Errorf("%s: required %q says it is optional", at, k)
+		}
+	}
+	for k, raw := range props {
+		if p, ok := raw.(map[string]any); ok {
+			checkOptionalKeys(t, at+"."+k, p)
+		}
+	}
+}
+
+// TestOutputSchemaOptionalResults calls the tools whose result fields come and go, both with and
+// without the UI extension, and checks each result strictly against the outputSchema of its session.
+func TestOutputSchemaOptionalResults(t *testing.T) {
+	const (
+		ref      = "s_aaaaaaaaaaaa"
+		refNoMap = "s_bbbbbbbbbbbb"
+		pid      = "pl-1"
+	)
+	for _, ui := range []bool{false, true} {
+		t.Run(fmt.Sprintf("ui=%v", ui), func(t *testing.T) {
+			srv := schemaServer(t)
+			srv.songRefs.Set(ref, testSong())
+			srv.songRefs.Set(refNoMap, util.Song{Song: model.Song{ID: "9", Name: "不能下载", Artist: "某人", Source: "netease"}, Playable: false})
+			if _, err := srv.db.CreateAgentSession("sess-1", "测试会话"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := srv.db.AppendAgentMessage("sess-1", "user", []byte(`{"role":"user","content":"你好，帮我找歌"}`)); err != nil {
+				t.Fatal(err)
+			}
+			schemas := listedSchemas(t, srv, ui)
+			cases := []struct {
+				label string
+				tool  string
+				args  map[string]any
+			}{
+				{"play-now", "play", map[string]any{"song_refs": []any{ref}, "mode": "now"}},
+				{"play-next", "play", map[string]any{"song_refs": []any{ref}, "mode": "next"}},
+				{"play-append", "play", map[string]any{"song_refs": []any{ref}, "mode": "append"}},
+				{"download-queued", "download_songs", map[string]any{"song_refs": []any{ref}}},
+				{"download-duplicate", "download_songs", map[string]any{"song_refs": []any{ref, ref}}},
+				{"download-mapping", "download_songs", map[string]any{"song_refs": []any{refNoMap}}},
+				{"add_to_playlist", "add_to_playlist", map[string]any{"playlist_id": pid, "song_refs": []any{ref}}},
+				{"create_playlist", "create_playlist", map[string]any{"name": "测试歌单", "song_refs": []any{ref}}},
+				{"present-with-actions", "present_songs", map[string]any{"song_refs": []any{ref}, "actions": []any{map[string]any{"kind": "download"}}}},
+				{"present-no-actions", "present_songs", map[string]any{"song_refs": []any{ref}}},
+				{"list_sessions", "list_sessions", map[string]any{"limit": 3}},
+				{"list_sessions-query", "list_sessions", map[string]any{"query": "你好", "limit": 3}},
+				{"read_session", "read_session", map[string]any{"session_id": "sess-1"}},
+			}
+			for _, c := range cases {
+				c := c
+				t.Run(c.label, func(t *testing.T) {
+					if schemas[c.tool] == nil {
+						// In-app-only tools are not in tools/list; call them as the app does.
+						res, terr := srv.toolReg.Invoke(context.Background(), tools.Caller{Source: tools.SourceApp, SessionID: "sess-1"}, c.tool, c.args)
+						if terr != nil {
+							t.Fatalf("%s: %s (%s)", c.tool, terr.Text(), terr.Code)
+						}
+						raw, err := json.Marshal(tools.ForModel(res))
+						if err != nil {
+							t.Fatal(err)
+						}
+						var val any
+						if err := json.Unmarshal(raw, &val); err != nil {
+							t.Fatal(err)
+						}
+						checkAgainst(t, "", srv.outputs[c.tool].Schema, val)
+						return
+					}
+					checkToolResult(t, ui, c.tool, mcpToolCall(t, srv, ui, c.tool, c.args), schemas[c.tool])
+				})
+			}
+
+			// A group head with no album: the group artist/album/duration are omitted, so they
+			// must not be required.
+			t.Run("search_songs-missing-album", func(t *testing.T) {
+				reg := provider.NewRegistry(&schemaFake{
+					Fake:  &provider.Fake{IDVal: "netease", NameVal: "网易云", CapsVal: provider.Caps{Search: true}},
+					songs: []model.Song{{ID: "3", Name: "稻香", Artist: "周杰伦"}},
+				})
+				plain := schemaServerWith(t, reg)
+				plain.songRefs.Set(ref, testSong())
+				got := mcpToolCall(t, plain, ui, "search_songs", map[string]any{"query": "稻香", "limit": 3})
+				checkToolResult(t, ui, "search_songs", got, listedSchemas(t, plain, ui)["search_songs"])
+			})
+		})
+	}
+}
+
+func checkToolResult(t *testing.T, ui bool, tool string, got map[string]any, schema map[string]any) {
+	t.Helper()
+	if got["isError"] == true {
+		t.Fatalf("%s (ui=%v): call failed: %s", tool, ui, resultText(t, got))
+	}
+	if schema == nil {
+		t.Fatalf("%s: no outputSchema", tool)
+	}
+	sc, ok := got["structuredContent"].(map[string]any)
+	if !ok {
+		t.Fatalf("%s: no structuredContent: %v", tool, got)
+	}
+	checkAgainst(t, "", schema, sc)
+}
+
+func listedSchemas(t *testing.T, srv *Server, ui bool) map[string]map[string]any {
+	t.Helper()
+	res, _ := mcpRPCUI(t, srv, ui, "tools/list", nil)["result"].(map[string]any)
+	out := map[string]map[string]any{}
+	for _, raw := range res["tools"].([]any) {
+		row := raw.(map[string]any)
+		name, _ := row["name"].(string)
+		out[name], _ = row["outputSchema"].(map[string]any)
+	}
+	return out
+}
+
 // schemaErrorCases are the example calls whose answer is the error shape
 // (mcp_errors.go), not a structuredContent; the tool tests cover those.
 var schemaErrorCases = map[string]bool{"retry_download": true, "read_session": true}
@@ -242,7 +383,13 @@ var schemaErrorCases = map[string]bool{"retry_download": true, "read_session": t
 // fully on, its switches open), one plugin, and the window stubbed per op.
 func schemaServer(t *testing.T) *Server {
 	t.Helper()
-	srv := schemaTestServer(t, schemaRegistry(t))
+	return schemaServerWith(t, schemaRegistry(t))
+}
+
+// schemaServerWith is schemaServer on a caller-chosen provider registry.
+func schemaServerWith(t *testing.T, reg *provider.Registry) *Server {
+	t.Helper()
+	srv := schemaTestServer(t, reg)
 	installTestPlugin(t, srv)
 	on := true
 	cfg := srv.cfg.Get()
@@ -267,10 +414,17 @@ func schemaServer(t *testing.T) *Server {
 		"plugin.install":   map[string]any{"confirmed": true},
 		"plugin.uninstall": map[string]any{"confirmed": true},
 	}
-	srv.windowForTest = func(_ context.Context, op string, _ any) (json.RawMessage, error) {
+	srv.windowForTest = func(_ context.Context, op string, args any) (json.RawMessage, error) {
 		v, ok := answers[op]
 		if !ok {
 			return nil, fmt.Errorf("test window: no answer for %s", op)
+		}
+		if op == "player.play" {
+			m, _ := args.(map[string]any)
+			mode, _ := m["mode"].(string)
+			if mode != "now" {
+				v = map[string]any{"mode": mode, "count": 1}
+			}
 		}
 		if v == nil {
 			return json.RawMessage("null"), nil
@@ -338,31 +492,20 @@ func schemaToolArgs(t *testing.T, srv *Server, ref, pid, tid string) map[string]
 	return args
 }
 
-// checkAgainst compares a decoded JSON value with a schema: objects by key,
-// arrays item by item, every scalar by its declared type, enums by value. at is
-// a path for the message.
-//
-// What "conforms" means here:
-//   - every key the result has is described (unless the schema allows extras);
-//   - a "required" object has all its keys, except the few whose description
-//     says they come only sometimes ("只在…", "才有", "省略");
-//   - types and enum values match everywhere.
-//
-// Objects whose optional keys legitimately come and go (a song: empty album,
-// playable true; a playlist row: *_by, *_title) are checked by type only.
+// checkAgainst is a strict JSON Schema check of a decoded JSON value — the way a host validating
+// structuredContent behaves: every key in "required" must be present (no description-based
+// exemption), extra keys are refused unless additionalProperties allows them, and nested objects
+// and array items get the same treatment. The loose version this file used to have let D-56 through.
 func checkAgainst(t *testing.T, at string, schema map[string]any, val any) {
 	t.Helper()
 	if at == "" {
 		at = "$"
 	}
-	if val == nil {
-		return // a tool may answer "nothing" (a null result)
-	}
 	switch schema["type"] {
 	case "object":
 		obj, ok := val.(map[string]any)
 		if !ok {
-			t.Errorf("%s: want object, got %T", at, val)
+			t.Errorf("%s: want object, got %T (%v)", at, val, val)
 			return
 		}
 		props, _ := schema["properties"].(map[string]any)
@@ -378,10 +521,7 @@ func checkAgainst(t *testing.T, at string, schema map[string]any, val any) {
 			checkAgainst(t, at+"."+k, prop, obj[k])
 		}
 		for _, k := range requiredList(schema) {
-			if _, ok := obj[k]; ok {
-				continue
-			}
-			if p, isProp := props[k].(map[string]any); isProp && !optionalHere(p) {
+			if _, ok := obj[k]; !ok {
 				t.Errorf("%s: required key %q missing", at, k)
 			}
 		}
@@ -400,7 +540,7 @@ func checkAgainst(t *testing.T, at string, schema map[string]any, val any) {
 			t.Errorf("%s: want %s, got %T (%v)", at, schema["type"], val, val)
 			return
 		}
-		enum, _ := schema["enum"].([]string)
+		enum := enumValues(schema["enum"])
 		if len(enum) == 0 {
 			return
 		}
@@ -414,34 +554,21 @@ func checkAgainst(t *testing.T, at string, schema map[string]any, val any) {
 	}
 }
 
-// optionalWord marks a property that only comes sometimes; every schema in
-// mcp_output.go says so in the property's own description.
-const optionalWord = "省略"
-
-// optionalHere: the property's description says it comes only sometimes.
-func optionalHere(raw any) bool {
-	p, _ := raw.(map[string]any)
-	return strings.Contains(fmt.Sprint(p["description"]), optionalWord)
-}
-
-// dropsOptionalKeys: the object has properties that come and go.
-func dropsOptionalKeys(schema map[string]any) bool {
-	props, _ := schema["properties"].(map[string]any)
-	for _, raw := range props {
-		if optionalHere(raw) {
-			return true
+// enumValues reads an enum from a schema built here ([]string) or decoded from tools/list ([]any).
+func enumValues(raw any) []string {
+	switch v := raw.(type) {
+	case []string:
+		return v
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, x := range v {
+			if s, ok := x.(string); ok {
+				out = append(out, s)
+			}
 		}
+		return out
 	}
-	return false
-}
-
-func sortedKeys(m map[string]any) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
+	return nil
 }
 
 func jsonTypeOK(typ string, val any) bool {
