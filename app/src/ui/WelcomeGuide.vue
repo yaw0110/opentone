@@ -243,7 +243,7 @@ watch(() => welcome.open, (on) => { if (on) void init(); }, { immediate: true })
               <p v-else class="muted">检测到的 {{ bulkAll.length }} 个客户端都已接入。</p>
               <div v-if="bulkResults.length" class="bulk-results">
                 <p v-for="r in bulkResults" :key="r.client" class="muted">
-                  <strong>{{ r.name }}</strong>：{{ mcpBulkStatusText(r) }}<template v-if="!r.error"> {{ resultHint(r) }}</template>
+                  <strong>{{ r.name }}</strong>：{{ mcpBulkStatusText(r) }}<template v-if="!r.error">。{{ resultHint(r) }}</template>
                 </p>
               </div>
               <p v-if="mcpErr" class="tag danger err">{{ mcpErr }}</p>
