@@ -189,14 +189,28 @@ func toolSuccess(v any) map[string]any {
 
 // toolCardSuccess is a UI resource's tool result: the model reads the receipt in content, the
 // card paints structuredContent, and _meta names the resource in both spellings.
+//
+// structuredContent carries both faces in one object: the host validates it against this
+// session's outputSchema (mcp_output.go:uiOutputSchema lists both), so the card's own data is
+// merged into the model's receipt. The two key sets stay disjoint, or one would silently
+// overwrite the other (TestUIOutputSchemasMatchResults).
 func toolCardSuccess(model any, data map[string]any) map[string]any {
 	text, err := json.Marshal(model)
 	if err != nil {
 		text = []byte(`{}`)
 	}
+	structured := make(map[string]any, len(data))
+	if m, ok := model.(map[string]any); ok {
+		for k, v := range m {
+			structured[k] = v
+		}
+	}
+	for k, v := range data {
+		structured[k] = v
+	}
 	return map[string]any{
 		"content":           []map[string]any{{"type": "text", "text": string(text)}},
-		"structuredContent": data,
+		"structuredContent": structured,
 		"_meta":             uiResultMeta(),
 	}
 }

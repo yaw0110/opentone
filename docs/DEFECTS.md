@@ -903,3 +903,28 @@ D-07 到 D-10 的复现方式相同：把下面列出的新测试原样放到旧
 **方案** 在循环内登记本批已占用的音源 id（音源 id → 插件 id），后来的插件按 `FeedConflict` 处理，文案沿用「订阅里有两个音源用了同一个 id，只载入了先出现的」；`PreviewFeed` 同样维护本批的插件 id 与音源 id，确认框里就能看到冲突。
 
 **留痕** `sidecar/internal/plugin/feeds.go:Manager.ReplaceFeed`、`Manager.PreviewFeed`；`docs/PLUGIN-SPEC.md` §7.7、`docs/wiki/platform/plugins.md` 订阅规则 4。
+
+## D-56 声明了 MCP Apps 的会话里 `present_songs` 的 structuredContent 与 outputSchema 不符，卡片不画
+
+**现象** WorkBuddy 5.x 里让外部 agent 调 `present_songs`，卡片不再出现。WorkBuddy 的会话记录里该调用是失败：
+
+```
+Structured content does not match the tool's output schema: #: Instance does not have required property "shown". … #: Property "songs" does not match additional properties schema. … #/title: False boolean schema.
+```
+
+客户端按 MCP 规范用 `tools/list` 的 `outputSchema` 校验 `structuredContent`，不符就把整个调用判为失败，卡片随之不渲染。
+
+**复现** `sidecar/internal/api/mcp_output_test.go:TestUIOutputSchemasMatchResults`：从 UI 会话（带 `X-OpenTone-MCP-UI: 1`）的 `tools/list` 取每个工具的 `outputSchema`，用与 `TestOutputSchemasMatchResults` 相同的真实调用跑一次 `tools/call`，再按那份 schema 校验 `structuredContent`。修复前 `present_songs` 报 `key "songs"/"title"/"actions"/… is not in the outputSchema` 与 `required key "shown"/"message" missing`——正是真机上的三条。
+
+**方案**
+1. UI 会话里卡片工具的 `structuredContent` 改为**模型回执与卡片数据合并**（键不冲突，测试断言），这些工具在 UI 会话的 `tools/list` 里声明覆盖合并形状的 `outputSchema`：模型那一面的字段照旧，卡片的字段作为可选属性逐个列出（描述写明是卡片用、只有 UI 会话才有）；非 UI 会话的 `structuredContent` 与 `outputSchema` 完全不变。
+2. 卡片工具在 UI 会话的 `tools/list` 里不声明 `outputSchema`（MCP 允许）。客户端不再校验，但卡片数据也就没有任何形状说明，宿主与模型都不能再依赖 schema。
+3. 把卡片数据收进模型字段的嵌套（如 `card: {...}`）。要同时改卡片 HTML 与所有读结构化结果的宿主，改动面最大，且卡片 HTML 已经在读根上的键。
+
+**采用** 方案 1。只有 `present_songs` 需要合并：卡片目录里另外四个工具（`play`、`create_playlist`、`add_to_playlist`、`download_songs`）在 UI 会话里返回的 `structuredContent` 本来就是模型那一面，没有卡片数据，不需要第二份 schema。
+
+`required` 只留 `shown` 与 `message`：卡片的回执不带 `suggested_actions`（那是窗口回执的），`dropped_actions` 只在有按钮被隐去时才有；`obj(true, …)` 会把每个属性都写进 `required`，本仓库的校验器靠属性说明里的「省略」放过，严格的客户端（ajv）不会——这正是本次缺陷的形态。卡片数据里的 `actions` / `builtins` 为空时不再输出 `null`：`builtins` 为空（不是省略、也不是 `[]`）会让卡片改画自己的按钮，省略时卡片的行为与原来 `null` 时一致。
+
+**第二轮补修（全局，D-56）**：`obj(true, …)` 原来把**每个**属性都写进 `required`，包括说明里写「省略 / 只在… / 才有」的字段；旧校验器又对这些说明放宽，所以测试能过、严格客户端（WorkBuddy 按 JSON Schema 校验 `structuredContent`）不过——不只 `present_songs`，任何工具只要省略一个可选字段，整个调用就被判失败。现在 `obj()` 统一按属性说明里的可选标记（`省略`、`只在`、`才有`）把键排除出 `required`，不再逐个 schema 重抄；个别实际会缺省但说明没标的（`*_by` / `*_title`、`download_songs` 的 `id` / `name` / `message`、`list_downloads` 的 `error` / `errorCode` / `file`、`list_sessions` 的 `match` / `preview`、`read_session` 消息里除 `seq` / `role` 之外的字段、`search_songs` 分组缺歌手 / 专辑 / 时长、`find_songs` 工具调用的 `args`）在 schema 里补上可选标记或显式给 `required`。测试改为严格 JSON Schema 语义：`required` 缺一个就失败、`additionalProperties: false` 多一个就失败，不再按说明豁免；新增 `TestOutputSchemaRequiredHasNoOptionalKeys` 递归遍历所有 schema（含 UI 合并形状与数组项），断言 `required` 里没有带可选标记的键；`TestOutputSchemaOptionalResults` 在非 UI 与 UI 两种会话下覆盖 play 的 `now` / `next` / `append`、download_songs 的正常入队 / 重复 ref / 待映射、add_to_playlist、create_playlist、search_songs 缺专辑、present_songs 有 / 无 actions、list_sessions 带 / 不带 query、read_session 等「字段有时缺省」的返回。
+
+**留痕** `sidecar/internal/api/mcp.go:toolCardSuccess`、`sidecar/internal/api/mcp_output.go:uiOutputSchema`、`sidecar/internal/api/mcp_output.go:cardOutputProps`、`sidecar/internal/api/mcp_output.go:optionalMarks`、`sidecar/internal/api/mcp_output.go:requiredKeys`、`sidecar/internal/api/mcp_tools.go:mcpToolList`、`sidecar/internal/api/tool_show.go:cardActionsData`、`sidecar/internal/api/tool_present.go:presentCard`；测试 `TestUIOutputSchemasMatchResults`、`TestOutputSchemasMatchResults`、`TestOutputSchemaRequiredHasNoOptionalKeys`、`TestOutputSchemaOptionalResults`；`docs/wiki/agent/mcp-cli.md`「MCP Apps」「outputSchema」。

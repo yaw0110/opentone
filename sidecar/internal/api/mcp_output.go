@@ -1,6 +1,11 @@
 package api
 
-import "github.com/yaw0110/opentone/sidecar/internal/tools"
+import (
+	"sort"
+	"strings"
+
+	"github.com/yaw0110/opentone/sidecar/internal/tools"
+)
 
 // outputSchemas is tools/list's outputSchema per tool: hand-written (no schema
 // library, like inputSchema) and aligned with what tools/call puts in
@@ -14,10 +19,11 @@ import "github.com/yaw0110/opentone/sidecar/internal/tools"
 //
 // Rules every schema keeps:
 //   - "type": "object" with explicit properties so a misspelt key can be told
-//     apart; "required" lists what always comes back. A key that only comes
+//     apart; "required" lists only what always comes back. A key that only comes
 //     sometimes stays in properties but out of "required", and its description
-//     ends with 省略 saying when it is missing — the test reads that. Extra keys
-//     are refused ("additionalProperties": false) unless the object is a
+//     carries one of optionalMarks (省略 / 只在 / 才有) saying when it is
+//     missing — obj() reads that, so required is not retyped per schema. Extra
+//     keys are refused ("additionalProperties": false) unless the object is a
 //     window's own answer, which may carry more.
 //   - The dialect is JSON Schema 2020-12, so only type/description/enum/items/
 //     required/properties/additionalProperties are used: no format, no pattern.
@@ -54,9 +60,9 @@ func (s *Server) outputSchemas() map[string]toolSchema {
 	add("search_songs", obj(true,
 		"songs", arr("按相关度合并后的分组，最推荐的在前；最多 limit 组", obj(true,
 			"name", str("组内主版本的歌名"),
-			"artist", str("主版本的歌手"),
-			"album", str("主版本的专辑"),
-			"duration", num("主版本的时长，秒"),
+			"artist", str("主版本的歌手；没有时省略"),
+			"album", str("主版本的专辑；没有时省略"),
+			"duration", num("主版本的时长，秒；未知或 0 时省略"),
 			"versions", arr("组内的版本，第一个最推荐；最多 3 个", obj(false,
 				"song_ref", str("版本引用"),
 				"platform", str("平台 id"),
@@ -187,10 +193,10 @@ func (s *Server) outputSchemas() map[string]toolSchema {
 			"stage", oneOf([]string{"queued", "resolving", "downloading", "converting", "verifying", "done", "error"}, "当前阶段"),
 			"progress", map[string]any{"type": "number", "description": "进度 0–100"},
 			"song", objOf(song, "歌曲"),
-			"error", str("失败时的中文原因"),
-			"errorCode", str("失败时的错误码，见 app/src/utils/downloadStatus.ts"),
+			"error", str("失败时的中文原因；没有失败时省略"),
+			"errorCode", str("失败时的错误码，见 app/src/utils/downloadStatus.ts；没有失败时省略"),
 			"format", str("成品格式，有结果时才有"),
-			"file", str("成品文件名（不含目录）"),
+			"file", str("成品文件名（不含目录）；还没写出成品时省略"),
 		)),
 	), map[string]any{})
 
@@ -231,7 +237,7 @@ func (s *Server) outputSchemas() map[string]toolSchema {
 			"artist", str("歌手"),
 			"platform", str("平台 id"),
 			"note", str("试用版本、被浏览器的自动播放策略挡住等说明，没有时省略"),
-		), "mode 是 now 时正在播的"),
+		), "只在 mode 是 now 时正在播的，其它 mode 省略"),
 	)), map[string]any{"song_refs": []any{"s_000000000000"}, "mode": "now"})
 	add("playback_control", window(obj(true,
 		"state", oneOf([]string{"playing", "paused"}, "操作后的播放状态"),
@@ -247,9 +253,9 @@ func (s *Server) outputSchemas() map[string]toolSchema {
 	add("download_songs", obj(true,
 		"results", arr("每首一行，顺序与 song_refs 相同", obj(true,
 			"song_ref", str("歌曲引用"),
-			"name", str("歌名"),
+			"name", str("歌名；没有时省略"),
 			"status", oneOf([]string{"queued", "exists", "mapping_required", "error"}, "这首歌的结果"),
-			"id", str("下载任务 id"),
+			"id", str("下载任务 id；入队或已存在时才有，失败或需要映射时省略"),
 			"message", str("失败或需要映射时的中文说明，正常入队时省略"),
 		)),
 	), map[string]any{"song_refs": []any{"s_000000000000"}})
@@ -310,8 +316,8 @@ func (s *Server) outputSchemas() map[string]toolSchema {
 			"title", str("标题"),
 			"created", str("创建时间"),
 			"updated", str("更新时间"),
-			"match", str("带 query 时，命中处前后的一小段"),
-			"preview", str("用户的第一句"),
+			"match", str("带 query 时才出现，没带时省略"),
+			"preview", str("用户的第一句；没有时省略"),
 		)),
 		"note", str("没有结果时才出现的说明，有结果时省略"),
 	), map[string]any{"limit": 3})
@@ -343,9 +349,102 @@ module.exports = {
 	async search(q) { return []; }
 };`
 
-// mcpOutputSchema is one tool's outputSchema (nil when none is defined).
-func (s *Server) mcpOutputSchema(t tools.Tool) map[string]any {
+// mcpOutputSchema is one tool's outputSchema for this request (nil when none is defined): the
+// wider card schema for a UI-capable session's card tools, the model-only one for everyone else.
+func (s *Server) mcpOutputSchema(t tools.Tool, ui bool) map[string]any {
+	if ui {
+		if schema := s.uiOutputSchema(t); schema != nil {
+			return schema
+		}
+	}
 	return s.outputs[t.Name].Schema
+}
+
+// uiOutputSchema is what a UI-capable session's tools/list says a card tool returns. The host
+// validates structuredContent against it, and that object is the model's receipt merged with the
+// card's own data (mcp.go:toolCardSuccess), so this schema lists both: the model's fields as the
+// non-UI schema has them, plus the card's fields as optional properties. Non-UI sessions keep the
+// model-only schema byte for byte.
+//
+// Only present_songs answers with a uiCard (tool_present.go:presentCard). The card's other tools
+// (play, create_playlist, add_to_playlist, download_songs) answer with the model's face alone —
+// the card calls them for their effect, not to paint anything — so they need no second schema.
+func (s *Server) uiOutputSchema(t tools.Tool) map[string]any {
+	card := cardOutputProps(t.Name)
+	base := s.outputs[t.Name].Schema
+	if card == nil || base == nil {
+		return nil
+	}
+	out := make(map[string]any, len(base))
+	for k, v := range base {
+		out[k] = v
+	}
+	props := make(map[string]any, len(card))
+	for k, v := range base["properties"].(map[string]any) {
+		props[k] = v
+	}
+	for k, v := range card {
+		props[k] = v
+	}
+	out["properties"] = props
+	// Card fields say 只在… so they stay out of required; the model's always-present keys stay in.
+	if req := requiredKeys(props); len(req) > 0 {
+		out["required"] = req
+	} else {
+		delete(out, "required")
+	}
+	return out
+}
+
+// cardOutputProps are the fields present_songs' structuredContent gains from the card itself
+// (tool_present.go:presentCard). Every card field says it is the card's and only a UI session has
+// it, so uiOutputSchema leaves them all out of required.
+func cardOutputProps(name string) map[string]any {
+	if name != "present_songs" {
+		return nil
+	}
+	cardOnly := func(schema map[string]any, desc string) map[string]any {
+		out := make(map[string]any, len(schema)+1)
+		for k, v := range schema {
+			out[k] = v
+		}
+		out["description"] = desc + "；卡片用，只在声明了 MCP Apps UI 扩展的会话里出现"
+		return out
+	}
+	songs := obj(true,
+		"song_ref", str("歌曲引用，卡片的按钮用它调工具"),
+		"name", str("歌名"),
+		"artist", str("歌手"),
+		"album", str("专辑"),
+		"duration", num("时长，秒"),
+		"platform", str("平台（音源）id"),
+		"playable", flag("能不能播"),
+		"vip", flag("是否会员曲"),
+	)
+	return map[string]any{
+		"songs":          cardOnly(arr("卡片画的整份清单", songs), "卡片画的歌曲"),
+		"title":          cardOnly(str("卡片标题；模型没给时省略"), "卡片标题"),
+		"note":           cardOnly(str("卡片标题下的一句话；模型没给时省略"), "卡片下的说明"),
+		"actions":        cardOnly(arr("卡片上排在前面的建议按钮；模型没建议时省略", cardButtonShape()), "卡片上的建议按钮"),
+		"builtins":       cardOnly(arr("卡片自己的按钮；模型的建议都覆盖了时省略", cardButtonShape()), "卡片自带、模型没覆盖的按钮"),
+		"permissions":    cardOnly(obj(true, "write", flag("能写歌单、播放"), "download", flag("能下载")), "卡片据此隐去按钮的权限开关"),
+		"row_play":       cardOnly(flag("每行点一下播这一首（受 write 开关管）"), "卡片是否画每行的播放按钮"),
+		"play_button":    cardOnly(flag("卡片是否画「播放全部」"), "卡片是否画「播放全部」"),
+		"actions_handle": cardOnly(str("这张卡是谁的，卡片按它决定加入歌单时怎么传"), "卡片自带按钮用的句柄"),
+	}
+}
+
+// cardButtonShape is one button of the card as the card receives it (showAction in tool_show.go).
+func cardButtonShape() map[string]any {
+	out := obj(false,
+		"kind", oneOf([]string{"play", "queue", "save_playlist", "add_to_playlist", "download"}, "按钮做什么"),
+		"name", str("存为歌单的名字；别的按钮没有，省略"),
+		"playlistId", str("加入的歌单 id；别的按钮没有，省略"),
+		"playlistName", str("加入的歌单名；别的按钮没有，省略"),
+		"label", str("按钮文字；没有时省略"),
+	)
+	out["required"] = []string{"kind"}
+	return out
 }
 
 // Schemas are plain JSON values built here so they read like the results they
@@ -367,10 +466,41 @@ func oneOf(values []string, desc string) map[string]any {
 	return map[string]any{"type": "string", "enum": values, "description": desc}
 }
 
+// optionalMarks are the words a property's description uses to say it only comes sometimes.
+// obj() leaves those keys out of "required": a strict client (a host validating structuredContent,
+// ajv or any JSON Schema validator) rejects a result missing a required key, so describing an
+// optional field as required breaks every call that legitimately omits it (D-56).
+var optionalMarks = []string{"省略", "只在", "才有"}
+
+func optionalProp(raw any) bool {
+	p, _ := raw.(map[string]any)
+	desc, _ := p["description"].(string)
+	for _, mark := range optionalMarks {
+		if strings.Contains(desc, mark) {
+			return true
+		}
+	}
+	return false
+}
+
+// requiredKeys is the properties whose description has no optional mark.
+func requiredKeys(props map[string]any) []string {
+	out := make([]string, 0, len(props))
+	for _, k := range sortedKeys(props) {
+		if !optionalProp(props[k]) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
 func obj(required bool, kv ...any) map[string]any {
-	m := map[string]any{"type": "object", "properties": pairs(kv), "additionalProperties": false}
+	props := pairs(kv)
+	m := map[string]any{"type": "object", "properties": props, "additionalProperties": false}
 	if required {
-		m["required"] = names(kv)
+		if req := requiredKeys(props); len(req) > 0 {
+			m["required"] = req
+		}
 	}
 	return m
 }
@@ -422,18 +552,17 @@ func pairs(kv []any) map[string]any {
 	return props
 }
 
-func names(kv []any) []string {
-	out := make([]string, 0, len(kv)/2)
-	for i := 0; i < len(kv); i += 2 {
-		if name, ok := kv[i].(string); ok {
-			out = append(out, name)
-		}
+func sortedKeys(m map[string]any) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
 	}
+	sort.Strings(out)
 	return out
 }
 
 func actor() map[string]any {
-	return str("谁做的：user、system、cli、mcp:<客户端>，或一条会话的 id（那时同名词 _title 是那个会话的标题）")
+	return str("谁做的：user、system、cli、mcp:<客户端>，或一条会话的 id（那时同名词 _title 是那个会话的标题）；没有记录时省略")
 }
 
 func title() map[string]any {
@@ -524,7 +653,7 @@ func nowPlayingSong() map[string]any {
 }
 
 func digestShape() map[string]any {
-	return obj(true,
+	out := obj(false,
 		"seq", num("消息序号"),
 		"role", oneOf([]string{"user", "assistant", "tool", "compaction"}, "谁说的"),
 		"at", str("时间"),
@@ -534,7 +663,7 @@ func digestShape() map[string]any {
 		"queued", flag("是回合中插的话"),
 		"tool_calls", arr("助手这一轮调用的工具", obj(true,
 			"name", str("工具名"),
-			"args", str("参数摘要"),
+			"args", str("参数摘要；没有时省略"),
 		)),
 		"name", str("tool 消息：工具名"),
 		"result", str("tool 消息：一行结果摘要"),
@@ -545,4 +674,7 @@ func digestShape() map[string]any {
 		"reason", str("失败或截断的原因"),
 		"model", str("这一轮用的模型"),
 	)
+	// Everything but seq and role is omitempty on agent.DigestMessage.
+	out["required"] = []string{"seq", "role"}
+	return out
 }

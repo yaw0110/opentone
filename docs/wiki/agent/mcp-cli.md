@@ -40,6 +40,8 @@ code:
 related: [agent/architecture.md, agent/tools.md, agent/records-traceability.md, platform/api-conventions.md, platform/logging-security.md, business/settings-data.md]
 updated: 2026-12-18（W2c：卡片每行点一下播这一首、按钮合成一排、UI 回执不再打包票，补「MCP Apps 排错」）
 updated: 2026-12-19（O1e：一键接入扩到 Claude Desktop 与 Cursor、`GET /api/mcp/clients`、同一确认里可开总开关；审查修正：按客户端给提示、确认框按真实下载权限、符号链接与原权限、总开关失败上报、只留 3 份备份、官方出处；O1d：首次启动引导里的同一个一键接入）
+updated: 2026-12-19（D-56：UI 会话里卡片工具的 structuredContent 是模型回执与卡片字段的合并，`present_songs` 的 outputSchema 随之按会话能力分叉；排错补这种「schema 不符」）
+updated: 2026-12-19（D-56 第二轮：outputSchema 的 `required` 只列一定出现的键，`obj()` 按「省略/只在/才有」自动排除；严格校验与可选字段用例）
 updated: 2026-12-17（B3 结构化错误码、B4 outputSchema 与 2026-07-28）
 updated: 2026-12-17（B2 幂等键 D-50；B3 结构化错误码；B4 outputSchema 与 2026-07-28）
 ---
@@ -128,9 +130,9 @@ sequenceDiagram
 ### outputSchema（B4）
 
 - `tools/list` 里每个工具都带 `outputSchema`，手写在 `sidecar/internal/api/mcp_output.go` 的 `outputSchemas`（不引 schema 生成库），描述 `tools/call` 成功时 `structuredContent` 的形状——也就是模型那份。
-- 写法约定：`type: object`，键 `properties`；必有的键进 `required`，**可能没有的键不进**（或单独在描述里写明“只在…时出现 / 没…时省略”）。要从头挡掉拼错的键，可选键同样列进 `properties`；额外键一律 `additionalProperties: false`，无参数工具的输入是规范推荐的 `{type: object, additionalProperties: false}`。只用到 2020-12 里 `type`/`description`/`enum`/`items`/`required`/`properties`/`additionalProperties`/`anyOf`，不用 `format`、`pattern` 这类各家支持不一的东西。
+- 写法约定：`type: object`，键 `properties`；`required` **只列每次调用都一定出现的键**。描述里带「省略」「只在」「才有」的属性由 `obj()` 自动排除出 `required`，不靠测试放宽——严格的客户端会按 `required` 拒收缺键的结果（D-56）；个别实际会缺省但说明没标的键显式补标记或显式给 `required`。要从头挡掉拼错的键，可选键同样列进 `properties`；额外键一律 `additionalProperties: false`，无参数工具的输入是规范推荐的 `{type: object, additionalProperties: false}`。只用到 2020-12 里 `type`/`description`/`enum`/`items`/`required`/`properties`/`additionalProperties`/`anyOf`，不用 `format`、`pattern` 这类各家支持不一的东西。
 - 窗口回执类工具（`create_playlist`、`play`、`get_now_playing` 等）由窗口决定实际字段，它们的 schema 只把 `tools/call` 保证有的键列为 `required`，并允许额外键——窗口多加字段不会让客户端的校验失败。
-- 一致性有测试兜底：`sidecar/internal/api/mcp_output_test.go` 的 `TestOutputSchemasCoverEveryTool`（每个工具都得有、形状是对象）与 `TestOutputSchemasMatchResults`（把 34 个工具都真跑一遍，逐键比对类型、枚举和多余键）。结果的字段一改，这里就会红。
+- 一致性有测试兜底：`sidecar/internal/api/mcp_output_test.go` 的 `TestOutputSchemasCoverEveryTool`（每个工具都得有、形状是对象）与 `TestOutputSchemasMatchResults`（把 34 个工具都真跑一遍，逐键比对类型、枚举和多余键）。校验按严格 JSON Schema 语义（`required` 缺一个就失败、`additionalProperties: false` 多一个就失败），不再按说明豁免；`TestOutputSchemaRequiredHasNoOptionalKeys` 递归守卫所有 schema（含 UI 合并形状与数组项），`TestOutputSchemaOptionalResults` 覆盖 play 三种 mode、download_songs 入队/重复/待映射、present_songs 有/无 actions 等字段时有时无的返回。结果的字段一改，这里就会红。
 
 ### stdio 桥
 
@@ -265,6 +267,7 @@ sequenceDiagram
    - 宿主对 `resources/read` 取 `ui://opentone/songs`，mime 是 `text/html;profile=mcp-app`，`contents[0].text` 是内嵌的卡片 HTML（`sidecar/internal/api/mcp_apps_songs.html`，`go:embed` 进二进制）。`resources/list` 只有这一条资源；`resources/templates/list` 返回空；未知 uri 是 `-32002`。
    - **描述也分叉**（W2b）：卡片画在客户端对话里，`present_songs` 的说明不能再对 UI 会话说「投到 OpenTone 窗口」「窗口没打开时失败」——真机上 WorkBuddy 读到这句后**不调** `present_songs`，只用文字写了一大段推荐、没有卡片。所以 `tools/list` 里 `present_songs` 的 `description` 按 UI 能力给两份（`sidecar/internal/api/tool_present.go:presentSongsDescription`）：UI 版说「卡片直接画在你和用户的当前对话里…不需要 OpenTone 窗口开着」，非 UI 版保持原文（投窗口、窗口没开会失败）；两版都要求「回答正文只写挑选理由，不要再把歌名逐行写出来」「凡是向用户推荐、筛选、列举具体歌曲都用它」「一次回答可以调用多次（例如按风格分组）」，与 `show_songs` 对齐。卡片目录里其余工具的描述同样分叉（`sidecar/internal/api/tools_http.go:setMCPUIDescriptions`）：仓库里存的 `Description` 仍是非 UI 版（命令行、无 UI 扩展的客户端照旧），UI 会话看到的是把 `窗口确认` 那句改写后的副本（如 `download_songs` 的「一次超过 10 首会先请用户确认」）；`play` / `create_playlist` / `add_to_playlist` 的描述本来就不提窗口，两份相同。只改文案，不改行为、不改权限、不改卡片 HTML。
    - `present_songs` **不投窗口**：返回卡片的 `structuredContent`（`songs`（每首带 `song_ref`、歌名、歌手、时长、音源）、`title`、`note`、过滤后的 `actions`（模型给的、并顶掉了卡片自带按钮的那些）、`builtins`（卡片还要自己画的按钮）、`play_button`、`row_play`、`actions_handle: "present_songs"`、`permissions: {write, download}`），`content` 里是给模型的回执（`已把清单发给客户端渲染「…」N 首` 加一句提示，**不打包票说卡片已经显示**，见下「回执不打包票」），结果 `_meta` 同时带 `ui.resourceUri` 与 `ui/resourceUri` 两种写法。窗口没开也不会 `ui_offline`，因为没有窗口的事。
+   - **`structuredContent` 两面合一，`outputSchema` 随会话能力不同**（D-56）：UI 会话里卡片的 `structuredContent` 是模型回执（`shown`、`message`、`dropped_actions`）与卡片字段（`songs`、`title`、`note`、`actions`、`builtins`、`permissions`、`row_play`、`play_button`、`actions_handle`）合在一个对象里，两边的键不重叠（`sidecar/internal/api/mcp.go:toolCardSuccess`，冲突由 `TestUIOutputSchemasMatchResults` 断言）。宿主按 MCP 规范拿 `tools/list` 的 `outputSchema` 校验它，所以 `present_songs` 在 UI 会话的 `tools/list` 里多一份 outputSchema（`sidecar/internal/api/mcp_output.go:uiOutputSchema`、`cardOutputProps`）：模型那一面照旧，卡片字段作为可选属性逐个列出（说明都写「卡片用，只在声明了 MCP Apps UI 扩展的会话里出现」），`required` 只留 `shown` 与 `message`（卡片的回执没有 `suggested_actions`，`dropped_actions` 只在有按钮被隐去时出现；严格客户端会真的按 `required` 拒收）。非 UI 会话的 `structuredContent` 与 `outputSchema` 一个字节都不变；卡片目录里另外四个工具在 UI 会话里返回的仍是模型那一面，schema 也照旧。卡片 HTML 只读它认识的那几个键（`songs`/`title`/`note`/`actions`/`builtins`/`permissions`/`row_play`/`play_button`/`actions_handle`），多出来的模型字段不影响渲染。修之前 WorkBuddy 按旧的 outputSchema 判成 `Structured content does not match the tool's output schema`，整个调用算失败，卡片不画。
 3. **资源只读、只暴露 UI 资源**：不要把用户数据做成 MCP 资源（那会绕过工具层的权限判定）。用户数据只经工具，受 `tools.Decide` 与 `[mcp]` 开关约束。
 
 **已知限制**：UI 能力只由 OpenTone 自己的 stdio 桥写进请求头。**直接打 `/mcp`（不经桥）的 UI 宿主拿不到卡片**——即使它在 `initialize` 里声明了扩展，因为请求没有 `X-OpenTone-MCP-UI` 头，一律按不支持的会话处理（走 B1 窗口卡）。这是有意的取舍：`/mcp` 的每个 POST 是独立请求，服务端没有会话 id，靠全局状态或客户端名猜正是 D-48 串台的原因；要么把能力绑在会话上（桥），要么保持安全的默认。
@@ -308,6 +311,8 @@ openHostApp.unknownApp ... prefixedToolName=mcp__opentone__present_songs
 
 **给模型的兜底**：UI 那条路的回执不再说卡片已经显示（见上「回执不打包票」），用户在客户端里说「没看到卡片」时，模型会转述上面这个重连步骤。
 
+**另一种不出现**（D-56，已修）：客户端会话记录里 `present_songs` 是失败，报 `Structured content does not match the tool's output schema`。那是客户端拿**缓存的** `tools/list` 里旧版 `outputSchema` 去校验新的卡片结果——卡片工具的 `structuredContent` 现在是模型回执与卡片字段合并，`outputSchema` 也跟着会话能力变了。处理同样是**在客户端里把 opentone 重连一次**刷新 `tools/list`；重连前工具照常可调用，只是卡片判失败、不渲染。升级后要重连这一点没变。
+
 ## 代码地图
 
 | 职责 | 文件 | 关键符号 |
@@ -316,7 +321,7 @@ openHostApp.unknownApp ... prefixedToolName=mcp__opentone__present_songs
 | 客户端配置合并写入（参数化：路径 + 顶层键） | `sidecar/internal/clientsetup/clientsetup.go`、`sidecar/internal/clientsetup/merge.go`、`sidecar/internal/clientsetup/workbuddy.go`、`sidecar/internal/api/mcp_install.go` | `sidecar/internal/clientsetup/clientsetup.go:Client.Install`、`sidecar/internal/clientsetup/clientsetup.go:Client.Uninstall`、`sidecar/internal/clientsetup/clientsetup.go:States`、`sidecar/internal/clientsetup/clientsetup.go:Client.OffNoteText`、`sidecar/internal/clientsetup/merge.go:mergeEntry`、`sidecar/internal/clientsetup/merge.go:writeFileAtomic`、`sidecar/internal/clientsetup/merge.go:pruneBackups`、`sidecar/internal/clientsetup/merge.go:parseConfig`、`sidecar/internal/api/mcp_install.go:handleMCPInstall`、`sidecar/internal/api/mcp_install.go:handleMCPClients`、`sidecar/internal/api/mcp_install.go:enableMCPMaster` |
 | 一键接入确认框 | `app/src/ui/mcpSetup.ts`、`app/src/ui/MCPSetupDialog.vue`、`app/src/utils/mcpSetup.ts` | `app/src/ui/mcpSetup.ts:askMCPSetup`、`app/src/utils/mcpSetup.ts:mcpSetupConfirmText`、`app/src/utils/mcpSetup.ts:mcpReconnectText`、`app/src/utils/mcpSetup.ts:mcpInstallText`、`app/src/utils/mcpSetup.ts:mcpDisabledNote`、`app/src/utils/mcpSetup.ts:mcpSetupDownloadText` |
 | `tools/list` 与注解 | `sidecar/internal/api/mcp_tools.go` | `sidecar/internal/api/mcp_tools.go:mcpToolList` |
-| `outputSchema`（手写） | `sidecar/internal/api/mcp_output.go` | `sidecar/internal/api/mcp_output.go:outputSchemas`、`sidecar/internal/api/mcp_output.go:mcpOutputSchema` |
+| `outputSchema`（手写；UI 会话的卡片工具多一份合并形状） | `sidecar/internal/api/mcp_output.go` | `sidecar/internal/api/mcp_output.go:outputSchemas`、`sidecar/internal/api/mcp_output.go:mcpOutputSchema`、`sidecar/internal/api/mcp_output.go:uiOutputSchema`、`sidecar/internal/api/mcp_output.go:cardOutputProps` |
 | 失败结果的结构化码 | `sidecar/internal/api/mcp_errors.go`、`sidecar/internal/tools/errors.go` | `sidecar/internal/api/mcp_errors.go:mcpToolError`、`sidecar/internal/tools/errors.go:Fix`、`sidecar/internal/tools/errors.go:WithFix` |
 | 参数校验与 `fix` | `sidecar/internal/tools/registry.go` | `sidecar/internal/tools/registry.go:Validate`、`sidecar/internal/tools/registry.go:unknownParam` |
 | 协议版本协商 | `sidecar/internal/version/version.go` | `sidecar/internal/version/version.go:InitializeResult`、`sidecar/internal/version/version.go:Negotiate`、`sidecar/internal/version/version.go:Latest` |

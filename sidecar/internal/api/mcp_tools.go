@@ -157,7 +157,7 @@ func (s *Server) mcpToolList(ui bool) []map[string]any {
 		if ui && uiCatalogTools[t.Name] {
 			row["_meta"] = uiToolMeta()
 		}
-		if schema := s.mcpOutputSchema(t); schema != nil {
+		if schema := s.mcpOutputSchema(t, ui); schema != nil {
 			row["outputSchema"] = schema
 		}
 		out = append(out, row)
