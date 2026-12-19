@@ -61,6 +61,7 @@ func (a *Provider) Plugin() *Plugin { return a.p }
 func (a *Provider) ID() string            { return a.p.ID }
 func (a *Provider) Name() string          { return a.p.Name }
 func (a *Provider) PluginVersion() string { return a.p.Version }
+func (a *Provider) PluginID() string      { return a.p.PluginID }
 
 // Caps follow the exported functions (PLUGIN-SPEC §2).
 func (a *Provider) Caps() provider.Caps { return CapsOf(a.p.Exports) }

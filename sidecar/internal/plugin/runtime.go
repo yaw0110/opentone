@@ -84,6 +84,9 @@ type SettingDecl struct {
 // Plugin is one loaded plugin: its declarations and a pool of VMs that run it.
 type Plugin struct {
 	Header
+	// PluginID is the plugin file this source belongs to: the unit that is installed, upgraded and
+	// uninstalled. For an @api 1 plugin it is the same as ID.
+	PluginID string
 	SHA256   string
 	Size     int
 	Exports  map[string]bool
@@ -105,19 +108,63 @@ type Plugin struct {
 	logN    int
 }
 
-// Load parses src, runs it once in a fresh VM to read its exports, and returns the plugin ready
-// for calls.
-func Load(src string, env Env) (*Plugin, error) {
+// Pack is one whole plugin file: its header and one unit per source, in file order. LoadPack returns
+// it ready for calls; a unit that failed to load keeps its error and does not stop the others.
+type Pack struct {
+	Header  Header
+	Sources []Source
+	Units   []*Unit
+	SHA256  string
+	Size    int
+}
+
+// Unit is one runnable 音源 of a plugin: what its block declared, and its own VM pool. Plugin is nil
+// when this source failed to load, and Err says why.
+type Unit struct {
+	Source
+	Plugin *Plugin
+	Err    string
+}
+
+// Close stops every unit of the plugin.
+func (p *Pack) Close() {
+	for _, u := range p.Units {
+		if u.Plugin != nil {
+			u.Plugin.Close()
+		}
+	}
+}
+
+// LoadPack parses a plugin file and loads each of its sources into its own sandbox. An error means the
+// whole file is unusable (header or source blocks); a source that fails on its own is a Unit with Err.
+func LoadPack(src string, env Env) (*Pack, error) {
 	src = strings.TrimPrefix(src, "\uFEFF")
-	h, err := ParseHeader(src)
+	f, err := ParseFile(src)
 	if err != nil {
 		return nil, err
 	}
-	prog, err := goja.Compile(h.ID+".js", src, false)
+	pack := &Pack{Header: *f.Header, Sources: f.Sources, SHA256: sha([]byte(src)), Size: len(src)}
+	for i, s := range f.Sources {
+		u := &Unit{Source: s}
+		if p, err := loadUnit(&pack.Header, s, f.Texts[i], pack.SHA256, pack.Size, env); err != nil {
+			u.Err = err.Error()
+		} else {
+			u.Plugin = p
+		}
+		pack.Units = append(pack.Units, u)
+	}
+	return pack, nil
+}
+
+// loadUnit compiles one source (shared lead-in + its body) and runs it once to read its exports.
+func loadUnit(ph *Header, s Source, text, sum string, size int, env Env) (*Plugin, error) {
+	prog, err := goja.Compile(s.ID+".js", text, false)
 	if err != nil {
 		return nil, perr("语法错误：%v", err)
 	}
-	p := &Plugin{Header: *h, SHA256: sha([]byte(src)), Size: len(src), prog: prog, env: env,
+	h := *ph
+	h.ID, h.Name, h.Hosts = s.ID, s.Name, s.Hosts
+	p := &Plugin{Header: h, PluginID: ph.ID, SHA256: sum, Size: size, prog: prog, env: env,
 		slots: make(chan struct{}, MaxVMs), httpSem: make(chan struct{}, MaxHTTPInFlight)}
 	v, err := p.newVM()
 	if err != nil {
@@ -129,6 +176,24 @@ func Load(src string, env Env) (*Plugin, error) {
 	}
 	p.idle = append(p.idle, v)
 	return p, nil
+}
+
+// Load loads a file that holds exactly one source (an @api 1 plugin, or @api 2 with one block) and
+// returns that source. The rest of the sidecar loads whole files through LoadPack.
+func Load(src string, env Env) (*Plugin, error) {
+	pack, err := LoadPack(src, env)
+	if err != nil {
+		return nil, err
+	}
+	if len(pack.Units) != 1 {
+		pack.Close()
+		return nil, perr("这个插件有 %d 个音源，要按插件载入（LoadPack）", len(pack.Units))
+	}
+	u := pack.Units[0]
+	if u.Plugin == nil {
+		return nil, &ParseError{Msg: u.Err}
+	}
+	return u.Plugin, nil
 }
 
 // guarded runs f (which touches v's script objects) with an interrupt after d and turns a panic or an
