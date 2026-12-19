@@ -1,6 +1,6 @@
 ---
 title: 设置导入（识别、检查、确认）
-summary: 一个文件或一段文本怎么认成音源插件与模型服务（沿用 MusicFree 清单、W3C SRI、LiteLLM、.env 等公开约定），以及随包 Jamendo 的 {"builtin":"jamendo-cc"} 输入；两个只认主令牌的接口 POST /api/setup/inspect 与 /api/setup/apply，暂存与上限；界面上的可复用导入控件、全应用唯一的导入确认框与结果，以及 Key 不出 sidecar 的规则。
+summary: 一个文件或一段文本怎么认成音源插件与模型服务（沿用 MusicFree 清单、W3C SRI、LiteLLM、.env 等公开约定），以及随包 Jamendo 的 {"builtin":"jamendo-cc"} 输入；插件项带它的音源清单（一个插件可以带多个音源）；两个只认主令牌的接口 POST /api/setup/inspect 与 /api/setup/apply，暂存与上限；界面上的可复用导入控件、全应用唯一的导入确认框与结果，以及 Key 不出 sidecar 的规则。
 code:
   - sidecar/internal/plugin/builtin.go
   - sidecar/internal/setup/setup.go
@@ -18,7 +18,7 @@ code:
   - app/src/components/settings/PluginSection.vue
   - app/src/components/NoSources.vue
 related: [platform/plugins.md, agent/model-services.md, platform/api-conventions.md, platform/logging-security.md]
-updated: 2026-12-18（O1d：builtin 输入与 origin=builtin）
+updated: 2026-12-19（一个插件多个音源：插件项带 sources）
 ---
 
 # 设置导入（识别、检查、确认）
@@ -41,7 +41,7 @@ updated: 2026-12-18（O1d：builtin 输入与 origin=builtin）
 ### 认出什么（`sidecar/internal/setup/setup.go`、`sidecar/internal/setup/models.go`）
 
 1. **纯函数**：输入字节 + 文件名，输出「插件源码若干 / 待下载的链接若干 / 模型服务若干 / 没认出的项（带原因）」。不联网、不执行插件代码；文件名只用于显示。
-2. **插件**：一个文本里有一个 `// ==OpenTonePlugin==` 头 = 一个插件；多个头 = 多个插件合并在一个文件（按**开始注释头、且上一行不是结束注释头**的行切段；第一个头之前的内容归第一段）。每段单独校验、单独算 sha256——段的 sha256 等于该段单独成文件时的 sha256。`builtin` 输入不经过识别器，直接取 `plugin.BuiltinSource(id)`（目前只有 `jamendo-cc`），未知 id 返回 400「没有这个随 OpenTone 附带的音源」。
+2. **插件**：一个文本里有一个 `// ==OpenTonePlugin==` 头 = 一个插件；多个头 = 多个插件合并在一个文件（按**开始注释头、且上一行不是结束注释头**的行切段；第一个头之前的内容归第一段）。每段用 `plugin.ParseFile` 校验——`@api 1`（一个音源）或带 `// ==OpenToneSource==` 段的 `@api 2`（一个插件多个音源）都认；插件项的 `Sources` 是它带的音源，`Hosts` 是各音源 hosts 的并集。每段单独校验、单独算 sha256——段的 sha256 等于该段单独成文件时的 sha256。`builtin` 输入不经过识别器，直接取 `plugin.BuiltinSource(id)`（目前只有 `jamendo-cc`），未知 id 返回 400「没有这个随 OpenTone 附带的音源」。
 3. **zip**：以 `PK\x03\x04` 开头。包内 `.js` 按上一条处理；`.json` / `.yaml` / `.yml` / `.toml` / `.env` / `.txt` / `.properties` / `.conf` / `.cfg` / `.ini` 按清单、再按模型服务的规则处理；其余计「没认出」，不递归解包。
 4. **插件清单**：顶层有 `plugins` 数组（形状来自 MusicFree 的订阅清单，见 `docs/PLUGIN-SPEC.md` §7.6）。`desc` 是这次导入的名字；每项 `name` / `version` 只用于显示（以插件文件自己的头为准），`integrity` 是可选、本项目的 W3C SRI 写法。链接只收 https；**zip 里的清单可以用包内相对路径**指向包内的 `.js`（只在包内解析，绝不写文件），并核对那一项的 `integrity`。
 5. **模型服务**：`.env` 风格的环境变量（可带 `export`、引号、注释行、README 式的 `# OPENAI_API_KEY=…`）→ 1 个服务，服务商与地址按变量名到目录里反查（`DEEPSEEK_API_KEY` → `https://api.deepseek.com`），没有通行的模型名变量所以通常「待选模型」；LiteLLM 的 `model_list` → 每项 1 个，`openai/` 之类前缀去掉，`os.environ/XXX` 视为没带 Key；本项目的 `agent.toml`（`[[services]]`）→ 每项 1 个；另认几种松散 JSON（`base_url` / `apiKey` / `model`、这种对象的数组、`{"providers":{…}}`），字段名不分大小写与下划线。
@@ -50,7 +50,7 @@ updated: 2026-12-18（O1d：builtin 输入与 origin=builtin）
 
 ### 检查插件（`sidecar/internal/plugin/manager.go:Manager.InspectBatch`）
 
-8. 每个插件仍走现有的检查（沙箱加载、算能力与要访问的网站、判断 install / upgrade / reinstall / downgrade），各自有自己的 `stageId`。**一批单独占暂存**：单个检查（手动装、AI 工具）最多 20 个（`maxStages`）、超了丢最旧——只丢单个检查；批量导入的一批既挤不掉也挤不掉别人，检查过程中也从不删自己的，所以 32 个一批能整批装。同时最多留 4 批（`MaxBatches`）；**再来一批整批拒绝**（`ErrTooManyBatches`，「还有几次导入没有确认，先确认或等它们过期」），任何时候都不会用新的一批淘汰还没过期的旧批：确认框里列着的必须还能装（D-51）。
+8. 每个插件仍走现有的检查（整份文件解析、**逐音源**沙箱加载、算每个音源的能力与要访问的网站、判断 install / upgrade / reinstall / downgrade 与升级增删 / 接管），各自有自己的 `stageId`。**一批单独占暂存**：单个检查（手动装、AI 工具）最多 20 个（`maxStages`）、超了丢最旧——只丢单个检查；批量导入的一批既挤不掉也挤不掉别人，检查过程中也从不删自己的，所以 32 个一批能整批装。同时最多留 4 批（`MaxBatches`）；**再来一批整批拒绝**（`ErrTooManyBatches`，「还有几次导入没有确认，先确认或等它们过期」），任何时候都不会用新的一批淘汰还没过期的旧批：确认框里列着的必须还能装（D-51）。
 9. 清单里的 https 链接先取回再检查。插件文件 ≤ 1 MB；链接指向 zip 时 ≤ 16 MB，下回来按上面第 3～4 条的规则再认一遍（里面的插件、清单、模型都算）。下载走 `Manager.FetchMany`：规则同插件下载（10 秒、≤ 3 次跳转、不许本机与内网），**最多 4 个并发**，一个一个清单的全部下载共用一个 60 秒的时限；`integrity` 不符的、下载失败的进 `skipped`，各自只影响自己那一项。下载到的插件**保留来源链接**（`origin=url`、`sourceUrl` 与 `updateURL` 都是那个链接，头部写了 `@updateURL` 时更新地址以头部为准），zip 与清单里的也一样。
 10. 一次导入里同一个插件 id 出现两次：保留版本高的（`CompareVersions`），另一个进 `skipped` 并写明保留了哪个版本。
 10a. **来源**：`origin` 取 `file` / `url` / `text` / `builtin`（随包），插件表原样保存；确认框的来源文字与导入结果都按它显示。
@@ -60,7 +60,7 @@ updated: 2026-12-18（O1d：builtin 输入与 origin=builtin）
 11. 识别结果的暂存（`StageRegistry`）只在内存里：含模型的 Key，**不落盘、不进日志**；10 分钟过期（`setup.StageTTL`，与 `plugin.StageTTL` 一致），**用过即删**：`apply` 先取出暂存，同一次导入的第二次确认一律「已过期或已经用过」。
 12. 响应里**永远没有 Key**，只有 `hasKey`；`duplicateOf` 给出地址与模型名都相同的已存服务的 id（地址比较忽略末尾斜杠与大小写），确认框据此标「将更新已有服务」。
 13. `apply` 逐项执行、互不影响：插件经 `Manager.Install(stageId, actor)` 装（操作人取请求的 actor，界面即 `user`；装好默认启用走 `enableNewPlatform`），模型经现有的 `checkService` 校验后 `Config.SaveService` 保存。已存服务被更新时**导入没带 Key 就保留旧 Key**；不带 `activate` 时只有原本没有任何在用服务才把第一个设为在用。
-14. 插件的 `settingsToFill` 列出仍然空着、也没有默认值的设置项（要填 Cookie、client id 的插件），界面提示去「设置 → 音源」填。
+14. 插件的 `settingsToFill` 列出仍然空着、也没有默认值的设置项（要填 Cookie、client id 的插件），界面提示去「设置 → 音源」填。它取自插件的顶层 `settings`，所以只对单音源插件有值；多音源插件的设置在各音源下（结果的 `sources` 带过去），设置页的「待填写」标记会把它们都算上。
 14a. **确认框里可选的「测试」与「从服务取模型名」用的是这次导入带来的 Key**：`POST /api/agent/config/test` 与 `POST /api/agent/models` 认 `{stageId, index}`（`Server.stagedModel` 读暂存，不取走，所以之后照样能 `apply`），Key 只用一次、不出 sidecar。见 [model-services.md](../agent/model-services.md)。
 15. 装完发**一次** `plugins` 事件（`action: imported`），窗口刷新一次列表。
 16. 日志只记「导入了几个插件、几个模型、谁确认的」（`setup: imported 3/3 plugins, 1/1 models by user`），不记地址里的凭证与 Key，请求体从不记录；日志出口的 `logsink.Redact` 兜底。
@@ -113,7 +113,7 @@ sequenceDiagram
 
 ## 数据
 
-- 不新建表。装好的插件写 `plugins` 表（含 `@updateURL` / `@downloadURL` 两列，迁移 12）；模型服务写 `agent.toml` 的 `[[services]]`（0600）。
+- 不新建表。装好的插件写 `plugins` 表（含 `@updateURL` / `@downloadURL` 两列，迁移 12；`sources` 列，迁移 13）；模型服务写 `agent.toml` 的 `[[services]]`（0600）。
 - 暂存只在内存：插件的 stage 在 `plugin.Manager.stages`，导入的暂存在 `Server.setupStages`，都在 10 分钟后消失。
 
 ## 设计取舍
@@ -136,7 +136,7 @@ sequenceDiagram
   - 设置 → 音源 →「添加音源」菜单：从文件 / 粘贴文本 / 从链接，以及「装上 Jamendo（CC 音乐）」（已装同版本时不显示，随包更新时「更新 Jamendo」；直接 `{builtin}` 走同一确认框）；前三个选中哪一个就打开同一个控件的那一路（从文件直接弹文件选择器）。单个插件只是「N=1 的一次导入」：不再走旧的 `PluginInstallDialog`（它只剩 AI 安装与外部 agent 请求安装在用）。
   - 还没有音源（`app/src/components/NoSources.vue`，搜索 / 榜单 / 歌单广场的空状态）：按钮「导入音源」**就地展开控件**，不再只是跳到设置页；旁边一个不显眼的链接「或者去设置里管理音源」去 `#/settings#plugin-import`，设置页看到这个 hash 会打开「添加音源」菜单（`PluginSection.vue` 的 `openImportFromHash`）。
 - **确认框**（`app/src/ui/SetupImportDialog.vue`，挂在 `App.vue`，单例请求 `app/src/ui/setupImport.ts:askSetupImport`，模式同 `app/src/ui/pluginInstall.ts`）：标题「导入 N 个音源、M 个模型」，为 0 的部分不写。
-  - 音源每行：勾选框、名称、版本、新装 / 升级 a → b / 降级 / 重新安装、功能、要访问的网站（升级时新增的标「新增」）、**需要填写的设置项**；「更多」展开作者、说明、来源（本机文件 / 链接 / 清单第几项）、将访问的网站与校验码。
+  - 音源每行：勾选框、名称、版本、新装 / 升级 a → b / 降级 / 重新安装、功能、要访问的网站（升级时新增的标「新增」）、**需要填写的设置项**；带多个音源时另起一段逐个音源列出名字、id、能力、网站（新增的标「新增」）与设置项，并列出升级新增 / 移除的音源、会接管的已装单音源插件；「更多」展开作者、说明、来源（本机文件 / 链接 / 清单第几项）、将访问的网站与校验码。
   - 模型服务每行：勾选框、名称（主机）、模型名、「带 Key / 不带 Key」（本机服务写「不需要 Key」）、「将更新已有服务」、单选「设为当前使用」、可选的「测试」，以及「更多」里的接口地址与上下文。**输入里没有模型名时（`needsModel`）**：一个输入框（`datalist`，选中或手填都行）加「从服务取模型名」（`POST /api/agent/models`，用这次导入的 Key 问服务）；取到就按服务给的名单给候选，取不到（服务不列、连不上、超时）就说原因并让人手填。**没填名字不能勾、也不计入按钮的数字**；填上名字自动勾上，清空又取消。
   - 默认勾选：除了**降级**和**没有模型名**的模型服务，全部勾上；按钮「导入所选（N）」，一项都没勾时不能点。
   - 没认出的项折叠列出原因；保留第三方代码警示；手机上（`base.css` 的 `.dialog`）是底部面板，列表滚动、按钮常驻底部。
