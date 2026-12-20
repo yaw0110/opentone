@@ -398,7 +398,8 @@
     if (kind === "play" || kind === "queue" || kind === "save_playlist" || kind === "add_to_playlist") return p.write !== false;
     return false;
   }
-  // A row's click plays that one song: the same `play` tool as 播放全部, one song_ref, same switch.
+  // A row's click is 播放全部 starting at that row: the whole card's refs into the queue, the same
+  // `play` tool as 播放全部 and the same switch — like clicking a song in the app's own lists.
   function rowPlayable() {
     return data && data.row_play !== false && allowed("play");
   }
@@ -444,7 +445,10 @@
       if (got === 0 && skipped > 0) return prefix + "《" + pname + "》里已经有这些歌了";
       return prefix + "加入歌单《" + pname + "》（新增 " + got + " 首" + (skipped ? "，" + skipped + " 首本来就在" : "") + "）";
     }
-    if (a.kind === "play") return n === 1 && a.single ? prefix + "播放《" + a.single + "》" : prefix + "播放全部（" + n + " 首）";
+    if (a.kind === "play") {
+      if (a.row) return prefix + "播放《" + a.single + "》（整张清单 " + n + " 首进入队列，从第 " + (a.start + 1) + " 首开始）";
+      return prefix + "播放全部（" + n + " 首）";
+    }
     if (a.kind === "queue") return prefix + "加入播放队列（" + n + " 首）";
     if (a.kind === "download") {
       var bad = 0;
@@ -460,6 +464,7 @@
   function receiptData(a, sc, n) {
     var out = { action: a.kind, count: n };
     if (a.single) out.song = a.single;
+    if (a.kind === "play" && a.row) out.start = a.start;
     if (a.kind === "save_playlist") {
       if (sc.id) out.playlistId = sc.id;
       out.name = sc.name || a.name || "";
@@ -498,13 +503,14 @@
     return { playlist_id: "" };
   }
 
-  // runAction(a, songs, opts): plays/saves/queues/downloads these songs. opts.single names the one
-  // song a row click plays; opts.row marks a click on a list row (busy state on that row).
+  // runAction(a, songs, opts): plays/saves/queues/downloads these songs. opts.single names the row
+  // a click started from, opts.start is its index in the card's refs (the whole list is queued),
+  // opts.row is that row's song_ref (busy state stays on that row).
   function runAction(a, songs, opts) {
     if (!data || !songs || !songs.length) return;
     opts = opts || {};
-    var play = { kind: a.kind, name: a.name, playlistId: a.playlistId, single: opts.single || "" };
-    var key = opts.row ? "row:" + refOf(songs[0]) : actionKey(play);
+    var play = { kind: a.kind, name: a.name, playlistId: a.playlistId, single: opts.single || "", row: opts.row || "", start: opts.start || 0 };
+    var key = opts.row ? "row:" + opts.row : actionKey(play);
     if (busy[key] || done[key]) return;
     if (a.kind === "play") {
       if (!allowed("play")) return;
@@ -513,7 +519,10 @@
     if (!refs.length) return;
     var call;
     var playlistName = a.name || data.title || "推荐歌曲";
-    if (a.kind === "play") call = { name: "play", args: { song_refs: refs, mode: "now" } };
+    if (a.kind === "play") {
+      call = { name: "play", args: { song_refs: refs, mode: "now" } };
+      if (opts.start) call.args.start = opts.start;
+    }
     else if (a.kind === "queue") call = { name: "play", args: { song_refs: refs, mode: "append" } };
     else if (a.kind === "save_playlist") call = { name: "create_playlist", args: { name: playlistName, song_refs: refs } };
     else if (a.kind === "add_to_playlist") call = { name: "add_to_playlist", args: mergeArgs(addArgs(a), { song_refs: refs }) };
@@ -680,12 +689,14 @@
     }
 
     // the list: title, artist, duration, source — plain text, no remote images. Each row is a
-    // button: a click plays that one song (play, mode now, its own song_ref), and the play icon
-    // takes the number's place on hover or keyboard focus so the card says so.
+    // button: a click queues the whole card from that row (play, mode now, every song_ref, start =
+    // the row's index in them), and the play icon takes the number's place on hover or keyboard
+    // focus so the card says so.
     var list = el("ul", "list");
-    list.setAttribute("aria-label", "歌曲，点一行播放这一首");
+    list.setAttribute("aria-label", "歌曲，点一行从这一首开始播放整张清单");
     var shown = expanded ? songs : songs.slice(0, SHOWN);
     var canPlay = rowPlayable();
+    var refs = refsOf(songs);
     for (var k = 0; k < shown.length; k++) {
       var s = shown[k];
       if (!s || typeof s !== "object") continue;
@@ -708,15 +719,17 @@
       if (dur) side.appendChild(el("span", "dur", dur));
       rowBtn.appendChild(side);
       if (canPlay && ref) {
-        rowBtn.setAttribute("aria-label", "播放 " + name);
+        rowBtn.setAttribute("aria-label", "从「" + name + "」开始播放整张清单");
         if (isBusy) {
           rowBtn.setAttribute("aria-busy", "true");
           rowBtn.disabled = true;
         }
-        // A click is the user's gesture: only then does the card call tools/call.
-        rowBtn.addEventListener("click", function (song) {
-          return function () { runAction({ kind: "play" }, [song], { single: song.name || "", row: true }); };
-        }(s));
+        // A click is the user's gesture: only then does the card call tools/call. The whole card
+        // goes into the queue; start is the row's index among the songs that have a song_ref
+        // (rows without one are skipped, so the row number is not the index).
+        rowBtn.addEventListener("click", function (song, at) {
+          return function () { runAction({ kind: "play" }, songs, { single: song.name || "", row: refOf(song), start: at }); };
+        }(s, refs.indexOf(ref)));
       } else {
         // Playing is not allowed: the row stays readable but is not a button.
         rowBtn.disabled = true;

@@ -461,7 +461,7 @@ content-type: application/json; charset=utf-8
       }
     },
     {
-      "description": "播放歌曲。mode：now 替换队列并从第一首开始；next 插到当前之后；append 接到队尾。歌曲必须先搜索拿到 song_ref。当前平台不能播时仍走 OpenTone 的换源和试用提示。",
+      "description": "播放歌曲。mode：now 替换整条队列；next 插到当前之后；append 接到队尾。mode=now 时可带 start（0 起，song_refs 里的下标）指定从第几首开始播：整张清单都会进队列，和用户在应用里点列表里的一首一样。歌曲必须先搜索拿到 song_ref。当前平台不能播时仍走 OpenTone 的换源和试用提示。",
       "name": "play",
       "risk": "write",
       "schema": {
@@ -512,6 +512,10 @@ content-type: application/json; charset=utf-8
               "type": "string"
             },
             "type": "array"
+          },
+          "start": {
+            "description": "从第几首开始播（0 起，song_refs 的下标）。只在 mode=now 时可用，省略即 0",
+            "type": "integer"
           }
         },
         "required": [

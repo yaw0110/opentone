@@ -608,6 +608,17 @@ describe("player queue groups (Q1)", () => {
     expect(groupsOf(p)).toEqual(["toplist:qq:1=xmny"]);
   });
 
+  it("now queues the whole list and starts at the given row", async () => {
+    const p = usePlayerStore();
+    await p.queueSongs([song("a", "ok"), song("b", "ok"), song("c", "ok")], "now", night);
+    expect(p.q.currentIndex).toBe(0);
+    await p.queueSongs([song("x", "ok"), song("y", "ok"), song("z", "ok")], "now", chart, 2);
+    expect(p.q.songs.map((s) => s.id)).toEqual(["x", "y", "z"]);
+    await vi.waitFor(() => expect(p.currentSong?.id).toBe("z"));
+    expect(p.q.currentIndex).toBe(2);
+    expect(groupsOf(p)).toEqual(["toplist:qq:1=xyz"]);
+  });
+
   it("jumpTo, playGroup and removeGroup keep the groups", async () => {
     const p = usePlayerStore();
     p.setQueue([song("a", "ok"), song("b", "ok")], 0, false, night);

@@ -928,3 +928,18 @@ Structured content does not match the tool's output schema: #: Instance does not
 **第二轮补修（全局，D-56）**：`obj(true, …)` 原来把**每个**属性都写进 `required`，包括说明里写「省略 / 只在… / 才有」的字段；旧校验器又对这些说明放宽，所以测试能过、严格客户端（WorkBuddy 按 JSON Schema 校验 `structuredContent`）不过——不只 `present_songs`，任何工具只要省略一个可选字段，整个调用就被判失败。现在 `obj()` 统一按属性说明里的可选标记（`省略`、`只在`、`才有`）把键排除出 `required`，不再逐个 schema 重抄；个别实际会缺省但说明没标的（`*_by` / `*_title`、`download_songs` 的 `id` / `name` / `message`、`list_downloads` 的 `error` / `errorCode` / `file`、`list_sessions` 的 `match` / `preview`、`read_session` 消息里除 `seq` / `role` 之外的字段、`search_songs` 分组缺歌手 / 专辑 / 时长、`find_songs` 工具调用的 `args`）在 schema 里补上可选标记或显式给 `required`。测试改为严格 JSON Schema 语义：`required` 缺一个就失败、`additionalProperties: false` 多一个就失败，不再按说明豁免；新增 `TestOutputSchemaRequiredHasNoOptionalKeys` 递归遍历所有 schema（含 UI 合并形状与数组项），断言 `required` 里没有带可选标记的键；`TestOutputSchemaOptionalResults` 在非 UI 与 UI 两种会话下覆盖 play 的 `now` / `next` / `append`、download_songs 的正常入队 / 重复 ref / 待映射、add_to_playlist、create_playlist、search_songs 缺专辑、present_songs 有 / 无 actions、list_sessions 带 / 不带 query、read_session 等「字段有时缺省」的返回。
 
 **留痕** `sidecar/internal/api/mcp.go:toolCardSuccess`、`sidecar/internal/api/mcp_output.go:uiOutputSchema`、`sidecar/internal/api/mcp_output.go:cardOutputProps`、`sidecar/internal/api/mcp_output.go:optionalMarks`、`sidecar/internal/api/mcp_output.go:requiredKeys`、`sidecar/internal/api/mcp_tools.go:mcpToolList`、`sidecar/internal/api/tool_show.go:cardActionsData`、`sidecar/internal/api/tool_present.go:presentCard`；测试 `TestUIOutputSchemasMatchResults`、`TestOutputSchemasMatchResults`、`TestOutputSchemaRequiredHasNoOptionalKeys`、`TestOutputSchemaOptionalResults`；`docs/wiki/agent/mcp-cli.md`「MCP Apps」「outputSchema」。
+
+## D-57 WorkBuddy 卡片里点一行只播那一首，应用里点列表里一首是整单入队从这一首开始
+
+**现象** 用户在 WorkBuddy 的对话里让外部 agent 调 `present_songs`，卡片画出歌单后点其中一行：OpenTone 的播放队列被替换成**只有这一首**，播完就停。应用里（`app/src/ui/SongList.vue` 的 `play(index)`、应用内 agent 的清单卡与窗口里的呈现卡）点任一列表的一首都是整张列表进队列、从点的那首开始播、播完接着播下一首，用户认为卡片应与应用一致。
+
+**复现** `sidecar/internal/api/mcp_apps_test.go`「TestMCPAppsRowPlayQueuesWholeCard」：修复前卡片行点击发 `play` 只带一个 `song_ref`，窗口收到的 `player.play` 载荷 `songs` 只有一首、没有 `start`；用例改成断言整张卡片的 refs 与 `start`。`app/src/stores/player.test.ts`「now queues the whole list and starts at the given row」、`app/src/stores/agent.test.ts`「starts at the row a card asked for, and treats a bad index as the first song」同理。
+
+**方案**
+1. 卡片行点击改发整张卡片的 `song_refs` + `mode: now`，`play` 工具加可选 `start`（0 起，`song_refs` 的下标），窗口 `queueSongs` 用它调 `createQueue(list, start, …)`；与应用里点列表里一首完全同一条路径。
+2. 卡片行点击只把「点的那首 + 它后面的歌」发出去。队列里没有前面的歌，播完还是停，与应用不一致。
+3. 卡片在 iframe 里自己维护队列再逐首调 `play`。卡片拿不到播放状态，也让「一个动作一次工具调用」的权限与记名模型变复杂。
+
+**采用** 方案 1。`start` 只在 `mode = now` 时有意义：小数、字符串、负数、越界、`next`/`append` 带非 0 的 `start` 都是 `invalid_args`（`0` 视同省略，不下发）；窗口再做一次范围保护，非法就当 0，不让卡片的一个坏下标把播放整个拒掉。`now_playing`、`echo`/toast 仍是实际在播的那首。
+
+**留痕** `sidecar/internal/api/mcp_agent.go:Server.toolPlay`、`sidecar/internal/api/mcp_agent.go:argStart`、`sidecar/internal/api/mcp_apps_songs.html`（`runAction` / `receiptFor` / `receiptData` / 行点击）、`app/src/stores/player.ts:queueSongs`、`app/src/stores/agent.ts:startIndex`；测试 `TestPlayStart`、`TestMCPAppsCardRowStartsWholeList`、`TestMCPAppsRowPlayQueuesWholeCard`；`docs/wiki/agent/mcp-cli.md`「MCP Apps」、`docs/wiki/agent/tools.md`、`docs/TOOLS.md`。
