@@ -87,6 +87,9 @@ type Plugin struct {
 	// PluginID is the plugin file this source belongs to: the unit that is installed, upgraded and
 	// uninstalled. For an @api 1 plugin it is the same as ID.
 	PluginID string
+	// Origin is where the plugin came from (file, url, text, feed, builtin); the plugin manager
+	// fills it in when the plugin is registered, so provider.Info can order builtin sources last.
+	Origin   string
 	SHA256   string
 	Size     int
 	Exports  map[string]bool

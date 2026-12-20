@@ -1,9 +1,10 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
-import type { HubConfig } from "../api";
+import type { HubConfig, PlatformInfo } from "../api";
 
 const getConfig = vi.fn<() => Promise<HubConfig>>();
 const putConfig = vi.fn(async (c: Partial<HubConfig>) => c as HubConfig);
+const listPlatforms = vi.fn<() => Promise<PlatformInfo[]>>(async () => []);
 
 vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} });
 vi.stubGlobal("document", { documentElement: { dataset: {} } });
@@ -11,7 +12,7 @@ vi.mock("../api", async (orig) => ({
   ...(await orig<typeof import("../api")>()),
   getConfig: () => getConfig(),
   putConfig: (c: Partial<HubConfig>) => putConfig(c),
-  platforms: async () => [],
+  platforms: () => listPlatforms(),
 }));
 
 const { useSettingsStore, THEMES } = await import("./settings");
@@ -114,4 +115,39 @@ describe("themes (Fastctx's looks everywhere)", () => {
     expect(validChoice("auto")).toBe("auto");
   });
 
+});
+
+describe("platform list order", () => {
+  const caps = { search: true, toplist: true, lyrics: true, url: true, download: true };
+
+  beforeEach(() => {
+    getConfig.mockReset();
+    listPlatforms.mockReset();
+    setActivePinia(createPinia());
+  });
+
+  it("keeps the /api/platforms order for ids no saved order names", async () => {
+    listPlatforms.mockResolvedValueOnce([
+      { id: "local", name: "本地音乐", caps: { ...caps, search: false }, defaultEnabled: true },
+      { id: "alpha", name: "甲", caps, defaultEnabled: true, plugin: true, origin: "file" },
+      { id: "jamendo-cc", name: "Jamendo", caps, defaultEnabled: true, plugin: true, origin: "builtin" },
+    ]);
+    getConfig.mockResolvedValueOnce({ downloadDir: "" });
+    const s = useSettingsStore();
+    await s.init();
+    expect(s.platformOrder).toEqual(["local", "alpha", "jamendo-cc"]);
+    expect(s.enabledByPriority()).toEqual(["local", "alpha", "jamendo-cc"]);
+  });
+
+  it("puts a saved order first, then the rest in /api/platforms order", async () => {
+    listPlatforms.mockResolvedValueOnce([
+      { id: "local", name: "本地音乐", caps, defaultEnabled: true },
+      { id: "alpha", name: "甲", caps, defaultEnabled: true, plugin: true, origin: "file" },
+      { id: "jamendo-cc", name: "Jamendo", caps, defaultEnabled: true, plugin: true, origin: "builtin" },
+    ]);
+    getConfig.mockResolvedValueOnce({ downloadDir: "", platformOrder: ["jamendo-cc"] });
+    const s = useSettingsStore();
+    await s.init();
+    expect(s.platformOrder).toEqual(["jamendo-cc", "local", "alpha"]);
+  });
 });

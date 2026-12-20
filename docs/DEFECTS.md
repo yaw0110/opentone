@@ -943,3 +943,18 @@ Structured content does not match the tool's output schema: #: Instance does not
 **采用** 方案 1。`start` 只在 `mode = now` 时有意义：小数、字符串、负数、越界、`next`/`append` 带非 0 的 `start` 都是 `invalid_args`（`0` 视同省略，不下发）；窗口再做一次范围保护，非法就当 0，不让卡片的一个坏下标把播放整个拒掉。`now_playing`、`echo`/toast 仍是实际在播的那首。
 
 **留痕** `sidecar/internal/api/mcp_agent.go:Server.toolPlay`、`sidecar/internal/api/mcp_agent.go:argStart`、`sidecar/internal/api/mcp_apps_songs.html`（`runAction` / `receiptFor` / `receiptData` / 行点击）、`app/src/stores/player.ts:queueSongs`、`app/src/stores/agent.ts:startIndex`；测试 `TestPlayStart`、`TestMCPAppsCardRowStartsWholeList`、`TestMCPAppsRowPlayQueuesWholeCard`；`docs/wiki/agent/mcp-cli.md`「MCP Apps」、`docs/wiki/agent/tools.md`、`docs/TOOLS.md`。
+
+## D-58 全新安装后，随包的 Jamendo 排在用户自己的音源前面
+
+**现象** 全新安装（库为空）首启自动装上随包的 Jamendo（`origin` = `builtin`，`sidecar/internal/api/seed.go`）；它最早注册，所以设置 → 音源里一直排第一。用户随后导入自己的音源插件 / 清单，或订阅音源，它们全排在 Jamendo 后面。期望的默认顺序是：本地音乐（若有）→ 用户导入 / 订阅的音源（按包、清单、订阅里的书写顺序）→ 随包 Jamendo 最后；用户手动拖过顺序之后以保存的顺序为准。
+
+**复现** `sidecar/internal/api/source_order_test.go:TestDefaultSourceOrder`（修复前 `platformOrder()` 与 `/api/platforms` 都是 `alpha, beta, jamendo-cc`，Jamendo 不在最后，有本地音乐时它也不在最前）；`sidecar/internal/provider/order_test.go:TestInfosDefaultOrder`（注册表按注册顺序返回，Jamendo 第一）；`sidecar/internal/api/setup_apply_test.go:TestSetupZipInstallsManifestOrder`（压缩包里的清单书写顺序丢失，按文件名字母序）。
+
+**方案**
+1. 改注册时机：首启装 Jamendo 放到最后，或在用户装自己的音源时重新注册 Jamendo。订阅在 goroutine 里异步注册，时机本来就不可控，只能治标。
+2. 只在设置页前端排序：搜索排序（`PlatformScore`）与换源仍读后端的 `platformOrder`，两边两套规则，agent 与 MCP 看到的顺序也不对。
+3. 定义一份统一的「默认顺序」，只作用于没在已保存 `platformOrder` 里的 id：① 本地音乐；② 其它音源（用户插件、订阅），保持注册顺序；③ `origin = builtin` 的随包插件，保持注册顺序。后端按它排 `/api/platforms` 与 `platformOrder()` 的追加段，前端 `applyPlatformPrefs` 本来就照 `/api/platforms` 顺序追加，不用改判断。
+
+**采用** 方案 3。`provider.Registry.Infos` 排序（`provider.defaultTier`），`Info` 多一个 `origin`（随包插件为 `builtin`），由插件管理器在注册时把插件行的 `origin` 交给 provider；已保存的 `platformOrder`、`putLocalFirst`、订阅 / 插件的注册时机、`enableNewPlatform` 都不改。清单导入的书写顺序：前端 `selectedPlugins` 按 inspect 返回顺序组装，后端按请求顺序安装，本来就是清单顺序；压缩包原先按文件名字母序读出插件，现在 `setup.Result.orderNamedManifests` 把清单点名的插件按清单顺序排到前面（未点名的仍按包内文件序）。
+
+**留痕** `sidecar/internal/provider/provider.go:Info`、`provider.Registry.Infos`、`provider.defaultTier`、`provider.OriginBuiltin`；`sidecar/internal/plugin/runtime.go:Plugin`、`plugin.Provider.PluginOrigin`、`plugin.Manager.activateExcept`；`sidecar/internal/setup/setup.go:Result.orderNamedManifests`；测试 `TestInfosDefaultOrder`、`TestDefaultSourceOrder`、`TestSetupZipInstallsManifestOrder`、`app/src/stores/settings.test.ts`「platform list order」；`docs/wiki/platform/providers.md` 规则 1 与「数据」。

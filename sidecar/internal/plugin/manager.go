@@ -64,7 +64,7 @@ const (
 	OriginFile    = "file"
 	OriginURL     = "url"
 	OriginText    = "text"
-	OriginBuiltin = "builtin" // carried in the binary (Builtins), confirmed by the user like any import
+	OriginBuiltin = provider.OriginBuiltin // carried in the binary (Builtins), confirmed by the user like any import
 )
 
 // ManagerOptions wires the manager into the sidecar.
@@ -314,6 +314,7 @@ func (m *Manager) activateExcept(e *entry, pack *Pack, skip map[string]string) {
 			}
 			continue
 		}
+		un.decls.Origin = e.row.Origin
 		un.prov = NewProvider(un.decls)
 		m.o.Registry.Replace(un.prov)
 		m.registerSecrets(un.decls)

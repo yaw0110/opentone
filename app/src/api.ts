@@ -64,6 +64,8 @@ export interface PlatformInfo {
   version?: string;
   /** The installed plugin that provides this source (a plugin holds one or more sources). */
   pluginId?: string;
+  /** Where the plugin came from; `builtin` is the source that ships with the build. */
+  origin?: string;
 }
 
 export interface SearchResult {

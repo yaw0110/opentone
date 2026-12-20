@@ -340,7 +340,40 @@ func (r *Result) readZip(raw []byte, origin, links Options) error {
 	for _, mf := range manifests {
 		r.addManifest(mf, byPath, links)
 	}
+	r.orderNamedManifests(manifests)
 	return nil
+}
+
+// orderNamedManifests puts the plugins a manifest names first, in the order the manifest wrote them:
+// a zip is walked in file-name order, but the manifest's order is the one the user chose, and the
+// install order follows it (the settings list keeps this order for the default priority).
+func (r *Result) orderNamedManifests(manifests []*Manifest) {
+	if len(manifests) == 0 {
+		return
+	}
+	named := map[string]bool{}
+	out := make([]PluginItem, 0, len(r.Plugins))
+	for _, mf := range manifests {
+		for _, it := range mf.Plugins {
+			p := cleanZipPath(it.URL)
+			if named[p] {
+				continue
+			}
+			for _, pi := range r.Plugins {
+				if pi.path == p {
+					named[p] = true
+					out = append(out, pi)
+					break
+				}
+			}
+		}
+	}
+	for _, pi := range r.Plugins {
+		if !named[pi.path] {
+			out = append(out, pi)
+		}
+	}
+	r.Plugins = out
 }
 
 // readEntry reads one entry, never more than limit bytes and never past the budget left: what comes out

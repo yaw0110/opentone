@@ -28,7 +28,7 @@ updated: 2026-12-13
    - `TitleSimilarity`：查询与歌名完全相同 1；歌名包含查询时，查询是歌名里被分隔符隔开的独立片段 0.85，否则 0.45；查询包含歌名按比例 0.5–0.9；其余用 bigram Dice 系数 ×0.7。查询是「歌名+歌手」（任意顺序）算 1；只搜歌手名封顶 0.5。
    - `OriginalScore`：歌名带 live / 伴奏 / KTV / DJ / 翻唱·翻自 / remix / 片段·铃声 / 加速降调 / 教学·乐器演奏 / 8D·环绕 / 合集·串烧等标记**而查询里没有**则为 0（`NotOriginalRecording`，与换源候选打分共用同一份词表，R-33）；官方改编版（「…版」「Acoustic」「ver」）为 0.5；其余 1。时长超过 15 分钟（`maxSongSeconds`）一律按 0。
    - 原唱共识（`originalArtistConsensus`）：同一歌名在多个平台、不同歌手名下出现时，歌手出现的平台数不是最多的那位，原唱倾向乘 0.3（`coverCredit`），防止短片段翻唱压过原唱（D-22、D-29）。
-   - `PlatformScore`：按「全部平台优先级顺序」，第一名 1、线性降到最后 0（`s.platformOrder()`，与设置页 `platformOrder` 同一套规则，未列出的平台排在后面）。
+   - `PlatformScore`：按「全部平台优先级顺序」，第一名 1、线性降到最后 0（`s.platformOrder()`，与设置页 `platformOrder` 同一套规则；未列出的按默认顺序：本地音乐 → 用户音源 → 随包插件）。
    - 并列时依次比较：该平台自己的原顺序、用户的平台顺序（`sidecar/internal/rank/rank.go:rankHits`）。被规则**降权**的歌排在所有未降权的歌之后，两组各自保持相对顺序。
 4. **合并重复**（`sidecar/internal/rank/merge.go:MergeGroups`）：以「去括号并小写去空白的歌名 + 规范化歌手」为键；组内第一个是主条目，**可播的优先**（可播的替换不可播的主条目），组按键第一次出现的顺序排。勾选「合并重复」时前端按 `groups` 组装成一行；不勾选就按 `order` 平铺。
 5. **`rank` 的形状**：`{order: [[平台, 该平台 songs 下标], …], groups: [[order 下标…], …]}`。流式时每一行 `rank` 是「**到目前为止已返回且没报错的平台**」的累计排序；`order` 里不含出错平台。
