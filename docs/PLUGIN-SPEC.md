@@ -249,7 +249,7 @@ ot.http.get(url, opts) / ot.http.post(url, opts)   // 简写
 - `URLResult` 新增可选 `Headers`。播放代理（`api/media.go`）与下载（`download/queue.go`）经 `provider.FetchHeaders(p, ur)` 合并使用。内置平台不受影响。
 - 插件歌曲的抓取（播放、缓存、下载）走带公网地址检查的客户端（`netguard`）。封面代理 `/api/cover` 对所有平台都加公网地址检查（内置平台的封面本来就在公网）。
 - 插件歌曲进入上层后，与内置平台的歌没有区别：`rank` 打分、换源、映射、`song_ref`、软删、`*_by` 全部照旧。
-- `provider.Info` 增加 `plugin`、`version`、`pluginId`（只有插件音源才有，本地音乐的 `/api/platforms` 输出不变）。`provider.Registry` 增加 `Remove(id)`。
+- `provider.Info` 增加 `plugin`、`version`、`pluginId`、`origin`（只有插件音源才有，本地音乐的 `/api/platforms` 输出不变；`origin` 是安装来源，随包插件为 `builtin`）。`provider.Registry` 增加 `Remove(id)`，`Infos` 按默认优先级返回（本地音乐 → 用户音源 → 随包插件）。
 - 新包 `sidecar/internal/plugin`：
   - `ParseHeader` / `ParseFile`：插件头、音源段与静态检查；
   - `LoadPack`：把整份文件编译成若干可运行单元（每个音源一个 `Plugin`：自己的 VM 池、导出声明、沙箱）；

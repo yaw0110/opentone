@@ -171,7 +171,7 @@ sequenceDiagram
 - **还没有音源**（`app/src/components/NoSources.vue`）：搜索、榜单、歌单广场在没有任何平台时显示，按钮「导入音源」就地展开导入控件。
 - **安装确认框**（`app/src/ui/PluginInstallDialog.vue`，挂在 `App.vue`，单例请求 `app/src/ui/pluginInstall.ts:askPluginInstall`）：**只剩 AI 安装与外部 agent 请求安装**在用（窗口命令 `plugin.install`，有倒计时）。手动装插件与 Jamendo 走导入确认框（`app/src/ui/SetupImportDialog.vue`，见 [setup-import.md](setup-import.md)）。标题按 `kind` 写「安装音源 / 升级 a → b / 降级 / 重新安装」，内容是版本、作者、主页、说明、来源（本机文件 / 链接 / 随 OpenTone 附带 / AI 提交的代码）、**逐个音源列出**名字、id、将访问的网站（升级时新增的标「新增」；没有 `@hosts` 写「不联网」）、能力与需要填写的设置项，以及升级新增 / 移除的音源、会接管的已装单音源插件、校验码前 12 位与第三方警示（文案由 `app/src/utils/pluginView.ts:previewSourceLines` / `changeLines` 生成，导入确认框共用）。AI 安装多一行「助手 / 外部 agent 请求安装」和 60 秒倒计时（窗口命令 `plugin.install`，`app/src/stores/agent.ts:confirmPluginInstall`）。手机上是底部面板。
 - **设置框**（`app/src/components/settings/PluginSettingsDialog.vue`）：按声明渲染 text / password / select / switch；`password` 已填时只显示「已填写」与「更换 / 清空」，不回显。
-- **平台列表**里插件音源带「插件 版本」标记（`/api/platforms` 的 `plugin`、`version`、`pluginId`）。
+- **平台列表**里插件音源带「插件 版本」标记（`/api/platforms` 的 `plugin`、`version`、`pluginId`；`origin` 说明插件从哪来，随包的为 `builtin`，默认排在用户音源之后，见 [providers.md](providers.md) 规则 1）。
 - **自动刷新**：sidecar 的 `plugins` 事件（`app/src/utils/agentChannel.ts:connectAgent` 的第二个参数）让窗口重读插件列表、`/api/platforms` 与平台开关（`app/src/stores/plugins.ts` 的 `refresh` → 设置 store 的 `init`）；手动操作后也走同一个 `refresh`。
 - 文案集中在 `app/src/utils/pluginView.ts`（能力名、标题、来源、谁请求）；`builtin` 的来源写「随 OpenTone 附带」。
 - **Jamendo 随包版本**：设置菜单与首次启动引导里的「装上 Jamendo」都用 `plugins.builtin` 与已装版本比较（`versionOlder`）；已装同版本不显示，随包版本更新时显示「更新 Jamendo」。`clientId` 设置项带默认值 `38d7ab83`（用户可换成自己的；清空回到默认），429 / 鉴权失败由插件报 `rate_limited`，提示换自己的 client_id 与 `developer.jamendo.com`。Client Secret 不随包、不写进任何文件。

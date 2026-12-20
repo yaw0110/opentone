@@ -28,7 +28,7 @@ updated: 2026-12-15
 
 ## 规则
 
-1. **音源清单只有一份**：注册表 `sidecar/internal/provider/provider.go:Registry`（显示顺序即注册顺序；插件装好时 `Registry.Replace`，停用或卸载时 `Registry.Remove`）。前端通过 `GET /api/platforms` 读取（`id`、`name`、`caps`、`defaultEnabled`、插件的 `plugin` / `version`），不得硬编码平台 id；给 agent 或前端“列平台”一律调 `Registry.Infos`。
+1. **音源清单只有一份**：注册表 `sidecar/internal/provider/provider.go:Registry`（插件装好时 `Registry.Replace`，停用或卸载时 `Registry.Remove`）。`Registry.Infos` 按**默认优先级**列出：内置的本地音乐 `local` 第一，然后用户导入 / 订阅的音源（按注册顺序，也就是插件、清单、订阅里的书写顺序），最后是随包附带的插件音源（`origin` 为 `builtin`，目前只有 Jamendo）；没在 `platformOrder` 里的 id 就按这个顺序（规则 2）。前端通过 `GET /api/platforms` 读取（`id`、`name`、`caps`、`defaultEnabled`、插件的 `plugin` / `version` / `origin`），不得硬编码平台 id；给 agent 或前端“列平台”一律调 `Registry.Infos`。
 2. **默认启用**：每个音源的 `defaultEnabled` 都是 true（插件装好即启用）。启用与顺序存 `config.toml` 的 `platforms` / `platformOrder`；`platforms` 为空表示全部启用。新装的插件追加进 `platforms`（`sidecar/internal/api/plugins.go:Server.enableNewPlatform`）。
 3. **能力 `Caps`**（`sidecar/internal/provider/provider.go:Caps`）决定哪些接口有答案：`search`、`toplist`、`lyrics`、`url`、`download`、`playlist`、`playlistSearch`、`playlistCategory`、`album`；插件的能力由它导出了哪些函数决定。榜单 / 歌单 / 专辑接口对没有该能力的音源**返回空列表而不是报错**（`sidecar/internal/api/catalog.go:catalog`）。
 4. **歌曲的形状**是我们自己的 `sidecar/internal/model/model.go:Song`（还有 `TopList`、`PlaylistCategory`）。**它的 JSON 键是存储格式**：整首歌以 JSON 存在歌单、播放记录、映射、候选、`song_refs`、下载任务里，键名一个都不能改（`album_id`、`is_vip` 等沿用 P3 之前的写法，旧数据照常读）。
@@ -81,7 +81,7 @@ flowchart TD
 
 ## 数据
 
-音源设置在 `config.toml`：`platforms`（启用的 id 列表，空 = 全部）、`platformOrder`（优先级，越靠前越优先，没列出的按注册表顺序排在后面）。音源 id（音源头上的 `@id`；单音源 `@api 1` 插件就是插件的 `@id`）会写进歌曲键 `source:id`、映射、歌单、黑名单——**id 一经发布不得改名**。装上与旧数据同 id 的插件，旧歌单里的歌就接上了；没装的音源，它的歌仍在歌单里，播放时按换源规则找别的版本。
+音源设置在 `config.toml`：`platforms`（启用的 id 列表，空 = 全部）、`platformOrder`（优先级，越靠前越优先）。`platformOrder` 里没列出的 id 按默认顺序排在后面：本地音乐 → 用户导入 / 订阅的音源（书写顺序）→ 随包插件音源（Jamendo）。用户拖动或开关后写回完整顺序，此后一切以保存的 `platformOrder` 为准。音源 id（音源头上的 `@id`；单音源 `@api 1` 插件就是插件的 `@id`）会写进歌曲键 `source:id`、映射、歌单、黑名单——**id 一经发布不得改名**。装上与旧数据同 id 的插件，旧歌单里的歌就接上了；没装的音源，它的歌仍在歌单里，播放时按换源规则找别的版本。
 
 ## 设计取舍
 

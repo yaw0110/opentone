@@ -285,3 +285,33 @@ module.exports = {
 		t.Fatalf("settingsToFill %v", got)
 	}
 }
+
+// ---- default source order: a zip's manifest written order is the install order ----
+
+// The zip is read in file-name order, but a manifest names the plugins in the order the user wrote
+// them: inspect lists them that way and apply installs them in that order, so the platform list does.
+func TestSetupZipInstallsManifestOrder(t *testing.T) {
+	e := newSetupEnv(t)
+	list := `{"desc":"一套","plugins":[{"name":"B","url":"b.js"},{"name":"A","url":"a.js"}]}`
+	z := setupZip(t, map[string]string{"plugins.json": list, "a.js": setupPluginSrc("ord-a"), "b.js": setupPluginSrc("ord-b")})
+	m := e.inspect(t, map[string]any{"data": base64.StdEncoding.EncodeToString(z), "filename": "bundle.zip"})
+	ids := make([]string, 0)
+	for _, p := range listOf(m, "plugins") {
+		ids = append(ids, p.(map[string]any)["id"].(string))
+	}
+	if len(ids) != 2 || ids[0] != "ord-b" || ids[1] != "ord-a" {
+		t.Fatalf("inspect order %v, want the manifest's [ord-b ord-a]", ids)
+	}
+	code, _, raw := e.do(t, "POST", "/api/setup/apply", map[string]any{"stageId": m["stageId"], "plugins": stageIDs(m)})
+	if code != 200 {
+		t.Fatalf("%d %s", code, raw)
+	}
+	order := e.srv.platformOrder()
+	pos := map[string]int{}
+	for i, id := range order {
+		pos[id] = i
+	}
+	if pos["ord-b"] > pos["ord-a"] {
+		t.Fatalf("installed in %v, want ord-b before ord-a", order)
+	}
+}

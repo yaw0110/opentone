@@ -2,10 +2,15 @@ package provider
 
 import (
 	"context"
+	"sort"
 	"sync"
 
 	"github.com/yaw0110/opentone/sidecar/internal/model"
 )
+
+// OriginBuiltin is the origin of a plugin that ships with the build (jamendo-cc). The plugin
+// manager records where a plugin came from; the default priority reads it to put these last.
+const OriginBuiltin = "builtin"
 
 // Caps describes what a platform supports.
 type Caps struct {
@@ -32,6 +37,8 @@ type Info struct {
 	// PluginID is the id of the installed plugin that provides this source (the unit installed,
 	// upgraded and uninstalled); a source id is what songs and playlists refer to.
 	PluginID string `json:"pluginId,omitempty"`
+	// Origin is how a plugin came in (file, url, text, feed, builtin); empty for the local library.
+	Origin string `json:"origin,omitempty"`
 }
 
 // URLResult is a playable URL plus best-effort preview flag. Headers (plugins only) are sent
@@ -50,6 +57,8 @@ type PluginProvider interface {
 	PluginVersion() string
 	// PluginID is the plugin (the file) this source came from.
 	PluginID() string
+	// PluginOrigin is how the plugin came in (OriginBuiltin, file, url, text, feed).
+	PluginOrigin() string
 }
 
 // IsPlugin reports whether p is a 音源插件.
@@ -159,6 +168,10 @@ func (r *Registry) All() []Provider {
 	return out
 }
 
+// Infos lists every provider in default priority order: the local library first, then the plugin
+// sources as registered (the order they were written in), then the plugins that ship with the build
+// (origin builtin) last. A saved config.platformOrder still wins for the ids it names; this is only
+// the order of what it leaves out (sidecar/internal/api/substitute.go:platformOrder).
 func (r *Registry) Infos() []Info {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -171,10 +184,25 @@ func (r *Registry) Infos() []Info {
 		}
 		if pp, ok := p.(PluginProvider); ok {
 			info.Plugin, info.Version, info.PluginID = true, pp.PluginVersion(), pp.PluginID()
+			info.Origin = pp.PluginOrigin()
 		}
 		out = append(out, info)
 	}
+	sort.SliceStable(out, func(i, j int) bool { return defaultTier(out[i]) < defaultTier(out[j]) })
 	return out
+}
+
+// defaultTier is the default priority group: 0 the local library (the only provider that is not a
+// plugin), 2 the plugins that ship with the build, 1 every other source.
+func defaultTier(info Info) int {
+	switch {
+	case info.Plugin && info.Origin == OriginBuiltin:
+		return 2
+	case !info.Plugin:
+		return 0
+	default:
+		return 1
+	}
 }
 
 // Remove drops id from the registry (a 音源插件 that was disabled or uninstalled). Calls already
