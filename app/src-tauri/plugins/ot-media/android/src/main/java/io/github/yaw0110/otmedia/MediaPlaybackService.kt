@@ -42,6 +42,24 @@ class MediaPlaybackService : Service() {
     private var inForeground = false
     private var released = false
 
+    /**
+     * Leaves the foreground once a pause has lasted [PAUSE_KEEP_FOREGROUND_MS]. Until then the
+     * service stays a foreground service while paused (D-59): Android 17 mutes background audio of
+     * an app whose media service was (re)started from the background, so a track change, a short
+     * pause or a transient focus loss must not drop the foreground and start it again. A pause
+     * from a transient focus loss (a call) waits for the focus to come back however long it takes.
+     */
+    private val leaveForeground = object : Runnable {
+        override fun run() {
+            if (!running || released || MediaBridge.snapshot?.playing == true) return
+            if (MediaBridge.pausedByFocus) {
+                main.postDelayed(this, PAUSE_KEEP_FOREGROUND_MS)
+                return
+            }
+            publish(false)
+        }
+    }
+
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
         main.post { onFocus(change) }
     }
@@ -100,6 +118,7 @@ class MediaPlaybackService : Service() {
 
     override fun onDestroy() {
         running = false
+        main.removeCallbacks(leaveForeground)
         releaseSession()
         super.onDestroy()
     }
@@ -166,6 +185,7 @@ class MediaPlaybackService : Service() {
             return
         }
         if (args.playing) {
+            main.removeCallbacks(leaveForeground)
             MediaBridge.pausedByFocus = false
             requestFocus()
             ensureNoisy()
@@ -178,7 +198,11 @@ class MediaPlaybackService : Service() {
             if (!MediaBridge.pausedByFocus) abandonFocus()
             dropNoisy()
             loadArtwork(args.artworkUrl)
-            publish(false)
+            // Still foreground: stay so (paused notification); leave later unless playback resumes.
+            val keep = inForeground
+            publish(keep)
+            main.removeCallbacks(leaveForeground)
+            if (keep) main.postDelayed(leaveForeground, PAUSE_KEEP_FOREGROUND_MS)
         }
     }
 
@@ -372,6 +396,7 @@ class MediaPlaybackService : Service() {
     }
 
     private fun shutdown() {
+        main.removeCallbacks(leaveForeground)
         yielded = false
         handoffUntil = 0
         abandonFocus()
@@ -433,6 +458,7 @@ class MediaPlaybackService : Service() {
         private const val TAG = "OtMedia"
         private const val CHANNEL_ID = "opentone_playback"
         private const val NOTIF_ID = 4104
+        private const val PAUSE_KEEP_FOREGROUND_MS = 10 * 60 * 1000L
         private const val ACTION_APPLY = "io.github.yaw0110.otmedia.APPLY"
         private const val ACTION_STOP = "io.github.yaw0110.otmedia.STOP"
         private const val ACTION_DISMISS = "io.github.yaw0110.otmedia.DISMISS"
