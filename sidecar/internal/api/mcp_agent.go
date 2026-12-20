@@ -6,7 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -300,9 +302,10 @@ func (s *Server) writeTools() []tools.Tool {
 			Schema:      objSchema([]string{"playlist_id"}, map[string]any{"playlist_id": pl}),
 			Call:        s.toolDeletePlaylist},
 		{Risk: tools.RiskWrite, Idempotent: true, Name: "play",
-			Description: "播放歌曲。mode：now 替换队列并从第一首开始；next 插到当前之后；append 接到队尾。歌曲必须先搜索拿到 song_ref。当前平台不能播时仍走 OpenTone 的换源和试用提示。",
+			Description: "播放歌曲。mode：now 替换整条队列；next 插到当前之后；append 接到队尾。mode=now 时可带 start（0 起，song_refs 里的下标）指定从第几首开始播：整张清单都会进队列，和用户在应用里点列表里的一首一样。歌曲必须先搜索拿到 song_ref。当前平台不能播时仍走 OpenTone 的换源和试用提示。",
 			Schema: objSchema([]string{"song_refs", "mode"}, map[string]any{
 				"song_refs": songRefs,
+				"start":     intProp("从第几首开始播（0 起，song_refs 的下标）。只在 mode=now 时可用，省略即 0"),
 				"mode": map[string]any{
 					"type": "string", "enum": []string{"now", "next", "append"},
 					"description": "now、next 或 append",
@@ -552,7 +555,47 @@ func (s *Server) toolPlay(ctx context.Context, args map[string]any) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	return s.dispatchSongs(ctx, "player.play", map[string]any{"mode": mode}, songs)
+	start, given, err := argStart(args)
+	if err != nil {
+		return nil, err
+	}
+	payload := map[string]any{"mode": mode}
+	if given && start != 0 {
+		if mode != "now" {
+			return nil, errArgs("start 只在 mode=now 时可用：next、append 不指定从第几首开始")
+		}
+		if start < 0 {
+			return nil, errArgs("start 不能为负：从 0 开始")
+		}
+		if start >= len(songs) {
+			return nil, errArgs("start 超出范围：song_refs 共 " + strconv.Itoa(len(songs)) + " 首，start 需在 0 到 " + strconv.Itoa(len(songs)-1) + " 之间")
+		}
+		payload["start"] = start
+	}
+	return s.dispatchSongs(ctx, "player.play", payload, songs)
+}
+
+// argStart reads play's optional start: a whole number, 0-based. given is false when it was left
+// out (or null). The schema already refuses fractions and strings; this checks the same thing for
+// callers that reach the tool without validation.
+func argStart(args map[string]any) (start int, given bool, err error) {
+	raw, ok := args["start"]
+	if !ok || raw == nil {
+		return 0, false, nil
+	}
+	var n int
+	switch v := raw.(type) {
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) || v != math.Trunc(v) || math.Abs(v) > 1e9 {
+			return 0, false, errArgs("start 必须是整数（从 0 开始的下标）")
+		}
+		n = int(v)
+	case int:
+		n = v
+	default:
+		return 0, false, errArgs("start 必须是整数（从 0 开始的下标）")
+	}
+	return n, true, nil
 }
 
 func (s *Server) toolPlayback(ctx context.Context, args map[string]any) (any, error) {

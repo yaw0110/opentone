@@ -380,13 +380,18 @@ async function confirmPluginUninstall(args: Record<string, unknown>, source?: st
   return { confirmed: true };
 }
 
+/** start: the row a card click began at. Only mode now uses it; anything out of range is 0. */
+function startIndex(raw: unknown, count: number): number {
+  return typeof raw === "number" && Number.isInteger(raw) && raw >= 0 && raw < count ? raw : 0;
+}
+
 async function play(args: Record<string, unknown>, source?: string, session?: string) {
   const mode = args.mode;
   if (mode !== "now" && mode !== "next" && mode !== "append") throw new Error("mode 只能是 now、next 或 append");
   const songs = songList(args);
   if (!songs.length) throw new Error("请提供歌曲");
   const player = usePlayerStore();
-  await player.queueSongs(songs, mode, agentOrigin(source, session));
+  await player.queueSongs(songs, mode, agentOrigin(source, session), startIndex(args.start, songs.length));
   const queued = player.currentSong;
   const live = player.heard;
   let now: { name: string; artist: string; platform: string; note?: string } | undefined;

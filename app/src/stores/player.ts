@@ -499,14 +499,15 @@ export const usePlayerStore = defineStore("player", () => {
   }
 
   /**
-   * now replaces the queue and plays. next inserts after the current song (in its group).
+   * now replaces the queue and plays, from `start` (an agent/card may name a row). next inserts after
+   * the current song (in its group).
    * append adds to the end of `origin`'s group, or starts that group at the end of the queue; it returns what happened.
    */
-  async function queueSongs(songs: Song[], mode: "now" | "next" | "append", origin?: QueueOrigin): Promise<AppendResult | undefined> {
+  async function queueSongs(songs: Song[], mode: "now" | "next" | "append", origin?: QueueOrigin, start = 0): Promise<AppendResult | undefined> {
     const list = songs.map(plainSong);
     if (mode === "now") {
       failStreak.value = 0;
-      q.value = createQueue(list, 0, q.value.mode, origin);
+      q.value = createQueue(list, start, q.value.mode, origin);
       saveQueue();
       if (list.length) await playCurrent();
       else stopInternal(false);

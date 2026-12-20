@@ -747,8 +747,8 @@ func TestMCPAppsCardHTMLIsSelfContained(t *testing.T) {
 
 // cardScript is the card's inline <script> body: what it does, read as text. The host iframe is not
 // part of this repo, so the card's behaviour is asserted on its script, like the protocol strings
-// above: a row is a real <button> (Tab reaches it, Enter/Space click it), a click plays that one
-// song through `play`, and nothing calls a tool before a click.
+// above: a row is a real <button> (Tab reaches it, Enter/Space click it), a click queues the whole
+// card from that row through `play`, and nothing calls a tool before a click.
 func cardScript(t *testing.T) string {
 	t.Helper()
 	start := strings.Index(songsCardHTML, "<script>")
@@ -759,24 +759,26 @@ func cardScript(t *testing.T) string {
 	return songsCardHTML[start:end]
 }
 
-func TestMCPAppsCardRowsPlayOneSong(t *testing.T) {
+func TestMCPAppsCardRowStartsWholeList(t *testing.T) {
 	js := cardScript(t)
 	// A row is a button element with a click handler and an accessible name — keyboard reachable as
 	// a button (Tab, Enter, Space) without extra keydown code, which is how the card gets it right.
 	for _, want := range []string{
 		`var rowBtn = el("button", "row")`,
 		`rowBtn.type = "button"`,
-		`rowBtn.setAttribute("aria-label", "播放 " + name)`,
+		`rowBtn.setAttribute("aria-label", "从「" + name + "」开始播放整张清单")`,
 		`rowBtn.addEventListener("click"`,
-		`runAction({ kind: "play" }, [song], { single: song.name || "", row: true })`,
+		`runAction({ kind: "play" }, songs, { single: song.name || "", row: refOf(song), start: at })`,
+		`}(s, refs.indexOf(ref)));`,
 	} {
 		if !strings.Contains(js, want) {
 			t.Fatalf("card script lacks %q", want)
 		}
 	}
-	// The click plays exactly that song: one song_ref, mode now, through the play tool.
+	// The click queues the whole card and starts at that row: every song_ref, mode now, start.
 	for _, want := range []string{
 		`call = { name: "play", args: { song_refs: refs, mode: "now" } }`,
+		`if (opts.start) call.args.start = opts.start;`,
 		`var refs = refsOf(songs);`,
 		`whenInit().then(function () {
       return request("tools/call"`,
@@ -901,10 +903,11 @@ func TestCardButtonsMerge(t *testing.T) {
 	}
 }
 
-// A row click plays that one song: the card calls the existing `play` tool with that row's song_ref
-// (mode now), so the write switch, the window dispatch and the mcp:<client> attribution are the
-// same as a click on 播放全部 — and the same as an agent calling play itself.
-func TestMCPAppsRowPlayCallsPlayWithOneSong(t *testing.T) {
+// A row click queues the whole card from that row, like clicking a song in the app's own lists: the
+// card calls the existing `play` tool with every song_ref and start = that row's index (mode now),
+// so the write switch, the window dispatch and the mcp:<client> attribution are the same as a click
+// on 播放全部 — and the same as an agent calling play itself.
+func TestMCPAppsRowPlayQueuesWholeCard(t *testing.T) {
 	srv := toolServer(t, t.TempDir())
 	enableDownloadMCP(t, srv, true)
 	srv.rememberClient("WorkBuddy", "5.12.3")
@@ -927,10 +930,14 @@ func TestMCPAppsRowPlayCallsPlayWithOneSong(t *testing.T) {
 	}
 	sub := srv.agentHub.Subscribe()
 	defer srv.agentHub.Unsubscribe(sub)
-	for i, ref := range refs {
-		cmdCh := collectWindow(srv, sub.C, `{"mode":"now","count":1}`)
-		// What the card sends for a click on row i: play, that one song_ref, mode now.
-		played := mcpToolCall(t, srv, true, "play", map[string]any{"song_refs": []any{ref}, "mode": "now"})
+	for i := range refs {
+		cmdCh := collectWindow(srv, sub.C, `{"mode":"now","count":2}`)
+		// What the card sends for a click on row i: every song_ref on the card, mode now, start i.
+		args := map[string]any{"song_refs": refs, "mode": "now"}
+		if i > 0 {
+			args["start"] = i
+		}
+		played := mcpToolCall(t, srv, true, "play", args)
 		if played["isError"] == true {
 			t.Fatalf("row %d play = %v", i, played)
 		}
@@ -944,11 +951,18 @@ func TestMCPAppsRowPlayCallsPlayWithOneSong(t *testing.T) {
 			t.Fatalf("row %d command op=%q by=%q err=%v", i, cmd.Op, cmd.By, err)
 		}
 		songs, _ := cmd.Args["songs"].([]any)
-		if len(songs) != 1 {
-			t.Fatalf("row %d played %d songs, want just that one", i, len(songs))
+		if len(songs) != 2 {
+			t.Fatalf("row %d queued %d songs, want the whole card", i, len(songs))
 		}
-		if id, _ := songs[0].(map[string]any)["id"].(string); (i == 0 && id != "q1") || (i == 1 && id != "q2") {
-			t.Fatalf("row %d played %q", i, id)
+		if id, _ := songs[0].(map[string]any)["id"].(string); id != "q1" {
+			t.Fatalf("row %d queued %q first, want q1", i, id)
+		}
+		start, sent := cmd.Args["start"]
+		if i == 0 && sent {
+			t.Fatalf("row 0 sent start %v; 0 is the default and stays out of the payload", start)
+		}
+		if i > 0 && start != float64(i) {
+			t.Fatalf("row %d sent start %v, want %d", i, start, i)
 		}
 	}
 }
@@ -1019,5 +1033,84 @@ func TestMCPAppsCardReceiptDoesNotPromise(t *testing.T) {
 	winMsg, _ := win["structuredContent"].(map[string]any)["message"].(string)
 	if !strings.HasPrefix(winMsg, "已在 OpenTone 窗口向用户展示「夜跑」1 首") || strings.Contains(winMsg, "重连") {
 		t.Fatalf("window receipt %q", winMsg)
+	}
+}
+
+// play's optional start: the 0-based index into song_refs to begin at after the whole list replaces
+// the queue (mode now) — what a card row click sends. Omitted or 0 keeps the old payload; anything
+// that cannot be a position in this list is invalid_args, not a quiet first song.
+func TestPlayStart(t *testing.T) {
+	srv := toolServer(t, t.TempDir())
+	enableDownloadMCP(t, srv, true)
+	refs := []any{seedRef(srv, "q1", true), seedRef(srv, "q2", true), seedRef(srv, "q3", true)}
+	sub := srv.agentHub.Subscribe()
+	defer srv.agentHub.Unsubscribe(sub)
+
+	sent := func(t *testing.T, args map[string]any) map[string]any {
+		t.Helper()
+		cmdCh := collectWindow(srv, sub.C, `{"mode":"now","count":3}`)
+		res := mcpToolCall(t, srv, true, "play", args)
+		if res["isError"] == true {
+			t.Fatalf("play %v = %v", args, res)
+		}
+		var cmd struct {
+			Args map[string]any
+		}
+		if err := json.Unmarshal(<-cmdCh, &cmd); err != nil {
+			t.Fatal(err)
+		}
+		return cmd.Args
+	}
+
+	// Omitted and 0 are the same thing: no start in the window payload (old cards unchanged).
+	for _, args := range []map[string]any{
+		{"song_refs": refs, "mode": "now"},
+		{"song_refs": refs, "mode": "now", "start": 0},
+	} {
+		payload := sent(t, args)
+		if start, ok := payload["start"]; ok {
+			t.Fatalf("%v: start %v in the payload though it was omitted or 0", args, start)
+		}
+	}
+	// A real index rides along with the whole list.
+	payload := sent(t, map[string]any{"song_refs": refs, "mode": "now", "start": 2})
+	if start := payload["start"]; start != float64(2) {
+		t.Fatalf("start = %v, want 2", start)
+	}
+	if songs, _ := payload["songs"].([]any); len(songs) != 3 {
+		t.Fatalf("payload carries %d songs, want the whole list", len(songs))
+	}
+
+	bad := []struct {
+		label string
+		args  map[string]any
+		want  string
+	}{
+		{"past the end", map[string]any{"song_refs": refs, "mode": "now", "start": 3}, "start 超出范围"},
+		{"negative", map[string]any{"song_refs": refs, "mode": "now", "start": -1}, "start 不能为负"},
+		{"fraction", map[string]any{"song_refs": refs, "mode": "now", "start": 1.5}, "start 必须是整数"},
+		{"string", map[string]any{"song_refs": refs, "mode": "now", "start": "1"}, "start 必须是整数"},
+		{"append with a start", map[string]any{"song_refs": refs, "mode": "append", "start": 1}, "start 只在 mode=now 时可用"},
+	}
+	for _, tc := range bad {
+		t.Run(tc.label, func(t *testing.T) {
+			res := mcpToolCall(t, srv, true, "play", tc.args)
+			if res["isError"] != true || !strings.HasPrefix(resultText(t, res), tc.want) {
+				t.Fatalf("%s = %v", tc.label, res)
+			}
+		})
+	}
+
+	// The same check for callers that reach the tool without the schema in front of them.
+	for _, raw := range []any{"1", 1.5, true} {
+		if _, _, err := argStart(map[string]any{"start": raw}); err == nil {
+			t.Fatalf("argStart(%v) accepted a non-integer", raw)
+		}
+	}
+	if n, given, err := argStart(map[string]any{"start": 2}); err != nil || !given || n != 2 {
+		t.Fatalf("argStart(2) = %d %v %v", n, given, err)
+	}
+	if n, given, err := argStart(nil); err != nil || given || n != 0 {
+		t.Fatalf("argStart(nil) = %d %v %v", n, given, err)
 	}
 }

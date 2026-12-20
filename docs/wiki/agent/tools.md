@@ -28,6 +28,7 @@ code:
   - app/src/components/agent/SongsCard.vue
 related: [agent/architecture.md, agent/turn-lifecycle.md, agent/context-cache.md, agent/records-traceability.md, agent/mcp-cli.md, agent/ui-integration.md, platform/api-conventions.md, platform/data-store.md, business/library.md]
 updated: 2026-12-17（B2 幂等键与同 key 冲突检测，D-50）
+updated: 2026-12-20（D-57：`play` 多一个可选 `start`，mode=now 时整单入队后从这一首开始；`player.play` 的窗口载荷随之带 `start`）
 ---
 
 # 工具层
@@ -127,7 +128,7 @@ sequenceDiagram
   end
 ```
 
-- 命令 `op`：`playlist.create / add / remove / reorder / rename / delete`、`player.play / control / state`、`songs.present`（外部来源的清单卡）、`download.confirm`、`plugin.install`（安装确认框，`args.preview` 是检查结果）、`plugin.uninstall`。`args` 里歌曲是整首歌（不是 ref），窗口不需要再查。
+- 命令 `op`：`playlist.create / add / remove / reorder / rename / delete`、`player.play / control / state`、`songs.present`（外部来源的清单卡）、`download.confirm`、`plugin.install`（安装确认框，`args.preview` 是检查结果）、`plugin.uninstall`。`args` 里歌曲是整首歌（不是 ref），窗口不需要再查。`player.play` 的 `args` 还有 `mode`，`mode = now` 且用户/卡片指定了从第几首开始时再带 `start`（0 起的下标，省略或 0 时不下发）。
 - 命令带来源：`source`（app / mcp / cli）；只有 app 来源带 `session`（会话 id），窗口用它给播放队列分组、给歌单行记 `created_by`；mcp / cli 带 `by`（`mcp:<客户端>` / `cli`）。窗口把它们放进 `X-OpenTone-Session` / `X-OpenTone-Actor` 请求头（`sidecar/internal/api/actor.go`）。`songs.present` 永远不带 `session`。
 - 超时：默认 **10 秒**；`playlist.delete`、`download.confirm`、`plugin.install`、`plugin.uninstall` 等用户在窗口里确认，**70 秒**（窗口的确认条 60 秒，不操作视为拒绝）。
 - **回执三态**（D-39）：
@@ -152,7 +153,7 @@ sequenceDiagram
 
 - **不碰会话**：`present_songs` 不发 `session`，前端 `songs.present` 只写 present store，`SongsCard` 在呈现模式下不读 `chat.notes` 也不调 `chat.recordNote`，呈现没有 note；`list_sessions` / `read_session` / `show_songs` 仍是 app 专属。规则 4 「不得读用户的对话」不变，只放开「呈现」。
 - **建议按钮受 `[mcp]` 开关约束**（`sidecar/internal/api/tool_present.go:filterPresentActions`）：`present_songs` 本身是 `RiskRead`，`tools.Decide` 不会拦它，所以组装卡片前按调用者的开关过滤 `actions`——`allowWrite` 关 → 去掉 `save_playlist`、`add_to_playlist`、`play`、`queue`；`allowDownload` 关 → 去掉 `download`。**调用不会失败**：清单本身是只读的，照常投到窗口，只是被禁的按钮不在载荷里（过滤在校验之前，被禁的 `add_to_playlist` 指向已删歌单也不会让整次调用失败）。回执多带 `dropped_actions`（如 `["download"]`），`message` 写明「下载按钮已按用户的设置隐去」。`show_songs`（app 来源）不看这两个开关，行为不变；前端不知道开关，不负责隐藏。
-- **一排按钮、同一个动作只出现一次**（W2c，`sidecar/internal/api/tool_show.go:cardButtons`）：模型具名的建议（带歌单名的 `save_playlist`、`add_to_playlist`）顶掉卡片自带的「存为歌单」「加入歌单」，光秃秃的 `play` / `queue` 就是卡片自带的「播放全部」「加入队列」，`download` 是纯建议；`show_songs` 的界面结果里因此多了 `builtins`（模型没顶掉的卡片自带按钮）与 `actions_handle`（"show_songs"），回执的 `suggested_actions` 数的是这一排实际的按钮数。`present_songs` 同理，卡片数据里另有 `play_button`（是否还要补「播放全部」）、`row_play`（每行可点播这一首，跟 `allowWrite` 走）与 `actions_handle: "present_songs"`。详见 [mcp-cli.md](mcp-cli.md)「MCP Apps」。
+- **一排按钮、同一个动作只出现一次**（W2c，`sidecar/internal/api/tool_show.go:cardButtons`）：模型具名的建议（带歌单名的 `save_playlist`、`add_to_playlist`）顶掉卡片自带的「存为歌单」「加入歌单」，光秃秃的 `play` / `queue` 就是卡片自带的「播放全部」「加入队列」，`download` 是纯建议；`show_songs` 的界面结果里因此多了 `builtins`（模型没顶掉的卡片自带按钮）与 `actions_handle`（"show_songs"），回执的 `suggested_actions` 数的是这一排实际的按钮数。`present_songs` 同理，卡片数据里另有 `play_button`（是否还要补「播放全部」）、`row_play`（每行点了整单入队、从该行开始播，跟 `allowWrite` 走）与 `actions_handle: "present_songs"`。详见 [mcp-cli.md](mcp-cli.md)「MCP Apps」。
 - **按钮仍是用户的**：卡片按钮走同一份 `runCardAction`（`app/src/utils/cardActions.ts`），用户点了才执行，不经过模型审批；下载 >10 首照旧 `askConfirm`。点击写入的歌单/加歌行记 `by`（`mcp:<客户端名>` / `cli`，经 `lib.as` 带 `X-OpenTone-Actor`），与 `show_songs`（记 `user`）的记名不同，理由见 [records-traceability.md](records-traceability.md)。
 - **播放分组**：卡片上的播放 / 加入队列进 `externalOrigin(source)` 组，不归任何会话。
 

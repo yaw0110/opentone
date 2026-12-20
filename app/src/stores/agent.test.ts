@@ -262,10 +262,28 @@ describe("agent executor", () => {
     expect(toasts.value).toHaveLength(0);
   });
 
+  it("starts at the row a card asked for, and treats a bad index as the first song", async () => {
+    await fresh();
+    playerState.queueSongs.mockImplementation(async (songs: Song[], _mode: string, _origin?: unknown, start = 0) => {
+      playerState.currentSong = songs[start];
+      playerState.playing = true;
+    });
+    const songs = [song("1"), song("2"), song("3")];
+    const res = await runAgentOp("player.play", { songs, mode: "now", start: 2 });
+    expect(playerState.queueSongs).toHaveBeenLastCalledWith(expect.anything(), "now", undefined, 2);
+    expect(res).toMatchObject({ ok: true, result: { now_playing: { name: "s3" } } });
+    expect(toasts.value.at(-1)?.message).toContain("『s3』");
+    // Out of range, negative, fractional or not a number: the play still happens, from the first.
+    for (const start of [3, -1, 1.5, "1", null]) {
+      await runAgentOp("player.play", { songs, mode: "now", start });
+      expect(playerState.queueSongs).toHaveBeenLastCalledWith(expect.anything(), "now", undefined, 0);
+    }
+  });
+
   it("appends without a toast", async () => {
     await fresh();
     const res = await runAgentOp("player.play", { songs: [song("1")], mode: "append" });
-    expect(playerState.queueSongs).toHaveBeenCalledWith([expect.objectContaining({ id: "1" })], "append", undefined);
+    expect(playerState.queueSongs).toHaveBeenCalledWith([expect.objectContaining({ id: "1" })], "append", undefined, 0);
     expect(res).toEqual({ ok: true, result: { mode: "append", count: 1 } });
     expect(toasts.value).toHaveLength(0);
   });
@@ -279,6 +297,7 @@ describe("agent executor", () => {
       [expect.objectContaining({ id: "1" })],
       "append",
       { key: "session:s1", kind: "session", title: "夜跑歌单" },
+      0,
     );
     // a second call of the same conversation is the same group; an unknown session still gets a name
     await runAgentOp("player.play", { songs: [song("2")], mode: "next" }, "app", "s9");
@@ -286,18 +305,19 @@ describe("agent executor", () => {
       [expect.objectContaining({ id: "2" })],
       "next",
       { key: "session:s9", kind: "session", title: "助手" },
+      0,
     );
   });
 
   it("files MCP and command-line plays under their own groups", async () => {
     await fresh();
     await runAgentOp("player.play", { songs: [song("1")], mode: "append" }, "mcp");
-    expect(playerState.queueSongs).toHaveBeenLastCalledWith(expect.anything(), "append", { key: "agent:mcp", kind: "session", title: "外部 agent" });
+    expect(playerState.queueSongs).toHaveBeenLastCalledWith(expect.anything(), "append", { key: "agent:mcp", kind: "session", title: "外部 agent" }, 0);
     await runAgentOp("player.play", { songs: [song("1")], mode: "append" }, "cli");
-    expect(playerState.queueSongs).toHaveBeenLastCalledWith(expect.anything(), "append", { key: "agent:cli", kind: "session", title: "命令行" });
+    expect(playerState.queueSongs).toHaveBeenLastCalledWith(expect.anything(), "append", { key: "agent:cli", kind: "session", title: "命令行" }, 0);
     // an MCP command never takes a session, even if one were sent
     await runAgentOp("player.play", { songs: [song("1")], mode: "append" }, "mcp", "s1");
-    expect(playerState.queueSongs).toHaveBeenLastCalledWith(expect.anything(), "append", { key: "agent:mcp", kind: "session", title: "外部 agent" });
+    expect(playerState.queueSongs).toHaveBeenLastCalledWith(expect.anything(), "append", { key: "agent:mcp", kind: "session", title: "外部 agent" }, 0);
   });
 
   it("songs.present puts a card on the window without touching any conversation", async () => {
