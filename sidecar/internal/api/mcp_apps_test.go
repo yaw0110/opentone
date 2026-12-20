@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/yaw0110/opentone/sidecar/internal/sse"
 	"github.com/yaw0110/opentone/sidecar/internal/tools"
+	"github.com/yaw0110/opentone/sidecar/internal/version"
 )
 
 // W2 · MCP Apps. A session whose client declared the UI extension in initialize (the stdio
@@ -1112,5 +1114,249 @@ func TestPlayStart(t *testing.T) {
 	}
 	if n, given, err := argStart(nil); err != nil || given || n != 0 {
 		t.Fatalf("argStart(nil) = %d %v %v", n, given, err)
+	}
+}
+
+// B: initialize's instructions follow the same per-session capability as everything else. A UI
+// host is told to present songs as cards and that whole-list reads are already cards; every other
+// client keeps the window wording.
+func TestMCPAppsInitializeInstructionsFork(t *testing.T) {
+	srv := toolServer(t, t.TempDir())
+	enableDownloadMCP(t, srv, true)
+	plain, _ := mcpInitAs(t, srv, false)["instructions"].(string)
+	ui, _ := mcpInitAs(t, srv, true)["instructions"].(string)
+	if plain != version.MCPInstructionsFor(false) {
+		t.Fatalf("non-UI instructions = %q", plain)
+	}
+	if ui != version.MCPInstructionsFor(true) {
+		t.Fatalf("UI instructions = %q", ui)
+	}
+	for _, want := range []string{"present_songs", "卡片", "自动画成卡片", "不要只用文字列歌名"} {
+		if !strings.Contains(ui, want) {
+			t.Fatalf("UI instructions lack %q: %q", want, ui)
+		}
+	}
+	if strings.Contains(ui, "OpenTone 窗口") {
+		t.Fatalf("UI instructions point at the window: %q", ui)
+	}
+	if !strings.Contains(plain, "OpenTone 窗口") || strings.Contains(plain, "卡片") {
+		t.Fatalf("non-UI instructions = %q", plain)
+	}
+}
+
+// A: the four whole-list reads are cards in a UI session — the model's page is the card's list
+// (not a second copy), with a title, the switches and the card's own buttons. Non-UI sessions keep
+// the model-only result, and _meta only exists on the UI side.
+func TestMCPAppsWholeListReadsDrawCards(t *testing.T) {
+	srv := schemaServer(t)
+	mcpInitAs(t, srv, true)
+	cases := []struct {
+		name  string
+		args  map[string]any
+		title string
+		n     int
+	}{
+		{"get_toplist_songs", map[string]any{"id": "top"}, "榜单（网易云）", 2},
+		{"get_playlist_songs", map[string]any{"id": "pl"}, "歌单（网易云）", 2},
+		{"get_album_songs", map[string]any{"id": "al"}, "专辑曲目（网易云）", 2},
+		{"get_my_playlist", map[string]any{"playlist_id": "pl-1"}, "跑步", 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := mcpToolCall(t, srv, true, tc.name, tc.args)
+			if res["isError"] == true {
+				t.Fatalf("card result = %v", res)
+			}
+			meta, _ := res["_meta"].(map[string]any)
+			if meta["ui/resourceUri"] != songsUIURI {
+				t.Fatalf("_meta = %v", meta)
+			}
+			if nested, _ := meta["ui"].(map[string]any); nested == nil || nested["resourceUri"] != songsUIURI {
+				t.Fatalf("nested _meta = %v", meta)
+			}
+			sc := res["structuredContent"].(map[string]any)
+			if sc["title"] != tc.title {
+				t.Fatalf("title = %v, want %q", sc["title"], tc.title)
+			}
+			songs, _ := sc["songs"].([]any)
+			if len(songs) != tc.n {
+				t.Fatalf("songs = %v", sc["songs"])
+			}
+			for _, raw := range songs {
+				if ref, _ := raw.(map[string]any)["song_ref"].(string); ref == "" {
+					t.Fatalf("song without song_ref: %v", raw)
+				}
+			}
+			// The list is the model's own page, not a second copy the card could drift from.
+			var model map[string]any
+			if err := json.Unmarshal([]byte(resultText(t, res)), &model); err != nil {
+				t.Fatal(err)
+			}
+			gotSongs, _ := json.Marshal(sc["songs"])
+			wantSongs, _ := json.Marshal(model["songs"])
+			if string(gotSongs) != string(wantSongs) {
+				t.Fatalf("card songs differ from the model's page:\n card %s\n model %s", gotSongs, wantSongs)
+			}
+			perms, _ := sc["permissions"].(map[string]any)
+			if perms["write"] != true || perms["download"] != true {
+				t.Fatalf("permissions = %v", sc["permissions"])
+			}
+			if sc["row_play"] != true || sc["play_button"] != true {
+				t.Fatalf("card switches = %v", sc)
+			}
+			// No model suggestions: the card draws its own buttons, so neither actions nor builtins.
+			if _, ok := sc["actions"]; ok {
+				t.Fatalf("card carries actions: %v", sc)
+			}
+			if _, ok := sc["builtins"]; ok {
+				t.Fatalf("card carries builtins: %v", sc)
+			}
+		})
+	}
+
+	// Non-UI: the same calls stay model-only, with no card chrome and no _meta.
+	for _, tc := range cases {
+		t.Run("plain/"+tc.name, func(t *testing.T) {
+			res := mcpToolCall(t, srv, false, tc.name, tc.args)
+			if _, ok := res["_meta"]; ok {
+				t.Fatalf("non-UI result got a card: %v", res)
+			}
+			sc := res["structuredContent"].(map[string]any)
+			for _, key := range []string{"title", "permissions", "row_play", "play_button", "actions_handle"} {
+				if _, ok := sc[key]; ok {
+					t.Fatalf("non-UI result got card key %q: %v", key, sc)
+				}
+			}
+		})
+	}
+}
+
+// C: play's card lists exactly what this call queued, in song_refs order, with the current song
+// marked and no playback buttons; the model's receipt (mode / count / now_playing) is untouched.
+func TestMCPAppsPlayDrawsQueuedList(t *testing.T) {
+	srv := schemaServer(t)
+	first := seedRef(srv, "q1", true)
+	second := seedRef(srv, "q2", true)
+	mcpInitAs(t, srv, true)
+
+	cases := []struct {
+		mode  string
+		start int
+		title string
+		cur   any
+	}{
+		{"now", 1, "正在播放（2 首）", float64(1)},
+		{"next", 0, "已插到下一首（2 首）", nil},
+		{"append", 0, "已加入播放队列（2 首）", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.mode, func(t *testing.T) {
+			args := map[string]any{"song_refs": []any{first, second}, "mode": tc.mode}
+			if tc.mode == "now" {
+				args["start"] = tc.start
+			}
+			res := mcpToolCall(t, srv, true, "play", args)
+			if res["isError"] == true {
+				t.Fatalf("play = %v", res)
+			}
+			meta, _ := res["_meta"].(map[string]any)
+			if meta["ui/resourceUri"] != songsUIURI {
+				t.Fatalf("_meta = %v", meta)
+			}
+			sc := res["structuredContent"].(map[string]any)
+			if sc["mode"] != tc.mode {
+				t.Fatalf("model face changed: %v", sc)
+			}
+			if sc["title"] != tc.title {
+				t.Fatalf("title = %v, want %q", sc["title"], tc.title)
+			}
+			songs, _ := sc["songs"].([]any)
+			if len(songs) != 2 {
+				t.Fatalf("songs = %v", sc["songs"])
+			}
+			for i, want := range []string{first, second} {
+				if ref, _ := songs[i].(map[string]any)["song_ref"].(string); ref != want {
+					t.Fatalf("song %d = %v, want %s", i, songs[i], want)
+				}
+			}
+			cur, hasCur := sc["current"]
+			if tc.cur == nil {
+				if hasCur {
+					t.Fatalf("non-now card has current = %v", cur)
+				}
+			} else if !hasCur || cur != tc.cur {
+				t.Fatalf("current = %v (present %v), want %v", cur, hasCur, tc.cur)
+			}
+			perms, _ := sc["permissions"].(map[string]any)
+			if perms["write"] != true || perms["download"] != true || sc["row_play"] != true {
+				t.Fatalf("card switches = %v", sc)
+			}
+			// No buttons on a list that was just played: an explicit empty builtins suppresses the
+			// card's own row; play_button is not sent at all.
+			if builtins, ok := sc["builtins"].([]any); !ok || len(builtins) != 0 {
+				t.Fatalf("builtins = %v", sc["builtins"])
+			}
+			if _, ok := sc["play_button"]; ok {
+				t.Fatalf("play card carries play_button: %v", sc)
+			}
+		})
+	}
+
+	// Non-UI play stays the plain receipt: no list, no card chrome, no _meta.
+	res := mcpToolCall(t, srv, false, "play", map[string]any{"song_refs": []any{first, second}, "mode": "now"})
+	if _, ok := res["_meta"]; ok {
+		t.Fatalf("non-UI play got a card: %v", res)
+	}
+	sc := res["structuredContent"].(map[string]any)
+	for _, key := range []string{"songs", "title", "current", "permissions", "row_play", "builtins"} {
+		if _, ok := sc[key]; ok {
+			t.Fatalf("non-UI play got card key %q: %v", key, sc)
+		}
+	}
+}
+
+// Every card's two faces stay disjoint: the model's keys and the card's keys must not collide, or
+// one would silently overwrite the other in structuredContent (toolCardSuccess merges them).
+func TestUICardFacesDisjoint(t *testing.T) {
+	srv := schemaServer(t)
+	const ref = "s_aaaaaaaaaaaa"
+	srv.songRefs.Set(ref, testSong())
+	args := schemaToolArgs(t, srv, ref, "pl-1", "tid")
+	for _, name := range []string{"present_songs", "play", "get_toplist_songs", "get_playlist_songs", "get_album_songs", "get_my_playlist"} {
+		t.Run(name, func(t *testing.T) {
+			res, terr := srv.toolReg.Invoke(withUIRequest(context.Background()), tools.Caller{Source: tools.SourceMCP}, name, args[name])
+			if terr != nil {
+				t.Fatalf("%s: %s (%s)", name, terr.Text(), terr.Code)
+			}
+			card, ok := res.(uiCard)
+			if !ok {
+				t.Fatalf("%s in a UI session = %T, want uiCard", name, res)
+			}
+			model, ok := card.Model.(map[string]any)
+			if !ok {
+				t.Fatalf("%s model = %T", name, card.Model)
+			}
+			for k := range card.Data {
+				if _, clash := model[k]; clash {
+					t.Errorf("%s: card key %q collides with the model's face", name, k)
+				}
+			}
+		})
+	}
+}
+
+// The play card's list and current marker are drawn by the same card HTML; the old receipt (a
+// result with no songs) keeps its old message.
+func TestMCPAppsCardMarksCurrentRow(t *testing.T) {
+	html := songsCardHTML
+	for _, want := range []string{
+		".row.current .nm", ".row.current .idx",
+		`typeof data.current === "number" && k === data.current`,
+		`rowBtn.classList.add("current")`, `rowBtn.setAttribute("aria-current", "true")`,
+		`if (!songs.length)`, "这组歌已经不可用",
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("card html lacks %q", want)
+		}
 	}
 }

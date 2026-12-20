@@ -361,13 +361,15 @@ func (s *Server) mcpOutputSchema(t tools.Tool, ui bool) map[string]any {
 }
 
 // uiOutputSchema is what a UI-capable session's tools/list says a card tool returns. The host
-// validates structuredContent against it, and that object is the model's receipt merged with the
+// validates structuredContent against it, and that object is the model's face merged with the
 // card's own data (mcp.go:toolCardSuccess), so this schema lists both: the model's fields as the
 // non-UI schema has them, plus the card's fields as optional properties. Non-UI sessions keep the
 // model-only schema byte for byte.
 //
-// Only present_songs answers with a uiCard (tool_present.go:presentCard). The card's other tools
-// (play, create_playlist, add_to_playlist, download_songs) answer with the model's face alone —
+// Three kinds of tool answer with a uiCard in a UI session: present_songs (tool_present.go:
+// presentCard), play (playCard: the list this call queued) and the whole-list reads (listCard:
+// get_album_songs / get_playlist_songs / get_toplist_songs / get_my_playlist). The card's action
+// tools (create_playlist, add_to_playlist, download_songs) answer with the model's face alone —
 // the card calls them for their effect, not to paint anything — so they need no second schema.
 func (s *Server) uiOutputSchema(t tools.Tool) map[string]any {
 	card := cardOutputProps(t.Name)
@@ -396,11 +398,11 @@ func (s *Server) uiOutputSchema(t tools.Tool) map[string]any {
 	return out
 }
 
-// cardOutputProps are the fields present_songs' structuredContent gains from the card itself
-// (tool_present.go:presentCard). Every card field says it is the card's and only a UI session has
-// it, so uiOutputSchema leaves them all out of required.
+// cardOutputProps are the fields a card tool's structuredContent gains from the card itself
+// (tool_present.go:presentCard / listCard / playCard). Every card field says it is the card's and
+// only a UI session has it, so uiOutputSchema leaves them all out of required.
 func cardOutputProps(name string) map[string]any {
-	if name != "present_songs" {
+	if name != "present_songs" && name != "play" && !uiCardListTools[name] {
 		return nil
 	}
 	cardOnly := func(schema map[string]any, desc string) map[string]any {
@@ -421,16 +423,44 @@ func cardOutputProps(name string) map[string]any {
 		"playable", flag("能不能播"),
 		"vip", flag("是否会员曲"),
 	)
-	return map[string]any{
-		"songs":          cardOnly(arr("卡片画的整份清单", songs), "卡片画的歌曲"),
-		"title":          cardOnly(str("卡片标题；模型没给时省略"), "卡片标题"),
-		"note":           cardOnly(str("卡片标题下的一句话；模型没给时省略"), "卡片下的说明"),
-		"actions":        cardOnly(arr("卡片上排在前面的建议按钮；模型没建议时省略", cardButtonShape()), "卡片上的建议按钮"),
-		"builtins":       cardOnly(arr("卡片自己的按钮；模型的建议都覆盖了时省略", cardButtonShape()), "卡片自带、模型没覆盖的按钮"),
-		"permissions":    cardOnly(obj(true, "write", flag("能写歌单、播放"), "download", flag("能下载")), "卡片据此隐去按钮的权限开关"),
-		"row_play":       cardOnly(flag("每行点一下播这一首（受 write 开关管）"), "卡片是否画每行的播放按钮"),
-		"play_button":    cardOnly(flag("卡片是否画「播放全部」"), "卡片是否画「播放全部」"),
-		"actions_handle": cardOnly(str("这张卡是谁的，卡片按它决定加入歌单时怎么传"), "卡片自带按钮用的句柄"),
+	permissions := cardOnly(obj(true, "write", flag("能写歌单、播放"), "download", flag("能下载")), "卡片据此隐去按钮的权限开关")
+	rowPlay := cardOnly(flag("每行点一下播这一首（受 write 开关管）"), "卡片是否画每行的播放按钮")
+	actionsHandle := cardOnly(str("这张卡是谁的，卡片按它决定加入歌单时怎么传"), "卡片自带按钮用的句柄")
+	switch name {
+	case "present_songs":
+		return map[string]any{
+			"songs":          cardOnly(arr("卡片画的整份清单", songs), "卡片画的歌曲"),
+			"title":          cardOnly(str("卡片标题；模型没给时省略"), "卡片标题"),
+			"note":           cardOnly(str("卡片标题下的一句话；模型没给时省略"), "卡片下的说明"),
+			"actions":        cardOnly(arr("卡片上排在前面的建议按钮；模型没建议时省略", cardButtonShape()), "卡片上的建议按钮"),
+			"builtins":       cardOnly(arr("卡片自己的按钮；模型的建议都覆盖了时省略", cardButtonShape()), "卡片自带、模型没覆盖的按钮"),
+			"permissions":    permissions,
+			"row_play":       rowPlay,
+			"play_button":    cardOnly(flag("卡片是否画「播放全部」"), "卡片是否画「播放全部」"),
+			"actions_handle": actionsHandle,
+		}
+	case "play":
+		// The list this call queued; no buttons (builtins is an explicit empty array), and current
+		// only exists for mode now.
+		return map[string]any{
+			"songs":          cardOnly(arr("这次排进队列的歌曲，按 song_refs 顺序", songs), "这次排进队列的歌曲"),
+			"title":          cardOnly(str("卡片标题（正在播放 / 已插到下一首 / 已加入播放队列）"), "卡片标题"),
+			"current":        cardOnly(num("正在播的那首在 songs 里的下标；只在 mode=now 时出现，其它 mode 省略"), "正在播放的下标"),
+			"permissions":    permissions,
+			"row_play":       rowPlay,
+			"actions_handle": actionsHandle,
+			"builtins":       cardOnly(arr("play 卡没有按钮，空数组表示不要画卡片自带的按钮", cardButtonShape()), "play 卡的按钮（空）"),
+		}
+	default:
+		// get_album_songs / get_playlist_songs / get_toplist_songs / get_my_playlist: the model's
+		// songs are the card's list, so only the chrome is added.
+		return map[string]any{
+			"title":          cardOnly(str("卡片标题（专辑 / 歌单 / 榜单名）"), "卡片标题"),
+			"permissions":    permissions,
+			"row_play":       rowPlay,
+			"play_button":    cardOnly(flag("卡片是否画「播放全部」"), "卡片是否画「播放全部」"),
+			"actions_handle": actionsHandle,
+		}
 	}
 }
 

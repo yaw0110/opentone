@@ -17,6 +17,26 @@ import (
 	"github.com/yaw0110/opentone/sidecar/internal/version"
 )
 
+// The stdio fallback (no running app) builds initialize itself; its instructions must fork on the
+// same session capability the bridge forwards, or a UI host that fell back would be told to use the
+// OpenTone window.
+func TestBridgeFallbackInitializeInstructions(t *testing.T) {
+	line := []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`)
+	for _, ui := range []bool{false, true} {
+		var msg struct {
+			Result struct {
+				Instructions string `json:"instructions"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(fallback("initialize", json.RawMessage("1"), line, "app not running", ui), &msg); err != nil {
+			t.Fatal(err)
+		}
+		if want := version.MCPInstructionsFor(ui); msg.Result.Instructions != want {
+			t.Fatalf("ui=%v instructions = %q, want %q", ui, msg.Result.Instructions, want)
+		}
+	}
+}
+
 func TestBridgeForwardAndFallback(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Token") != "sekret" {

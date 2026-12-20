@@ -104,7 +104,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 func (s *Server) dispatchMCP(ctx context.Context, method string, params, id json.RawMessage) []byte {
 	switch method {
 	case "initialize":
-		return s.mcpInitialize(params, id)
+		return s.mcpInitialize(ctx, params, id)
 	case "ping":
 		b, _ := rpcResult(id, map[string]any{})
 		return b
@@ -126,7 +126,7 @@ func (s *Server) dispatchMCP(ctx context.Context, method string, params, id json
 	}
 }
 
-func (s *Server) mcpInitialize(params, id json.RawMessage) []byte {
+func (s *Server) mcpInitialize(ctx context.Context, params, id json.RawMessage) []byte {
 	var p struct {
 		ProtocolVersion string `json:"protocolVersion"`
 		ClientInfo      struct {
@@ -139,7 +139,7 @@ func (s *Server) mcpInitialize(params, id json.RawMessage) []byte {
 	// The MCP Apps UI capability is not recorded here: the stdio bridge parses this initialize
 	// and marks the session's later requests with UIHeader, so the branch follows that request's
 	// header (see withUIRequest) instead of server-wide state that another client could overwrite.
-	b, _ := rpcResult(id, version.InitializeResult(p.ProtocolVersion))
+	b, _ := rpcResult(id, version.InitializeResult(p.ProtocolVersion, uiClientFrom(ctx)))
 	return b
 }
 
