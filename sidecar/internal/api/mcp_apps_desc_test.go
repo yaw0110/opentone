@@ -112,6 +112,9 @@ func TestMCPUIDescriptions(t *testing.T) {
 		stored, _ := srv.toolReg.LookupFor(tools.SourceMCP, name)
 		windowDesc := descOf(t, plain, name)
 		uiDesc := descOf(t, uiList, name)
+		if uiCardListTools[name] && !strings.Contains(uiDesc, uiCardListNote) {
+			t.Fatalf("%s: UI description lacks the card sentence: %q", name, uiDesc)
+		}
 		if windowDesc != stored.Description {
 			t.Fatalf("%s: non-UI description changed: %q", name, windowDesc)
 		}

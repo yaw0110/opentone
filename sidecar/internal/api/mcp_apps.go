@@ -33,18 +33,36 @@ const (
 //go:embed mcp_apps_songs.html
 var songsCardHTML string
 
-// uiCatalogTools are the tools the card may call. A host only forwards a card's tools/call to
-// tools listed with this resource's _meta.ui.resourceUri, so every action the card triggers
-// (present_songs itself, play, save/add to a playlist, download) carries it. They are the
-// existing tools: the card is just another trigger, with the same risk, tools.Decide switches
-// and mcp:<client> attribution.
+// uiCatalogTools are the tools whose row carries the card's _meta.ui.resourceUri in a UI session.
+// A host registers a tool as a card tool from that _meta and only forwards a card's tools/call to
+// such tools, so the set covers both directions: the actions the card triggers (present_songs
+// itself, play, save/add to a playlist, download) and the whole-list reads whose result the host
+// now draws as a card (get_album_songs, get_playlist_songs, get_toplist_songs, get_my_playlist).
+// Letting a card call the read tools too is harmless — it is the same read risk and the same
+// tools.Decide switches; it just means a future card button could ask for another list.
 var uiCatalogTools = map[string]bool{
-	"present_songs":   true,
-	"play":            true,
-	"create_playlist": true,
-	"add_to_playlist": true,
-	"download_songs":  true,
+	"present_songs":      true,
+	"play":               true,
+	"create_playlist":    true,
+	"add_to_playlist":    true,
+	"download_songs":     true,
+	"get_album_songs":    true,
+	"get_playlist_songs": true,
+	"get_toplist_songs":  true,
+	"get_my_playlist":    true,
 }
+
+// uiCardListTools answer with a card in a UI session: the model's result is the card's list, plus
+// the card's own chrome (title, permissions, row play). Their tools/list description says so.
+var uiCardListTools = map[string]bool{
+	"get_album_songs":    true,
+	"get_playlist_songs": true,
+	"get_toplist_songs":  true,
+	"get_my_playlist":    true,
+}
+
+// uiCardListNote is appended to those tools' descriptions in a UI session only.
+const uiCardListNote = "结果会在客户端里直接画成可点的歌曲卡片，不要再用 present_songs 展示同一份清单，也不必在回复里逐首复述。"
 
 // uiCard is a tool result with two faces for a UI-capable host: Model is what the model reads
 // (content text) and Data is the card's structuredContent. mcpCall turns it into the MCP result

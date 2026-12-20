@@ -140,6 +140,9 @@
   .row:disabled { cursor: default; opacity: .7; }
   .row:disabled:hover { background: transparent; }
   .row[aria-busy="true"] { background: var(--hover); }
+  /* The row now playing (play's card): accent + weight, both already in the palette. */
+  .row.current .nm { color: var(--accent); font-weight: 600; }
+  .row.current .idx { color: var(--accent); }
   .idx { flex: none; width: 18px; color: var(--text-3); font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; }
   .row:hover .idx, .row:focus-visible .idx, .row[aria-busy="true"] .idx { display: none; }
   .meta { flex: 1; min-width: 0; }
@@ -707,6 +710,10 @@
       var isBusy = rowKey && (busy[rowKey] || done[rowKey]);
       var rowBtn = el("button", "row");
       rowBtn.type = "button";
+      if (typeof data.current === "number" && k === data.current) {
+        rowBtn.classList.add("current");
+        rowBtn.setAttribute("aria-current", "true");
+      }
       rowBtn.appendChild(playGlyph());
       rowBtn.appendChild(el("span", "idx", k + 1));
       var meta = el("div", "meta");

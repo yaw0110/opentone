@@ -210,8 +210,9 @@ func TestUIOutputSchemasMatchResults(t *testing.T) {
 		})
 	}
 
-	// Only present_songs forks; every other row (and every row of a session without the header)
-	// keeps the hand-written model-only schema byte for byte.
+	// Only the card tools fork (present_songs, play, the four whole-list reads); every other row
+	// (and every row of a session without the header) keeps the hand-written model-only schema
+	// byte for byte.
 	same := func(a, b any) bool {
 		x, _ := json.Marshal(a)
 		y, _ := json.Marshal(b)
@@ -220,7 +221,7 @@ func TestUIOutputSchemasMatchResults(t *testing.T) {
 	for _, raw := range listed {
 		row := raw.(map[string]any)
 		name, _ := row["name"].(string)
-		if name != "present_songs" && !same(row["outputSchema"], srv.outputs[name].Schema) {
+		if name != "present_songs" && name != "play" && !uiCardListTools[name] && !same(row["outputSchema"], srv.outputs[name].Schema) {
 			t.Errorf("%s: a UI session's outputSchema changed", name)
 		}
 	}

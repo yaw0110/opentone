@@ -49,14 +49,14 @@
 | `find_songs` | read | `queries`: string[]（1–20 条「歌名 歌手」），`prefer`?：`studio`（默认）/`live`/`any` | 已知歌名时一次找齐。`results[]`：`query`、`song`（最匹配的 1 首）、`alternatives`（最多 2 个），歌曲带 `album`（有则给）；`match`：`exact`（歌名、歌手如所问且版本符合偏好）/ `close`（同一首，写法或版本略有出入）/ `unsure`（歌名对不上，需核对）；`not_found`、`reason`（平台失败时）；`found`、`not_found`，有没找到的时 `note`。界面那份：`results[]` 带 `song_ref` 与整首歌、`alternatives[]{song_ref,song}`、`unsure`、`match`、`failed`，以及 `prefer` | `invalid_args` `too_many`（超过 20 条）`unsupported` `upstream_failed`（全部失败时） |
 | `list_platforms` | read | — | `platforms[]`：`id/name/caps` | — |
 | `list_toplists` | read | `platform`? | `platform/name/toplists[]`（`id/name/trackCount/updateFrequency`） | `not_found`（未知平台）`unsupported` `upstream_failed` |
-| `get_toplist_songs` | read | `id`，`platform`? | `platform/name/songs[]/total`，给模型最多 50 首（界面最多 100 首） | 同上，`invalid_args` |
+| `get_toplist_songs` | read | `id`，`platform`? | `platform/name/songs[]/total`，给模型最多 50 首（界面最多 100 首）。声明了 MCP Apps UI 扩展的会话里同时是卡片：`structuredContent` 另加 `title`（「榜单（平台名）」）、`permissions`、`row_play`、`play_button`、`actions_handle`，`songs` 仍是模型这一份，不重复放 | 同上，`invalid_args` |
 | `search_playlists` | read | `query`，`platform`? | `playlists[]`：`id/name/creator/count/platform` | 同上 |
-| `get_playlist_songs` | read | `id`，`platform`? | 同 `get_toplist_songs` | 同上 |
+| `get_playlist_songs` | read | `id`，`platform`? | 同 `get_toplist_songs`（UI 会话卡片标题为「歌单（平台名）」） | 同上 |
 | `search_albums` | read | `query`，`platform`? | `albums[]`，字段同歌单 | 同上 |
-| `get_album_songs` | read | `id`，`platform`? | 同 `get_toplist_songs` | 同上 |
+| `get_album_songs` | read | `id`，`platform`? | 同 `get_toplist_songs`（UI 会话卡片标题为「专辑曲目（平台名）」） | 同上 |
 | `get_lyrics` | read | `song_ref` | `song_ref/text`（已去时间轴），没有歌词时 `note` | `ref_expired` `upstream_failed` |
 | `list_my_playlists` | read | — | `playlists[]`：`id/name/count/createdAt`，另带 `created_by`，`updated_by` 与创建者不同时也带（H1b） | `internal` |
-| `get_my_playlist` | read | `playlist_id` | `id/name/sort/songs[]/total`（`sort`：default/added/name/artist/duration；非 default 时歌曲按该方式排序）；给模型最多 50 首（界面最多 100 首）；另带 `created_by` / `updated_by`（谁建的、谁最近改的：会话 id、`user`、`system`、`cli`、`mcp:<客户端>`；是会话时附 `*_title`），歌曲上与歌单创建者不同时带 `added_by`（H1b） | `not_found` `internal` |
+| `get_my_playlist` | read | `playlist_id` | `id/name/sort/songs[]/total`（`sort`：default/added/name/artist/duration；非 default 时歌曲按该方式排序）；给模型最多 50 首（界面最多 100 首）；另带 `created_by` / `updated_by`（谁建的、谁最近改的：会话 id、`user`、`system`、`cli`、`mcp:<客户端>`；是会话时附 `*_title`），歌曲上与歌单创建者不同时带 `added_by`（H1b）。UI 会话卡片用歌单真名作标题，另加 `permissions`、`row_play`、`play_button`、`actions_handle` | `not_found` `internal` |
 | `get_recent_plays` | read | `limit`?（默认 20，最多 100） | `plays[]`：`song/playedAt/plays`，给模型最多 50 条（超出时 `total`、`note`） | `internal` |
 | `list_downloads` | read | `status`?：queued/running/done/error | `downloads[]`：`id/status/stage/progress/song/format/file`（只有文件名）；失败时 `errorCode` 与中文 `error` | `invalid_args` |
 | `create_playlist` | write · 幂等 | `name`，`song_refs`? | 窗口回执：新歌单 `id/name/added`（`name` 为实际名称，重名会自动加「 2」「 3」） | `ref_expired` `ui_offline` `ui_timeout` `rejected` |
@@ -65,7 +65,7 @@
 | `reorder_playlist` | write · 幂等 | `playlist_id`，`song_refs` | 窗口回执；非默认排序时 `note` 提示切回默认顺序 | 同上 |
 | `rename_playlist` | write · 幂等 | `playlist_id`，`name` | 窗口回执：`name` 为实际名称，撞名时自动加编号 | `ui_offline` `ui_timeout` `rejected` |
 | `delete_playlist` | destructive · 幂等 | `playlist_id` | 窗口里确认，60 秒不操作视为拒绝；默认歌单不能删 | 同上 |
-| `play` | write · 幂等 | `song_refs`，`mode`：now/next/append，`start`?（0 起，`song_refs` 的下标；只在 `now` 时可用，整张清单进队列后从这一首开始播，省略即 0） | 窗口回执；不能播时仍走换源与试用提示 | `ref_expired` `ui_offline` … |
+| `play` | write · 幂等 | `song_refs`，`mode`：now/next/append，`start`?（0 起，`song_refs` 的下标；只在 `now` 时可用，整张清单进队列后从这一首开始播，省略即 0） | 窗口回执；不能播时仍走换源与试用提示。UI 会话里同时是卡片：`structuredContent` 另加 `songs`（这次入队的歌，按 `song_refs` 顺序）、`title`（正在播放 / 已插到下一首 / 已加入播放队列，带首数）、`current`（仅在 now，`start` 或 0）、`permissions`、`row_play`、`actions_handle`，`builtins` 为空数组（刚播过，不再放按钮） | `ref_expired` `ui_offline` … |
 | `playback_control` | write · 幂等 | `action`：pause/resume/next/previous | 窗口回执 | `ui_offline` `ui_timeout` |
 | `get_now_playing` | read（write 档） | — | `song`、是否在播、进度、`queue` 前 10 首（都带 `song_ref`） | `ui_offline` `ui_timeout` |
 | `download_songs` | download | `song_refs`（最多 100） | `results[]`：`song_ref/name/status/id/message`，`status` 为 `queued`/`exists`/`mapping_required`/`error`；超过 10 首先在窗口确认 | `too_many` `rate_limited` `ref_expired` `ui_offline` `rejected` |

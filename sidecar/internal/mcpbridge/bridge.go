@@ -229,7 +229,7 @@ func handleLine(client *http.Client, stdout, stderr io.Writer, configPath string
 		if isTimeout(err) {
 			text = NotRespondingText
 		}
-		_ = writeLine(stdout, fallback(method, id, line, text))
+		_ = writeLine(stdout, fallback(method, id, line, text, sess.ui))
 		return
 	}
 	_ = writeLine(stdout, body)
@@ -316,7 +316,7 @@ func isTimeout(err error) bool {
 	return errors.As(err, &ne) && ne.Timeout()
 }
 
-func fallback(method string, id json.RawMessage, line []byte, text string) []byte {
+func fallback(method string, id json.RawMessage, line []byte, text string, ui bool) []byte {
 	switch method {
 	case "initialize":
 		var head struct {
@@ -325,7 +325,7 @@ func fallback(method string, id json.RawMessage, line []byte, text string) []byt
 			} `json:"params"`
 		}
 		_ = json.Unmarshal(line, &head)
-		b, _ := rpcResult(id, version.InitializeResult(head.Params.ProtocolVersion))
+		b, _ := rpcResult(id, version.InitializeResult(head.Params.ProtocolVersion, ui))
 		return b
 	case "tools/list":
 		b, _ := rpcResult(id, map[string]any{"tools": []any{}})

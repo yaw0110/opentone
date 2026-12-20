@@ -474,7 +474,7 @@ func shownPlaylists(p provider.Provider, key string, list []provider.Playlist) t
 	}
 }
 
-func (s *Server) toolToplistSongs(_ context.Context, args map[string]any) (any, error) {
+func (s *Server) toolToplistSongs(ctx context.Context, args map[string]any) (any, error) {
 	id := argString(args, "id")
 	if id == "" {
 		return nil, errArgs("请提供榜单 id")
@@ -490,7 +490,7 @@ func (s *Server) toolToplistSongs(_ context.Context, args map[string]any) (any, 
 	if err != nil {
 		return nil, catalogErr(p, "榜单", err)
 	}
-	return s.mcpSongPage(p, list), nil
+	return s.songPage(ctx, p, list, "榜单"), nil
 }
 
 func (s *Server) toolSearchPlaylists(_ context.Context, args map[string]any) (any, error) {
@@ -511,8 +511,8 @@ func (s *Server) toolSearchPlaylists(_ context.Context, args map[string]any) (an
 	return shownPlaylists(p, "playlists", list), nil
 }
 
-func (s *Server) toolPlaylistSongs(_ context.Context, args map[string]any) (any, error) {
-	return s.catalogSongs(args, "歌单", func(c provider.Caps) bool { return c.Playlist }, "plsongs",
+func (s *Server) toolPlaylistSongs(ctx context.Context, args map[string]any) (any, error) {
+	return s.catalogSongs(ctx, args, "歌单", func(c provider.Caps) bool { return c.Playlist }, "plsongs",
 		func(p provider.Provider, id string) ([]util.Song, error) {
 			l, err := p.PlaylistSongs(id)
 			return songsOf(p, l, err)
@@ -537,15 +537,15 @@ func (s *Server) toolSearchAlbums(_ context.Context, args map[string]any) (any, 
 	return shownPlaylists(p, "albums", list), nil
 }
 
-func (s *Server) toolAlbumSongs(_ context.Context, args map[string]any) (any, error) {
-	return s.catalogSongs(args, "专辑", func(c provider.Caps) bool { return c.Album }, "albsongs",
+func (s *Server) toolAlbumSongs(ctx context.Context, args map[string]any) (any, error) {
+	return s.catalogSongs(ctx, args, "专辑曲目", func(c provider.Caps) bool { return c.Album }, "albsongs",
 		func(p provider.Provider, id string) ([]util.Song, error) {
 			l, err := p.AlbumSongs(id)
 			return songsOf(p, l, err)
 		})
 }
 
-func (s *Server) catalogSongs(args map[string]any, what string, has func(provider.Caps) bool, cacheName string,
+func (s *Server) catalogSongs(ctx context.Context, args map[string]any, what string, has func(provider.Caps) bool, cacheName string,
 	fetch func(provider.Provider, string) ([]util.Song, error)) (any, error) {
 	id := argString(args, "id")
 	if id == "" {
@@ -561,7 +561,18 @@ func (s *Server) catalogSongs(args map[string]any, what string, has func(provide
 	if err != nil {
 		return nil, catalogErr(p, what, err)
 	}
-	return s.mcpSongPage(p, list), nil
+	return s.songPage(ctx, p, list, what), nil
+}
+
+// songPage is one platform page for the caller: the unchanged Shown result for everyone, or a card
+// in a UI session whose list is the model's own page (songs are not repeated in the card data).
+func (s *Server) songPage(ctx context.Context, p provider.Provider, list []util.Song, cardKind string) any {
+	shown := s.mcpSongPage(p, list)
+	if !uiClientFrom(ctx) {
+		return shown
+	}
+	model, _ := shown.Model.(map[string]any)
+	return s.listCard(model, platformCardTitle(cardKind, p.Name()))
 }
 
 func catalogErr(p provider.Provider, what string, err error) error {
@@ -651,7 +662,7 @@ func (s *Server) toolMyPlaylists(context.Context, map[string]any) (any, error) {
 	return map[string]any{"playlists": out}, nil
 }
 
-func (s *Server) toolMyPlaylist(_ context.Context, args map[string]any) (any, error) {
+func (s *Server) toolMyPlaylist(ctx context.Context, args map[string]any) (any, error) {
 	id := argString(args, "playlist_id")
 	if id == "" {
 		return nil, errArgs("请提供歌单 playlist_id")
@@ -704,6 +715,13 @@ func (s *Server) toolMyPlaylist(_ context.Context, args map[string]any) (any, er
 		}
 		slimSongPage(model, songs, total)
 		s.markSongAuthors(model, p.CreatedBy, authors, titles)
+		if uiClientFrom(ctx) {
+			title := p.Name
+			if title == "" {
+				title = "歌单"
+			}
+			return s.listCard(model, title), nil
+		}
 		return tools.Shown{Model: model, UI: ui}, nil
 	}
 	return nil, tools.New(tools.CodeNotFound, "没有这个歌单", "")

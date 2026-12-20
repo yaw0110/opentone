@@ -46,7 +46,11 @@ func setMCPUIDescriptions(reg *tools.Registry) {
 		if name == "present_songs" {
 			continue // handled above: it is not a registry tool the window runs
 		}
-		ui[name] = uiDescription(reg, name)
+		desc := uiDescription(reg, name)
+		if uiCardListTools[name] {
+			desc += uiCardListNote
+		}
+		ui[name] = desc
 	}
 	mcpUIDescriptions = ui
 }

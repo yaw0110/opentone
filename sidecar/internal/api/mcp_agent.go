@@ -572,7 +572,13 @@ func (s *Server) toolPlay(ctx context.Context, args map[string]any) (any, error)
 		}
 		payload["start"] = start
 	}
-	return s.dispatchSongs(ctx, "player.play", payload, songs)
+	res, err := s.dispatchSongs(ctx, "player.play", payload, songs)
+	if err != nil || !uiClientFrom(ctx) {
+		return res, err
+	}
+	// A UI host draws the receipt as a card: the model's count / mode / now_playing stays the
+	// model's face, the list of this call's songs is the card's. Same rule as the read tools.
+	return s.playCard(res, mode, songs, start), nil
 }
 
 // argStart reads play's optional start: a whole number, 0-based. given is false when it was left

@@ -2,6 +2,7 @@ package version
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -60,7 +61,7 @@ func TestNegotiateMatrix(t *testing.T) {
 }
 
 func TestInitializeResultEchoes(t *testing.T) {
-	res := InitializeResult("2025-11-25")
+	res := InitializeResult("2025-11-25", false)
 	if res["protocolVersion"] != "2025-11-25" {
 		t.Fatalf("protocolVersion %v", res["protocolVersion"])
 	}
@@ -71,7 +72,16 @@ func TestInitializeResultEchoes(t *testing.T) {
 	if !ok || caps["listChanged"] != false {
 		t.Fatalf("capabilities %v", res["capabilities"])
 	}
-	if res["instructions"] != MCPInstructions {
+	if res["instructions"] != MCPInstructionsFor(false) {
 		t.Fatalf("instructions %v", res["instructions"])
+	}
+	if MCPInstructionsFor(false) == MCPInstructionsFor(true) {
+		t.Fatal("the UI and window hints are the same")
+	}
+	if !strings.Contains(MCPInstructionsFor(true), "present_songs") || !strings.Contains(MCPInstructionsFor(true), "卡片") {
+		t.Fatalf("UI hint lacks the card wording: %q", MCPInstructionsFor(true))
+	}
+	if !strings.Contains(MCPInstructionsFor(false), "OpenTone 窗口") {
+		t.Fatalf("window hint lacks the window wording: %q", MCPInstructionsFor(false))
 	}
 }

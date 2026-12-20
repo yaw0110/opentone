@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/yaw0110/opentone/sidecar/internal/tools"
+	"github.com/yaw0110/opentone/sidecar/internal/util"
 )
 
 // present_songs: an outside agent (MCP / command line) shows a song list as the same card
@@ -257,4 +258,74 @@ func (s *Server) presentCard(card showCard, dropped []string) uiCard {
 	}
 	data["actions_handle"] = presentCardActionsHandle
 	return uiCard{Model: presentModelReply(card, dropped, presentCardPrefix), Data: data}
+}
+
+// listCard is a whole-list read tool's result in a UI session: the model's page is also the card's
+// list (same songs, same song_refs — not repeated in Data), plus the card's own chrome. No
+// suggested actions: the card draws its own 播放全部 / 加入队列 / 存为歌单 / 加入歌单, the same
+// row as present_songs without model suggestions. The switches hide them exactly as they hide
+// present_songs' buttons, and the server-side tools refuse a stale card's call either way.
+func (s *Server) listCard(model map[string]any, title string) uiCard {
+	n := 0
+	switch songs := model["songs"].(type) {
+	case []slimSong:
+		n = len(songs)
+	case []mcpSong:
+		n = len(songs)
+	}
+	write := s.mcpAllowWrite()
+	return uiCard{Model: model, Data: map[string]any{
+		"title": title,
+		"permissions": map[string]any{
+			"write":    write,
+			"download": s.mcpAllowDownload(),
+		},
+		"row_play":       write,
+		"play_button":    write && n > 0,
+		"actions_handle": presentCardActionsHandle,
+	}}
+}
+
+// platformCardTitle is a list card's title when the tool only knows the platform, not the real
+// album / playlist / toplist name (their ids carry no name): a generic kind plus where it came
+// from. get_my_playlist does know its name and passes it directly.
+func platformCardTitle(kind, platform string) string {
+	if platform == "" {
+		return kind
+	}
+	return kind + "（" + platform + "）"
+}
+
+// playCard is play's result in a UI session: the model still gets the unchanged count / mode /
+// now_playing receipt, and the card lists what this call queued (bound songs in song_refs order)
+// with the current song marked. It deliberately carries no buttons — the list was just played,
+// so 播放全部 / 加入队列 would only repeat it; a row is still clickable (row_play), which replays
+// the whole list from that row like any other card. builtins is an explicit empty array: the
+// card treats an absent one as 「draw your own buttons」.
+func (s *Server) playCard(model any, mode string, songs []util.Song, start int) uiCard {
+	bound := make([]mcpSong, 0, len(songs))
+	for _, song := range songs {
+		bound = append(bound, s.bindSong(song))
+	}
+	title := map[string]string{
+		"now":    "正在播放",
+		"next":   "已插到下一首",
+		"append": "已加入播放队列",
+	}[mode]
+	title = fmt.Sprintf("%s（%d 首）", title, len(bound))
+	data := map[string]any{
+		"songs": bound,
+		"title": title,
+		"permissions": map[string]any{
+			"write":    s.mcpAllowWrite(),
+			"download": s.mcpAllowDownload(),
+		},
+		"row_play":       s.mcpAllowWrite(),
+		"actions_handle": presentCardActionsHandle,
+		"builtins":       []showAction{},
+	}
+	if mode == "now" {
+		data["current"] = start
+	}
+	return uiCard{Model: model, Data: data}
 }
