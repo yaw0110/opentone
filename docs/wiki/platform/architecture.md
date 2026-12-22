@@ -86,7 +86,7 @@ sequenceDiagram
 | `app/src-tauri/src/desktop.rs` | 仅桌面：先用 shell 插件的 sidecar 机制拉起，失败退到 `std::process::Command`；解析 ready 行（20 秒超时）；`watch_child` 看守与重启 |
 | `app/src-tauri/src/embedded.rs` | 仅手机：`extern "C"` 绑定 Go 导出的 `OtSetPublicMusicDir`、`OtStart`、`OtStop`、`OtFreeString` |
 | `app/src-tauri/src/android_sys.rs` | 仅 Android：经 JNI 读系统音乐目录；Android 7–9 申请存储权限；通知媒体库扫描文件 |
-| `app/src-tauri/plugins/ot-media/` | 本地插件：Rust 侧 `update` / `stop` / `register_listener` 转发给 Kotlin 的 `MediaPlugin`；`MediaPlaybackService` 是前台服务 + MediaSession（锁屏控制、通知）。**播放本身仍是 WebView 的 `<audio>`** |
+| `app/src-tauri/plugins/ot-media/` | 本地插件：Rust 侧 `update` / `stop` / `register_listener` 转发给 Kotlin 的 `MediaPlugin`；`MediaPlaybackService` 是前台服务 + MediaSession（锁屏控制、通知）。**播放本身仍是 WebView 的 `<audio>`**。Android 17 会把「从后台启动的」媒体前台服务的声音静音（AudioHardening），所以前台身份一旦拿到就不轻易交出：暂停后仍留在前台 10 分钟（`app/src-tauri/plugins/ot-media/android/src/main/java/io/github/yaw0110/otmedia/MediaPlaybackService.kt:leaveForeground`），一首播完换下一首不报暂停（`app/src/stores/player.ts:ended`），见 DEFECTS D-59 |
 | `app/src-tauri/tauri.conf.json` | 窗口、`externalBin`（sidecar）、CSP（`connect-src` 只放 `'self'` 与 `http://127.0.0.1:*`）、macOS ad-hoc 签名；`tauri.macos.conf.json` 加标题栏 overlay，`tauri.android.conf.json` 把 `externalBin` 置空 |
 | `app/src-tauri/capabilities/` | 权限：`default.json`（窗口、opener、dialog、notification）、`desktop.json`（只允许 spawn `binaries/opentone-sidecar`）、`mobile.json`（`ot-media`） |
 

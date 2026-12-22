@@ -579,6 +579,7 @@ export const usePlayerStore = defineStore("player", () => {
       if (q.value.mode === "one") {
         audio.currentTime = 0;
         void audio.play();
+        pushNativeSession();
         return;
       }
       goTo(nextIndex(q.value));
@@ -600,6 +601,11 @@ export const usePlayerStore = defineStore("player", () => {
     audio.addEventListener("pause", () => {
       clearStall();
       if (!playing.value) return;
+      // A song that plays to its end fires "pause" right before "ended" (HTML spec). That is a
+      // track change, not the user pausing: reporting "paused" here takes the Android service out
+      // of the foreground, and the next song then starts from the background, which Android 17
+      // mutes (D-59). "ended" moves on and reports the next song.
+      if (audio.ended) return;
       if (Date.now() < webViewFocusUntil) {
         webViewFocusUntil = 0;
         void audio.play();

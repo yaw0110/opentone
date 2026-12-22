@@ -20,6 +20,7 @@ class FakeAudio extends EventTarget {
   duration = NaN;
   volume = 1;
   paused = true;
+  ended = false;
   constructor() {
     super();
     audio = this;
@@ -532,6 +533,25 @@ describe("player native media session", () => {
 
     audio.dispatchEvent(new Event("play"));
     expect(p.playing).toBe(true);
+    expect(mediaUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ playing: true }));
+  });
+
+  it("a song playing to its end is a track change, never reported as paused (D-59)", async () => {
+    const p = usePlayerStore();
+    p.setQueue([song("1", "netease"), song("2", "netease")], 0);
+    await vi.waitFor(() => expect(p.playing).toBe(true));
+    mediaUpdate.mockClear();
+    // HTML spec order at the end of a track: paused becomes true, "pause", then "ended".
+    audio.paused = true;
+    audio.ended = true;
+    audio.dispatchEvent(new Event("pause"));
+    expect(p.playing).toBe(true);
+    expect(mediaUpdate).not.toHaveBeenCalled();
+    audio.dispatchEvent(new Event("ended"));
+    audio.ended = false;
+    await vi.waitFor(() => expect(p.currentSong?.id).toBe("2"));
+    await vi.waitFor(() => expect(p.playing).toBe(true));
+    expect(mediaUpdate.mock.calls.every(([s]) => s.playing)).toBe(true);
     expect(mediaUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ playing: true }));
   });
 

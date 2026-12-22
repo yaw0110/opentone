@@ -958,3 +958,18 @@ Structured content does not match the tool's output schema: #: Instance does not
 **采用** 方案 3。`provider.Registry.Infos` 排序（`provider.defaultTier`），`Info` 多一个 `origin`（随包插件为 `builtin`），由插件管理器在注册时把插件行的 `origin` 交给 provider；已保存的 `platformOrder`、`putLocalFirst`、订阅 / 插件的注册时机、`enableNewPlatform` 都不改。清单导入的书写顺序：前端 `selectedPlugins` 按 inspect 返回顺序组装，后端按请求顺序安装，本来就是清单顺序；压缩包原先按文件名字母序读出插件，现在 `setup.Result.orderNamedManifests` 把清单点名的插件按清单顺序排到前面（未点名的仍按包内文件序）。
 
 **留痕** `sidecar/internal/provider/provider.go:Info`、`provider.Registry.Infos`、`provider.defaultTier`、`provider.OriginBuiltin`；`sidecar/internal/plugin/runtime.go:Plugin`、`plugin.Provider.PluginOrigin`、`plugin.Manager.activateExcept`；`sidecar/internal/setup/setup.go:Result.orderNamedManifests`；测试 `TestInfosDefaultOrder`、`TestDefaultSourceOrder`、`TestSetupZipInstallsManifestOrder`、`app/src/stores/settings.test.ts`「platform list order」；`docs/wiki/platform/providers.md` 规则 1 与「数据」。
+
+## D-59 Android 17 后台播放：换歌后没声音、进度条照走；或进度条到头不放了
+
+**现象** 用户荣耀 MAA-AN10（MagicOS，Android 17）上的 1.3.3，应用在后台时：① 通知 / 锁屏的进度条走到头、不出声，暂停再播放就好；② 播着播着没声音、进度条还在走，切回应用声音就回来。
+
+**复现** 真机抓 logcat 与 `dumpsys audio`（2026-12-20 23:46–23:52）：23:46:16 在前台开播，前台服务以 `PROC_STATE_TOP` 启动，进程能力 `LCMNFUATI`；一首播完（23:50:04）前端报了「暂停」→ 服务 `stopForeground`；2 秒后下一首开播，服务从后台重新 `startForeground`（`SYSTEM_ALLOW_LISTED`，`allowWiu:-1`），能力变成 `NFU-TI`（少了 A）；23:50:09 系统日志 `AS.AudioService: AudioHardening background playback muted for io.github.yaw0110.opentone (10312), level: full`，`AudioPlaybackConfiguration` 是 `state:started mutedState:opControlAudio`——播放器一直在跑（AudioTrack 帧数与墙钟一致）、进度在走，只是被系统静音。切回应用（TOP）后立刻 `mutedState:none`。用户在通知 / 锁屏点暂停再播放走的是 MediaSession 回调，系统给 10 秒「使用中」临时许可（`TEMP_ALLOWED_WHILE_IN_USE`），所以「暂停再播放就好」。现象 ① 未单独抓到，推断同源：失去「使用中」能力后后台申请音频焦点也会被拒，新歌起播失败，通知停在上一首播完时的位置。前端单测 `app/src/stores/player.test.ts`「a song playing to its end is a track change, never reported as paused (D-59)」：修复前歌曲自然播完时先发 `pause` 事件（HTML 规范：pause 在 ended 之前），前端据此给原生会话推 `playing: false`。
+
+**方案**
+1. 前端：`pause` 事件里 `audio.ended` 为真就不报暂停，换歌交给 `ended`；服务端：暂停后不立即离开前台，保留 10 分钟（因音频焦点被短暂打断而暂停的，等焦点回来，不计时），期间恢复播放不需要重新从后台启动前台服务。
+2. 只做前端那一半：用户手动暂停、来电 / 提示音抢焦点后自动恢复，仍会从后台重启前台服务、照样被静音。
+3. Android 上改用原生播放器（Media3）在服务里放音。能根治 WebView 在后台的各种问题，但改动大，且不解决「前台服务从后台重启没有使用中能力」这条规则本身。
+
+**采用** 方案 1。暂停时通知仍是可点「播放」的媒体通知，只是 10 分钟内划不掉；超过 10 分钟离开前台，之后从通知 / 锁屏 / 耳机按钮恢复走 MediaSession 回调，有系统给的临时许可。荣耀自己的冻结器（`HnFreezerController`）在播放中冻结过应用进程约 1 秒、冻不了 WebView 渲染进程，与这两个现象无关。
+
+**留痕** `app/src/stores/player.ts`（`pause` / `ended` 监听）、`app/src-tauri/plugins/ot-media/android/src/main/java/io/github/yaw0110/otmedia/MediaPlaybackService.kt:leaveForeground`、`PAUSE_KEEP_FOREGROUND_MS`、`applySnapshot`；`docs/wiki/platform/architecture.md`「Tauri 壳」。
