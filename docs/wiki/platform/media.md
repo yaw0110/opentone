@@ -4,6 +4,7 @@ summary: /api/stream 怎么把平台的音频交给 WebView（直通代理、Web
 code:
   - sidecar/internal/api/media.go
   - sidecar/internal/api/cover.go
+  - app/src/ui/cover.ts
   - sidecar/internal/netguard/netguard.go
   - sidecar/internal/stream/cache.go
   - sidecar/internal/stream/format.go
@@ -35,7 +36,9 @@ updated: 2026-12-14
 5. **声明“必须先缓存再播”的音源走缓存模式**（插件 `stream.cacheFirst`，例如不能按 Range 读取的流）：先整首取回落盘再 `ServeContent`。`handleStream` 不认平台 id，只问 `sidecar/internal/provider/stream_policy.go:StreamPolicyOf`（`StreamPolicy{CacheFirst, DefaultExt}`，没声明的缺省 mp3）；这个策略是内部的，不进 `/api/platforms`（R-48）。`?mode=cache` 也能对任何平台强制，前端目前不用。缓存文件的扩展名依次取：歌曲自带 → 解析出的 URL 的扩展名 → 平台的 `DefaultExt`。
 6. **音频 URL 缓存 10 分钟、最多 512 条**（`urlCache`），歌词缓存 30 分钟（`lyricsCache`）；**URL 不缓存失败**。试听 URL 的 `preview` 标记（`/api/url` 返回）告诉前端这是约 30 秒的试听。
 7. **试听缓存**（`sidecar/internal/stream/cache.go:Cache`）：目录 `<数据目录>/stream-cache`（Mac：`~/Library/Caches/opentone/stream-cache`），文件名 `<平台>-<清洗后的歌曲 id>.<扩展名>`；**同一首歌的并发请求只做一次**（`singleflight`）；每次写完后检查总大小，超过 **1 GiB**（`maxCacheBytes`）就按**修改时间从旧到新**删文件直到不超；命中时刷新修改时间（近似 LRU）。写入先到 `.part` 再改名，`.part` 不参与淘汰。缓存可随时整个删除。
-8. **封面代理** `/api/cover?u=…&token=…` 供前端在 canvas 里取色（平台图片服务器不发 CORS 头）：只接受 `http/https`，不访问本机与内网地址（`sidecar/internal/netguard/netguard.go:Client`，封面地址可能来自音源插件），上限 5 MB，10 秒超时，必须是 `image/*`，响应 `Cache-Control: private, max-age=86400`。另外前端对 `http://` 封面一律走这个代理（Tauri 的 CSP 不放行外部 http 图片，`app/src/api.ts:coverSrc`）。
+8. **封面**：界面里的封面一律用 `app/src/ui/CoverImg.vue`（逻辑在 `app/src/ui/cover.ts:useCover`），不直接写 `<img>`。`https` 封面先直接向图片服务器要；失败、或 2.5 秒（`SLOW_MS`）还没加载完，改走封面代理，并且这次运行里该主机后面的封面直接走代理；代理也取不到时再直连一次、不限时；都不行才显示占位。换了封面地址就从头来过，上一张坏图不会影响下一首（D-60）。`http://` 封面只走代理（Tauri 的 CSP 不放行外部 http 图片，`app/src/api.ts:coverSrc`）。前端同时最多 2 张封面走代理（`MAX_PROXIED`）：webview 到 sidecar 最多 6 条连接，要留给音频流、事件流与接口。
+   **封面代理** `/api/cover?u=…&token=…`（`sidecar/internal/api/cover.go:Server.handleCover`）只接受 `http/https`，不访问本机与内网地址（`sidecar/internal/netguard/netguard.go:Client`，封面地址可能来自音源插件，也因此不走系统代理），上限 5 MB，总共 10 秒，必须是 `image/*`，响应 `Cache-Control: private, max-age=86400`。图片服务器 1.2 秒没回就再发一个请求、3 秒再发一个，取最先成功的（`sidecar/internal/api/cover.go:fetchCover`）。取到的图存 `<数据目录>/cover-cache`（上限 200 MB，淘汰规则同试听缓存），下次启动不用再取。
+   封面多大由音源插件决定：主程序不改写地址，插件应给缩略图地址（`docs/PLUGIN-API.md`）。搜索里合并的一行，首选版本没有封面时显示其它版本的（`app/src/ui/SongList.vue:coverOf`）。
 9. **客户端分两种**（`sidecar/internal/provider/httpclient.go`）：`searchClient` 整体 20 秒超时；`StreamClient` 只限制拨号、TLS 与等响应头（20 秒），**不限 body**——音频流长度不定，靠请求的 context 取消。**音源插件的歌**改用带本机 / 内网防护的同类客户端（`sidecar/internal/provider/httpclient.go:FetchClient`），请求头是平台头加 `url()` 返回的头（`sidecar/internal/provider/provider.go:FetchHeaders`），见 [plugins.md](plugins.md)。
 10. **ffmpeg 的查找**（`sidecar/internal/transcode/ffmpeg.go:findTool`）：先试 Homebrew 的固定路径（`/opt/homebrew/opt/ffmpeg/bin`、`/usr/local/opt/ffmpeg/bin`、`/opt/homebrew/bin`、`/usr/local/bin`），再试 `PATH`；每个候选都实际执行 `-version` 验证能跑（`PATH` 里可能有坏掉的 `ffmpeg-full` 链接）。**找到就在进程生命周期内缓存，没找到缓存 30 秒**（用户可能刚装）。`ffprobe` 同理。**应用不捆绑 ffmpeg**（是否捆绑待评估，体积大）。
 11. **ffmpeg 的用途**：下载后转 MP3（`Convert`，码率取设置与源码率的较小值 `EffectiveBitrate`，写 ID3v2.4 标签与封面）、写标签（`WriteTagsInPlace`，重封装）、导出转码（mp3 / flac / m4a / wav）、上面的 ogg → m4a 试听；`ffprobe` 用于下载后的校验与码率时长（`transcode.Probe`）。
@@ -76,11 +79,11 @@ flowchart TD
 | 试听缓存 | `sidecar/internal/stream/cache.go` | `Cache`、`Cache.Ensure`、`maxCacheBytes`、`Cache.evictLocked` |
 | ffmpeg 封装 | `sidecar/internal/transcode/ffmpeg.go`、`sidecar/internal/transcode/tags.go` | `FindFFmpeg`、`findTool`、`Convert`、`WriteTagsInPlace`、`Probe`、`EffectiveBitrate` |
 | 下载 / 导出里的转码与落盘 | `sidecar/internal/download/queue.go`、`sidecar/internal/download/export.go`、`sidecar/internal/download/move.go` | `Queue.EnqueueExport`、`moveFile`、`openPart`、`commitDownload` |
-| 前端 | `app/src/api.ts` | `streamUrl`、`coverSrc`、`coverProxyUrl` |
+| 前端 | `app/src/api.ts` | `streamUrl`、`coverSrc`、`coverProxyUrl`；封面组件见 `app/src/ui/CoverImg.vue`、`app/src/ui/cover.ts` |
 
 ## 数据
 
-- 试听缓存：`<数据目录>/stream-cache/`（上限 1 GiB），不在数据库里。
+- 试听缓存：`<数据目录>/stream-cache/`（上限 1 GiB），封面缓存：`<数据目录>/cover-cache/`（上限 200 MB），不在数据库里。
 - 下载暂存：`config.DownloadScratchDir`（Mac：`~/Library/Caches/opentone`；手机：`<root>/cache`）。
 - 设置项：`downloadFormat`（`mp3` / `original`）、`mp3Bitrate`（128 / 192 / 320）、`writeLrc`、`embedLyrics`（`config.toml`，`sidecar/internal/config/config.go:File`）。
 

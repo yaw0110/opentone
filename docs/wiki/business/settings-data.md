@@ -69,7 +69,7 @@ kv 键的格式 `^[a-z][a-z0-9_-]{0,63}$`（`sidecar/internal/api/userdata.go:st
 | `config.toml`、`agent.toml`、`plugin-settings.json`、`mcp-runtime.json` | `~/Library/Application Support/opentone/` | 应用数据目录根 |
 | 音源插件文件 `plugins/<id>.js` | 与数据库同目录（默认同上） | `<根>/data/plugins/` |
 | 数据库 `opentone.db`（下载记录、歌单、播放历史、播放器状态、映射、规则、黑名单、助手会话） | 同上（`config.DesktopDBPath`）；显式 `--data` 时在 data 目录 | `<根>/data/` |
-| 播放缓存 `stream-cache/`（上限 1 GiB） | `~/Library/Caches/opentone/`（`DefaultDataDir`） | `<根>/data/` |
+| 播放缓存 `stream-cache/`（上限 1 GiB）、封面缓存 `cover-cache/`（上限 200 MB） | `~/Library/Caches/opentone/`（`DefaultDataDir`） | `<根>/data/` |
 | 日志 `logs/sidecar.log` | `~/Library/Caches/opentone/logs/`；超过 5 MB 轮转，共 3 份（`.1`、`.2`），写出前脱敏 | `<根>/data/logs/` |
 | 下载的音乐 | `~/Music/OpenTone` | 系统音乐目录 `…/OpenTone`；无权限时退到 `<根>/downloads` |
 

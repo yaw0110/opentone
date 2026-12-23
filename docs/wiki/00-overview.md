@@ -90,7 +90,7 @@ flowchart LR
 | 配置 `config.toml`、模型服务 `agent.toml` | `~/Library/Application Support/opentone/` | 权限 0600；`agent.toml` 含模型 Key，永不打印 |
 | 数据库 `opentone.db` | 同上 | 歌单、历史、下载记录、映射、黑名单、规则、agent 会话……（[platform/data-store.md](platform/data-store.md)）。显式 `--data` 启动时库留在 data 目录 |
 | 外部 agent 凭证 `mcp-runtime.json` | 同上 | 只在设置里打开「外部 agent」时存在 |
-| 试听缓存、日志、下载暂存 | `~/Library/Caches/opentone/`（`stream-cache/`、`logs/sidecar.log`） | 可随时清理；日志已脱敏 |
+| 试听缓存、日志、下载暂存 | `~/Library/Caches/opentone/`（`stream-cache/`、`cover-cache/`、`logs/sidecar.log`） | 可随时清理；日志已脱敏 |
 | 下载的音乐 | `~/Music/OpenTone`（可在设置里改） | 用户的文件，应用不会无故删除 |
 | 前端的小偏好 | 浏览器 `localStorage`（主题 `mh:theme` 等）与库里的 `kv` 表（播放队列、模式、工作区布局） | |
 

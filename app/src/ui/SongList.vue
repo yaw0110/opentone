@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { coverSrc, fmtDuration, type MergedSong, type Song } from "../api";
+import { fmtDuration, type MergedSong, type Song } from "../api";
 import { desktopDownloadTools, openExternal } from "../platform";
 import { platformInfos, platformLabel } from "../platforms";
 import { useBlacklistStore } from "../stores/blacklist";
@@ -12,6 +12,7 @@ import type { QueueOrigin } from "../utils/queue";
 import Icon from "./Icon.vue";
 import { rowClickPlays } from "./songRow";
 import { openVersionPicker } from "./versionPickerState";
+import CoverImg from "./CoverImg.vue";
 
 const props = defineProps<{
   songs: Song[] | MergedSong[];
@@ -140,8 +141,8 @@ function dl(row: Song) {
   const state = !t ? "idle" : t.status === "done" ? "done" : t.status === "error" ? "error" : "active";
   return { task: t, state, pct: Math.round((t?.progress || 0) * 100) } as const;
 }
-/** Some platforms refuse hot-linked covers; show the placeholder tile instead of a broken image. */
-const hideBroken = (e: Event) => ((e.target as HTMLImageElement).style.opacity = "0");
+/** A merged row whose first version has no cover shows the one another version of the same song has. */
+const coverOf = (row: Song) => row.cover || (row as MergedSong).sources?.find((s) => s.cover)?.cover;
 const dlTitle = {
   idle: "下载",
   active: "下载中",
@@ -218,8 +219,7 @@ function onMenuKey(e: KeyboardEvent) {
         <span class="idx num">{{ index + 1 }}</span>
         <Icon :name="isCurrent(song) && player.playing ? 'volume' : 'play'" :size="16" :filled="!isCurrent(song)" class="go" />
       </button>
-      <img v-if="coverSrc(song.cover)" :src="coverSrc(song.cover)" alt="" class="cover" loading="lazy" decoding="async" referrerpolicy="no-referrer" @error="hideBroken" />
-      <div v-else class="cover" />
+      <CoverImg :src="coverOf(song)" class="cover" />
       <div class="main-col">
         <div class="name ellipsis" :title="song.name">
           {{ song.name }}

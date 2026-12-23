@@ -145,7 +145,7 @@ module.exports = {
 | `artist` `album` | string | ≤ 256 |
 | `albumId` | string | |
 | `duration` | number | 秒 |
-| `cover` | string | http(s) 图片地址，域名要在 `@hosts` 里（不在的会被丢掉，不算错误），不能是本机或内网地址 |
+| `cover` | string | http(s) 图片地址，域名要在 `@hosts` 里（不在的会被丢掉，不算错误），不能是本机或内网地址。请给缩略图（约 500 像素）而不是原图：列表一屏几十张，原图会加载得很慢 |
 | `link` | string | 网页地址 |
 | `ext` | string | 已知的扩展名（`mp3` `flac` `m4a`…） |
 | `playable` | boolean | 默认 true。false 时 OpenTone 会按自己的规则找别的版本，并当场告诉用户 |
@@ -302,7 +302,7 @@ throw ot.error("vip_required", "这首要会员");
 
 ## 9a. 检查工具
 
-OpenTone 仓库带一个命令行检查工具，对真实接口逐项调用你的插件（搜索两页、播放地址并取音频开头确认是音频、歌词、榜单、歌单、专辑），退出码是失败项数：
+OpenTone 仓库带一个命令行检查工具，对真实接口逐项调用你的插件（搜索两页、播放地址并取音频开头确认是音频、歌词、榜单、歌单、专辑，以及各列表的封面：有封面的行不到八成、抽查的图不到八成能打开、或平均超过 300 KB 都算失败），退出码是失败项数：
 
 ```bash
 cd sidecar
@@ -310,7 +310,7 @@ go run ./cmd/opentone-plugin-check -q 晴天 -set token=xxx /path/to/plugin.js
 go run ./cmd/opentone-plugin-check -q 晴天 -source alpha /path/to/pack.js
 ```
 
-`@api 2` 的文件默认逐个音源检查；`-source <音源 id>` 只检查其中一个。播放地址默认按自动和 `high` 各取一次；`-quality ,standard,lossless` 改成别的档位组合（空项 = 自动）。
+`@api 2` 的文件默认逐个音源检查；`-source <音源 id>` 只检查其中一个。播放地址默认按自动和 `high` 各取一次；`-quality ,standard,lossless` 改成别的档位组合（空项 = 自动）。音源本来就没有封面时用 `-skip-covers` 跳过封面检查。
 
 ## 10. 版本兼容
 

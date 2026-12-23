@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef } from "vue";
 import { useRouter } from "vue-router";
-import { albumsSearch, coverSrc, playlistsSearch, searchStream, type MergedSong, type Playlist, type SearchResult, type Song } from "../api";
+import { albumsSearch, playlistsSearch, searchStream, type MergedSong, type Playlist, type SearchResult, type Song } from "../api";
 import NoSources from "../components/NoSources.vue";
 import { platformInfos, platformLabel } from "../platforms";
 import { useBlacklistStore } from "../stores/blacklist";
@@ -9,6 +9,7 @@ import { useSettingsStore } from "../stores/settings";
 import Icon from "../ui/Icon.vue";
 import ScrollRow from "../ui/ScrollRow.vue";
 import SongList from "../ui/SongList.vue";
+import CoverImg from "../ui/CoverImg.vue";
 
 type Kind = "song" | "playlist" | "album";
 const kinds: { id: Kind; label: string }[] = [
@@ -261,8 +262,7 @@ function open(p: Playlist) {
     <template v-else>
       <div v-if="lists.length" class="cover-grid">
         <button v-for="p in lists" :key="`${p.platform}:${p.id}`" type="button" class="cover-card" @click="open(p)">
-          <img v-if="coverSrc(p.cover)" :src="coverSrc(p.cover)" alt="" class="art" loading="lazy" />
-          <div v-else class="art" />
+          <CoverImg :src="p.cover" class="art" />
           <strong>{{ p.name }}</strong>
           <span>{{ platformLabel(p.platform) }}{{ p.creator ? ` · ${p.creator}` : "" }}</span>
         </button>

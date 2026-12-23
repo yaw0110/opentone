@@ -4,7 +4,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/yaw0110/opentone/sidecar/internal/netguard"
 	"github.com/yaw0110/opentone/sidecar/internal/provider"
@@ -56,6 +58,50 @@ func TestCoverProxy(t *testing.T) {
 	for _, bad := range []string{"file:///etc/passwd", "ftp://x/a.png", "not a url", ""} {
 		if rr := get(bad, token); rr.Code != 400 {
 			t.Fatalf("%q: want 400, got %d", bad, rr.Code)
+		}
+	}
+}
+
+// D-60: an image host that hangs on some connections must not cost the whole timeout, and a cover
+// fetched once is served from disk.
+func TestCoverProxyHedgesAndCaches(t *testing.T) {
+	netguard.SetAllowLoopback(true)
+	defer netguard.SetAllowLoopback(false)
+	var hits atomic.Int32
+	release := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch n := hits.Add(1); {
+		case r.URL.Path == "/flaky.png" && n == 1:
+			w.WriteHeader(503)
+			return
+		case r.URL.Path == "/hang.png" && n == 1:
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write([]byte("img"))
+	}))
+	defer upstream.Close()
+	defer close(release)
+	srv, token, _ := newTestServer(t, provider.NewRegistry(&provider.Fake{IDVal: "qq", NameVal: "QQ"}))
+	h := srv.Handler()
+	for _, p := range []string{"/hang.png", "/flaky.png"} {
+		hits.Store(0)
+		start := time.Now()
+		for i := 0; i < 2; i++ {
+			rr := doReq(t, h, "GET", "/api/cover?u="+url.QueryEscape(upstream.URL+p), token, nil)
+			if rr.Code != 200 || rr.Body.String() != "img" || rr.Header().Get("Content-Type") != "image/png" {
+				t.Fatalf("%s #%d: code=%d body=%q", p, i, rr.Code, rr.Body.String())
+			}
+		}
+		if d := time.Since(start); d > 5*time.Second {
+			t.Fatalf("%s took %s", p, d)
+		}
+		if n := hits.Load(); n != 2 {
+			t.Fatalf("%s: want 2 upstream requests (one bad, one good, then the cache), got %d", p, n)
 		}
 	}
 }

@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { coverSrc, fmtDuration, type Song } from "../../../api";
+import { fmtDuration, type Song } from "../../../api";
 import { platformLabel } from "../../../platforms";
 import { usePlayerStore } from "../../../stores/player";
 import { useWorkspaceStore } from "../../../stores/workspace";
 import Icon from "../../../ui/Icon.vue";
 import SongList from "../../../ui/SongList.vue";
+import CoverImg from "../../../ui/CoverImg.vue";
 
 const player = usePlayerStore();
 const ws = useWorkspaceStore();
@@ -17,15 +18,13 @@ function removeAt(song: Song) {
   const i = player.q.songs.findIndex((s) => key(s) === key(song));
   if (i >= 0) player.removeQueueAt(i);
 }
-const hideBroken = (e: Event) => ((e.target as HTMLImageElement).style.opacity = "0");
 </script>
 
 <template>
   <div class="now">
     <div v-if="cur" class="card">
       <div class="art">
-        <img v-if="coverSrc(cur.cover)" :src="coverSrc(cur.cover)" alt="" referrerpolicy="no-referrer" @error="hideBroken" />
-        <Icon v-else name="play" :size="26" />
+        <CoverImg :src="cur.cover"><Icon name="play" :size="26" /></CoverImg>
       </div>
       <div class="meta">
         <div class="name ellipsis" :title="cur.name">{{ cur.name }}</div>

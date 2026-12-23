@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { coverSrc, fmtDuration } from "../api";
+import { fmtDuration } from "../api";
 import { openExternal } from "../platform";
 import { platformLabel } from "../platforms";
 import { useLibraryStore } from "../stores/library";
 import { usePlayerStore } from "../stores/player";
 import Icon from "../ui/Icon.vue";
 import { openVersionPicker } from "../ui/versionPickerState";
+import CoverImg from "../ui/CoverImg.vue";
 
 const player = usePlayerStore();
 const lib = useLibraryStore();
@@ -46,7 +47,7 @@ function openPlaying(e: MouseEvent) {
     <div class="meta" @click="openPlaying">
       <template v-if="song">
         <button type="button" class="art" title="展开播放页" @click="player.lyricsOpen = true">
-          <img v-if="coverSrc(song.cover)" :src="coverSrc(song.cover)" alt="" />
+          <CoverImg :src="song.cover" />
           <span class="art-hint"><Icon name="expand" :size="16" /></span>
         </button>
         <div class="text">
