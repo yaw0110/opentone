@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { coverSrc, type PlaylistSort, type Song } from "../../../api";
+import { type PlaylistSort, type Song } from "../../../api";
 import { DEFAULT_ID, useLibraryStore } from "../../../stores/library";
 import { usePlayerStore } from "../../../stores/player";
 import { useWorkspaceStore } from "../../../stores/workspace";
@@ -9,6 +9,7 @@ import PlaylistSortSelect from "../../../ui/PlaylistSortSelect.vue";
 import SongList from "../../../ui/SongList.vue";
 import { normalizePlaylistSort, sortPlaylistSongs, songRowKey } from "../../../utils/playlistSort";
 import { userPlaylistOrigin } from "../../../utils/queueOrigin";
+import CoverImg from "../../../ui/CoverImg.vue";
 
 const lib = useLibraryStore();
 const player = usePlayerStore();
@@ -51,9 +52,8 @@ const focusTick = computed(() => fl.value?.focusTick);
 
 const recentFirst = computed(() => [...lib.playlists].sort((a, b) => (a.id === DEFAULT_ID ? -1 : b.id === DEFAULT_ID ? 1 : b.createdAt - a.createdAt)));
 function coverOf(songs: Song[]) {
-  return coverSrc(songs.find((s) => s.cover)?.cover);
+  return songs.find((s) => s.cover)?.cover;
 }
-const hideBroken = (e: Event) => ((e.target as HTMLImageElement).style.opacity = "0");
 </script>
 
 <template>
@@ -86,8 +86,7 @@ const hideBroken = (e: Event) => ((e.target as HTMLImageElement).style.opacity =
         <li v-for="p in recentFirst" :key="p.id">
           <button type="button" class="item" :class="{ fresh: ws.flash?.playlistId === p.id }" @click="ws.playlistId = p.id">
             <span class="cv">
-              <img v-if="coverOf(p.songs)" :src="coverOf(p.songs)" alt="" referrerpolicy="no-referrer" @error="hideBroken" />
-              <Icon v-else name="heart" :size="18" />
+              <CoverImg :src="coverOf(p.songs)"><Icon name="heart" :size="18" /></CoverImg>
             </span>
             <span class="tx">
               <span class="name ellipsis">{{ p.name }}</span>

@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { RouterLink } from "vue-router";
-import { coverSrc } from "../api";
 import NoSources from "../components/NoSources.vue";
 import { useToplists } from "../composables/useToplists";
 import { platformInfos } from "../platforms";
 import { usePlayerStore } from "../stores/player";
 import SongList from "../ui/SongList.vue";
 import { toplistOrigin } from "../utils/queueOrigin";
+import CoverImg from "../ui/CoverImg.vue";
 
 const player = usePlayerStore();
 const { tabs, platform, lists, listId, songs, loading } = useToplists();
@@ -20,7 +20,6 @@ function queueAll() {
   void player.appendToQueue(songs.value, origin.value);
 }
 
-const hideBroken = (e: Event) => ((e.target as HTMLImageElement).style.opacity = "0");
 </script>
 
 <template>
@@ -61,15 +60,7 @@ const hideBroken = (e: Event) => ((e.target as HTMLImageElement).style.opacity =
           :class="{ active: l.id === listId }"
           @click="listId = l.id"
         >
-          <img
-            v-if="coverSrc(l.cover)"
-            :src="coverSrc(l.cover)"
-            alt=""
-            loading="lazy"
-            decoding="async"
-            referrerpolicy="no-referrer"
-            @error="hideBroken"
-          />
+          <CoverImg v-if="l.cover" :src="l.cover" class="art" />
           <span class="ellipsis">{{ l.name }}</span>
         </button>
       </div>
@@ -128,7 +119,7 @@ const hideBroken = (e: Event) => ((e.target as HTMLImageElement).style.opacity =
   background: var(--select);
   color: var(--text);
 }
-.side-item img {
+.side-item .art {
   width: 36px;
   height: 36px;
   flex-shrink: 0;

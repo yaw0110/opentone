@@ -81,8 +81,12 @@ await T("L02", "我的 → 本地音乐：列出、筛选、封面、没有下�
   const rows = await p.locator("main .songs .row").allInnerTexts();
   check(rows.length === 1 && /十年/.test(rows[0]) && /陈奕迅/.test(rows[0]), "筛选「十年」：" + rows.join(" | "));
   await p.getByRole("button", { name: "播放全部" }).click();
-  await sleep(1600);
-  const bar = await p.locator("footer, [role=contentinfo]").first().innerText();
+  // The first second shows after 1.3–1.6 s in WebKit: wait for it instead of reading once at a fixed time.
+  let bar = "";
+  for (let i = 0; i < 50 && !/0:0[1-3]\s*\/\s*0:03/.test(bar); i++) {
+    await sleep(100);
+    bar = await p.locator("footer, [role=contentinfo]").first().innerText();
+  }
   check(/十年/.test(bar), "播放条应显示「十年」：" + bar.slice(0, 80));
   // The 3-second file really plays: the elapsed time moved and the length came from the file.
   const m = bar.match(/(\d+):(\d\d)\s*\/\s*(\d+):(\d\d)/);

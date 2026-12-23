@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { albumsSongs, coverSrc, playlistsSongs, type Song } from "../../../api";
+import { albumsSongs, playlistsSongs, type Song } from "../../../api";
 import { platformLabel } from "../../../platforms";
 import { usePlayerStore } from "../../../stores/player";
 import { useWorkspaceStore } from "../../../stores/workspace";
 import Icon from "../../../ui/Icon.vue";
 import SongList from "../../../ui/SongList.vue";
 import { collectionOrigin } from "../../../utils/queueOrigin";
+import CoverImg from "../../../ui/CoverImg.vue";
 
 /** A platform playlist or album opened from the conversation: the same songs the assistant read. */
 const ws = useWorkspaceStore();
@@ -39,7 +40,6 @@ async function load() {
   }
 }
 watch(() => ws.collection?.seq, load, { immediate: true });
-const hideBroken = (e: Event) => ((e.target as HTMLImageElement).style.opacity = "0");
 </script>
 
 <template>
@@ -47,8 +47,7 @@ const hideBroken = (e: Event) => ((e.target as HTMLImageElement).style.opacity =
     <div class="head">
       <button type="button" class="icon-btn" aria-label="返回" title="返回" @click="ws.closeCollection()"><Icon name="back" /></button>
       <span class="cv">
-        <img v-if="coverSrc(c.cover)" :src="coverSrc(c.cover)" alt="" referrerpolicy="no-referrer" @error="hideBroken" />
-        <Icon v-else :name="c.kind === 'album' ? 'grid' : 'heart'" :size="18" />
+        <CoverImg :src="c.cover"><Icon :name="c.kind === 'album' ? 'grid' : 'heart'" :size="18" /></CoverImg>
       </span>
       <div class="ht">
         <div class="name ellipsis" :title="c.name">{{ c.name }}</div>

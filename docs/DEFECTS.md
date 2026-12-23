@@ -42,6 +42,8 @@
 | D-35 | 在输入框里按 ⌘↵ / Ctrl+↵，同一次按键既发出消息又批准了第一张确认卡 | 已修 |
 | D-36 | WebKit（含 macOS 的 Tauri 窗口）里用鼠标打开模型设置弹层或窄屏工作区抽屉，按 Esc 关闭后焦点落到 body，没有回到打开它的按钮 | 已修 |
 | D-37 | agent 撤销用整份歌单快照，盖掉回显之后用户的手动改动 | 已修 |
+| D-59 | Android 17 后台播放换歌后没声音，或进度条到头不放了 | 已修 |
+| D-60 | 封面加载很慢；一张坏图之后，同一位置后面的歌也没有封面 | 已修 |
 
 ---
 
@@ -973,3 +975,18 @@ Structured content does not match the tool's output schema: #: Instance does not
 **采用** 方案 1。暂停时通知仍是可点「播放」的媒体通知，只是 10 分钟内划不掉；超过 10 分钟离开前台，之后从通知 / 锁屏 / 耳机按钮恢复走 MediaSession 回调，有系统给的临时许可。荣耀自己的冻结器（`HnFreezerController`）在播放中冻结过应用进程约 1 秒、冻不了 WebView 渲染进程，与这两个现象无关。
 
 **留痕** `app/src/stores/player.ts`（`pause` / `ended` 监听）、`app/src-tauri/plugins/ot-media/android/src/main/java/io/github/yaw0110/otmedia/MediaPlaybackService.kt:leaveForeground`、`PAUSE_KEEP_FOREGROUND_MS`、`applySnapshot`；`docs/wiki/platform/architecture.md`「Tauri 壳」。
+
+## D-60 封面加载很慢；一张坏图之后，同一位置后面的歌也没有封面
+
+**现象** 用户反馈「歌曲图片加载过慢，或者是没有图片」。实测（2026-12-23，macOS）分四种：① 有的图片服务器时好时坏：同一地址直连 6 次，3 次 15 秒内没有取完、另外几次 0.2–2 秒，webview 会一直等；② 播放页、「正在播放」等固定位置的 `<img>` 加载失败后被设成透明 / 隐藏（`hideBroken`），换歌只换 `src`，之后的封面都看不见；底部播放条与搜索的歌单 / 专辑卡没有失败处理；③ 封面代理只在 webview 里缓存，地址带端口与令牌，每次启动都变，等于重启就失效；④ 部分音源插件给的是原图（最大 4000 像素、1.8 MB）或没给封面，属于插件，在插件里改。
+
+**复现** `app/src/ui/cover.test.ts`「shows the next song's cover after a broken one」「tries the sidecar when the direct load fails or hangs…」；`sidecar/internal/api/cover_test.go:TestCoverProxyHedgesAndCaches`（第一个请求挂住 / 回 503；第二次不再访问上游）。
+
+**方案**
+1. 只修失败处理（换 `src` 时把透明恢复）。图片服务器挂住时仍然一直等。
+2. 所有封面都经 sidecar 取、缩小并缓存。最省流量，但 webview 到 sidecar 只有 6 条连接，一屏封面会堵住播放与接口；还要在 sidecar 里解码各种图片格式。
+3. 平时直连；失败或 2.5 秒没加载完才走 sidecar，由它补发请求并把图片存盘，同时最多 2 张。
+
+**采用** 方案 3，全应用共用一个 `CoverImg`。图片多大仍由插件给的地址决定，主程序不写任何平台的缩略图规则。为了以后能发现，`opentone-plugin-check` 加了封面检查：有封面的行不到八成、抽查的图不到八成能打开、或平均超过 300 KB 都算失败（缺图与大图平时不报错，之前的检查全过）。
+
+**留痕** `app/src/ui/CoverImg.vue`、`app/src/ui/cover.ts`、`app/src/ui/SongList.vue:coverOf`、`sidecar/internal/api/cover.go`、`sidecar/internal/stream/cache.go:NewCacheAt`、`sidecar/cmd/opentone-plugin-check/covers.go:judgeCovers`；`docs/wiki/platform/media.md` 第 8 条。

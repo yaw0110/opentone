@@ -13,8 +13,9 @@ import {
   verifySummary,
   type DlFilter,
 } from "../utils/downloadStatus";
-import { coverSrc, type DownloadTask, type ExportRequest } from "../api";
+import { type DownloadTask, type ExportRequest } from "../api";
 import { desktopDownloadTools } from "../platform";
+import CoverImg from "../ui/CoverImg.vue";
 
 const dl = useDownloadsStore();
 const desktopTools = desktopDownloadTools();
@@ -127,7 +128,6 @@ function progressPct(t: DownloadTask) {
   return Math.round((t.progress || 0) * 100);
 }
 
-const hideBroken = (e: Event) => ((e.target as HTMLImageElement).style.opacity = "0");
 
 const filters: { id: DlFilter; label: string }[] = [
   { id: "all", label: "全部" },
@@ -191,17 +191,7 @@ watch(tab, () => {
             :aria-label="`选择 ${t.song.name}`"
             @change="toggle(t.id)"
           />
-          <img
-            v-if="coverSrc(t.song.cover)"
-            :src="coverSrc(t.song.cover)"
-            alt=""
-            class="cover"
-            loading="lazy"
-            decoding="async"
-            referrerpolicy="no-referrer"
-            @error="hideBroken"
-          />
-          <div v-else class="cover" />
+          <CoverImg :src="t.song.cover" class="cover" />
           <div class="meta">
             <div class="title ellipsis" :title="`${t.song.name} — ${t.song.artist}`">
               {{ t.song.name }}
@@ -289,17 +279,7 @@ watch(tab, () => {
     <template v-else>
       <div v-if="dl.exports.length" class="list">
         <div v-for="t in dl.exports" :key="t.id" class="row export-row">
-          <img
-            v-if="coverSrc(t.song?.cover)"
-            :src="coverSrc(t.song.cover)"
-            alt=""
-            class="cover"
-            loading="lazy"
-            decoding="async"
-            referrerpolicy="no-referrer"
-            @error="hideBroken"
-          />
-          <div v-else class="cover" />
+          <CoverImg :src="t.song?.cover" class="cover" />
           <div class="meta">
             <div class="title ellipsis">{{ t.song?.name || t.inPath || t.id }}</div>
             <div class="status">

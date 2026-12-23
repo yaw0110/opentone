@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { coverSrc, fmtDuration, lyrics as fetchLyrics } from "../api";
+import { fmtDuration, lyrics as fetchLyrics } from "../api";
 import { desktopDownloadTools } from "../platform";
 import { platformLabel } from "../platforms";
 import { usePlayerStore } from "../stores/player";
 import { useLibraryStore } from "../stores/library";
 import { parseLrc, type LrcLine } from "../utils/lrc";
 import Icon from "../ui/Icon.vue";
+import CoverImg from "../ui/CoverImg.vue";
 
 type LyricsLayout = "lyrics" | "cover";
 const LAYOUT_KEY = "mh:lyricsLayout";
@@ -119,10 +120,6 @@ function onKey(e: KeyboardEvent) {
   }
 }
 
-function hideBroken(e: Event) {
-  (e.target as HTMLImageElement).style.display = "none";
-}
-
 watch([() => player.lyricsOpen, song], loadLyrics, { immediate: true });
 watch(
   () => player.lyricsOpen,
@@ -179,15 +176,7 @@ onBeforeUnmount(() => {
 
       <div class="np-stage">
         <aside v-if="layout === 'cover'" class="np-left">
-          <img
-            v-if="coverSrc(song?.cover)"
-            :src="coverSrc(song?.cover)"
-            alt=""
-            class="np-cover"
-            loading="lazy"
-            @error="hideBroken"
-          />
-          <div v-else class="np-cover placeholder" aria-hidden="true" />
+          <CoverImg :src="song?.cover" class="np-cover" />
           <h1 class="np-cover-title">{{ song?.name || "未在播放" }}</h1>
           <p v-if="song" class="np-cover-artist">
             {{ song.artist }}
@@ -217,15 +206,7 @@ onBeforeUnmount(() => {
       <footer class="np-dock" :style="{ zoom: dockScale }">
         <div class="np-meta">
           <template v-if="layout === 'lyrics'">
-            <img
-              v-if="coverSrc(song?.cover)"
-              :src="coverSrc(song?.cover)"
-              alt=""
-              class="np-thumb"
-              loading="lazy"
-              @error="hideBroken"
-            />
-            <div v-else class="np-thumb placeholder" aria-hidden="true" />
+            <CoverImg :src="song?.cover" class="np-thumb" />
             <div class="np-meta-text">
               <div class="np-title ellipsis">{{ song?.name || "未在播放" }}</div>
               <div class="np-artist ellipsis">
@@ -357,9 +338,6 @@ onBeforeUnmount(() => {
   border-radius: var(--r-card);
   object-fit: cover;
   background: var(--press);
-}
-.np-cover.placeholder {
-  display: block;
 }
 .np-cover-title {
   margin: calc(1.7 * var(--u)) 0 4px;
@@ -493,9 +471,6 @@ onBeforeUnmount(() => {
   object-fit: cover;
   background: var(--press);
   flex-shrink: 0;
-}
-.np-thumb.placeholder {
-  display: block;
 }
 .np-meta-text {
   min-width: 0;

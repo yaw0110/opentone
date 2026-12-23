@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from "vue";
-import { coverSrc, type Song } from "../../api";
+import { type Song } from "../../api";
 import { platformLabel } from "../../platforms";
 import { useLibraryStore } from "../../stores/library";
 import { usePlayerStore } from "../../stores/player";
@@ -10,6 +10,7 @@ import Icon from "../../ui/Icon.vue";
 import SongList from "../../ui/SongList.vue";
 import type { ToolItem } from "../../utils/agentStream";
 import { REF_TOOLS, collectionTarget, refCount, resultView, songPicks, type CollectionRow } from "../../utils/resultView";
+import CoverImg from "../../ui/CoverImg.vue";
 
 /** A finished, successful step's result, readable. JSON lives only in the step's 「原始结果」. */
 const props = defineProps<{ step: ToolItem; songs?: Song[] }>();
@@ -78,7 +79,6 @@ function closeLyrics() {
   lyricsOpen.value = false;
   void nextTick(() => lyricsBtn.value?.scrollIntoView({ block: "nearest" }));
 }
-const hideBroken = (e: Event) => ((e.target as HTMLImageElement).style.opacity = "0");
 const DL_ICON: Record<string, "check" | "alert" | "clock" | "download"> = { done: "check", error: "alert", queued: "clock", running: "download" };
 </script>
 
@@ -107,8 +107,7 @@ const DL_ICON: Record<string, "check" | "alert" | "clock" | "download"> = { done
         <li v-for="row in rows" :key="row.platform + ':' + row.id">
           <button type="button" class="col-row" :title="`在音乐区打开「${row.name}」`" @click="openRow(row)">
             <span class="cv">
-              <img v-if="coverSrc(row.cover)" :src="coverSrc(row.cover)" alt="" loading="lazy" referrerpolicy="no-referrer" @error="hideBroken" />
-              <Icon v-else :name="kindIcon" :size="16" />
+              <CoverImg :src="row.cover"><Icon :name="kindIcon" :size="16" /></CoverImg>
             </span>
             <span class="tx">
               <span class="nm ellipsis">{{ row.name }}</span>

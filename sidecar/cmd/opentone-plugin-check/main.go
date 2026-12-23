@@ -1,7 +1,7 @@
 // Command opentone-plugin-check loads a 音源插件 and exercises every capability it exports against the
 // real network, the way OpenTone would call it: search (two pages), url (and the first bytes of the
 // audio, fetched with the same guarded client and headers as playback), lyrics, toplists, playlists,
-// albums. It is a tool for plugin authors (docs/PLUGIN-API.md §9); it contains no platform code.
+// albums, and the covers of each list. It is a tool for plugin authors (docs/PLUGIN-API.md §9); it contains no platform code.
 //
 //	go run ./cmd/opentone-plugin-check [-q 晴天] [-set key=value]... [-v] plugin.js
 //
@@ -92,6 +92,7 @@ func main() {
 	q := flag.String("q", "晴天", "search keyword")
 	verbose := flag.Bool("v", false, "print plugin log lines")
 	noAudio := flag.Bool("skip-audio", false, "do not fetch the first bytes of audio URLs")
+	noCovers := flag.Bool("skip-covers", false, "do not check that rows have covers that load and are thumbnail-sized")
 	source := flag.String("source", "", "check only this source id of a multi-source plugin")
 	qualityList := flag.String("quality", ",high", "comma-separated qualities to ask url() for (\"\" = auto; low, standard, higher, high, lossless)")
 	settings := sets{}
@@ -141,7 +142,7 @@ func main() {
 			report(false, "load "+u.ID, "%s", u.Err)
 			continue
 		}
-		checkSource(u.Plugin, *q, *verbose, *noAudio, strings.Split(*qualityList, ","))
+		checkSource(u.Plugin, *q, *verbose, *noAudio, *noCovers, strings.Split(*qualityList, ","))
 	}
 	fmt.Printf("# %s: %d failed\n", pack.Header.ID, fails)
 	os.Exit(fails)
@@ -157,11 +158,16 @@ func sourceIDs(pack *plugin.Pack) string {
 }
 
 // checkSource exercises every capability one source exports, the way OpenTone calls it.
-func checkSource(p *plugin.Plugin, q string, verbose, noAudio bool, qualities []string) {
+func checkSource(p *plugin.Plugin, q string, verbose, noAudio, noCovers bool, qualities []string) {
 	a := plugin.NewProvider(p)
 	caps := a.Caps()
 	report(true, "load", "%s %s (%s) hosts=%v caps=%+v", p.ID, p.Version, p.Name, p.Hosts, caps)
 
+	covers := func(name string, list []string) {
+		if !noCovers {
+			checkCovers(name, list, fetchCover)
+		}
+	}
 	var sample []model.Song
 	if caps.Search {
 		for page := 1; page <= 2; page++ {
@@ -175,6 +181,7 @@ func checkSource(p *plugin.Plugin, q string, verbose, noAudio bool, qualities []
 			report(len(songs) > 0 || page > 1, name, "%d songs, hasMore=%v, %v; %s", len(songs), more, time.Since(t0).Round(time.Millisecond), songLine(songs, 3))
 			if page == 1 {
 				sample = songs
+				covers("search", songCovers(songs))
 			}
 			if !more {
 				break
@@ -242,6 +249,7 @@ func checkSource(p *plugin.Plugin, q string, verbose, noAudio bool, qualities []
 			report(true, "toplists", "%d lists, first %q (%s)", len(lists), lists[0].Name, lists[0].ID)
 			songs, err := a.ToplistSongs(lists[0].ID)
 			report(err == nil && len(songs) > 0, "toplistSongs", "%d songs %v; %s", len(songs), describe(err), songLine(songs, 2))
+			covers("toplistSongs", songCovers(songs))
 			checkPlay("url (toplist)", songs)
 		}
 	}
@@ -251,8 +259,10 @@ func checkSource(p *plugin.Plugin, q string, verbose, noAudio bool, qualities []
 			return
 		}
 		report(true, name, "%d lists, first %q (%s)", len(lists), lists[0].Name, lists[0].ID)
+		covers(name, listCovers(lists))
 		songs, err := a.PlaylistSongs(lists[0].ID)
 		report(err == nil && len(songs) > 0, name+" → songs", "%d songs %v; %s", len(songs), describe(err), songLine(songs, 2))
+		covers(name+" → songs", songCovers(songs))
 	}
 	if caps.Playlist {
 		if p.Exports["recommendPlaylists"] {
@@ -291,8 +301,10 @@ func checkSource(p *plugin.Plugin, q string, verbose, noAudio bool, qualities []
 			report(false, "searchAlbums", "%d, %v", len(albums), describe(err))
 		} else {
 			report(true, "searchAlbums", "%d albums, first %q (%s)", len(albums), albums[0].Name, albums[0].ID)
+			covers("searchAlbums", listCovers(albums))
 			songs, err := a.AlbumSongs(albums[0].ID)
 			report(err == nil && len(songs) > 0, "albumSongs", "%d songs %v; %s", len(songs), describe(err), songLine(songs, 2))
+			covers("albumSongs", songCovers(songs))
 		}
 	}
 }

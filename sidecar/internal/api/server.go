@@ -57,6 +57,7 @@ type Server struct {
 	db             *store.DB
 	downloads      *download.Queue
 	streamCache    *stream.Cache
+	coverCache     *stream.Cache
 	urlCache       *cache.TTL[*provider.URLResult]
 	toplistCache   *cache.TTL[any]
 	lyricsCache    *cache.TTL[any]
@@ -129,6 +130,10 @@ func New(opts Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	cc, err := stream.NewCacheAt(filepath.Join(dataDir, "cover-cache"), maxCoverCacheBytes)
+	if err != nil {
+		return nil, err
+	}
 	dbPath := opts.DBPath
 	if dbPath == "" {
 		dbPath = filepath.Join(dataDir, "opentone.db")
@@ -158,6 +163,7 @@ func New(opts Options) (*Server, error) {
 		db:           db,
 		downloads:    q,
 		streamCache:  sc,
+		coverCache:   cc,
 		urlCache:     cache.New[*provider.URLResult](10*time.Minute, 512),
 		toplistCache: cache.New[any](5*time.Minute, 512),
 		lyricsCache:  cache.New[any](30*time.Minute, 512),

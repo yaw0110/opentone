@@ -175,7 +175,7 @@ sequenceDiagram
 - **自动刷新**：sidecar 的 `plugins` 事件（`app/src/utils/agentChannel.ts:connectAgent` 的第二个参数）让窗口重读插件列表、`/api/platforms` 与平台开关（`app/src/stores/plugins.ts` 的 `refresh` → 设置 store 的 `init`）；手动操作后也走同一个 `refresh`。
 - 文案集中在 `app/src/utils/pluginView.ts`（能力名、标题、来源、谁请求）；`builtin` 的来源写「随 OpenTone 附带」。
 - **Jamendo 随包版本**：设置菜单与首次启动引导里的「装上 Jamendo」都用 `plugins.builtin` 与已装版本比较（`versionOlder`）；已装同版本不显示，随包版本更新时显示「更新 Jamendo」。`clientId` 设置项带默认值 `38d7ab83`（用户可换成自己的；清空回到默认），429 / 鉴权失败由插件报 `rate_limited`，提示换自己的 client_id 与 `developer.jamendo.com`。Client Secret 不随包、不写进任何文件。
-- 写插件的检查工具：`sidecar/cmd/opentone-plugin-check`（`go run ./cmd/opentone-plugin-check -q 晴天 plugin.js`），对真实接口逐项调用每个导出的能力，并像播放那样取音频开头确认是音频；`-quality` 指定要检查的播放档位。
+- 写插件的检查工具：`sidecar/cmd/opentone-plugin-check`（`go run ./cmd/opentone-plugin-check -q 晴天 plugin.js`），对真实接口逐项调用每个导出的能力，并像播放那样取音频开头确认是音频，抽查各列表的封面（`sidecar/cmd/opentone-plugin-check/covers.go:judgeCovers`；`-skip-covers` 跳过）；`-quality` 指定要检查的播放档位。
 - Android：WebView 的 `<input type="file">` 会打开系统文件选择器。已在模拟器上实测（2026-12-14，release 包）：从「下载」目录选中 `hello.js` → 弹出确认框 → 安装后列表显示运行正常，说明 goja 随 `libopentone.so` 在手机上正常工作。
 
 ## 代码地图

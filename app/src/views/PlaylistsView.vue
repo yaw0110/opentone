@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { RouterLink, useRouter } from "vue-router";
-import { coverSrc, fmtPlayCount, type Playlist } from "../api";
+import { fmtPlayCount, type Playlist } from "../api";
 import NoSources from "../components/NoSources.vue";
 import { usePlaylistSquare } from "../composables/usePlaylistSquare";
 import { platformInfos } from "../platforms";
+import CoverImg from "../ui/CoverImg.vue";
 
 const router = useRouter();
 const { tabs, platform, lists, cats, catId, loading, ready, onCatChange } = usePlaylistSquare();
@@ -15,7 +16,6 @@ function open(p: Playlist) {
   });
 }
 
-const hideBroken = (e: Event) => ((e.target as HTMLImageElement).style.opacity = "0");
 </script>
 
 <template>
@@ -64,17 +64,7 @@ const hideBroken = (e: Event) => ((e.target as HTMLImageElement).style.opacity =
     </div>
     <div v-else class="cover-grid">
       <button v-for="p in lists" :key="p.id" type="button" class="cover-card" @click="open(p)">
-        <img
-          v-if="coverSrc(p.cover)"
-          :src="coverSrc(p.cover)"
-          alt=""
-          class="art"
-          loading="lazy"
-          decoding="async"
-          referrerpolicy="no-referrer"
-          @error="hideBroken"
-        />
-        <div v-else class="art" />
+        <CoverImg :src="p.cover" class="art" />
         <strong>{{ p.name }}</strong>
         <span>
           {{ p.creator || "" }}

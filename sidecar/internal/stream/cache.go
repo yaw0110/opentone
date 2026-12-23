@@ -15,16 +15,21 @@ const maxCacheBytes int64 = 1 << 30 // 1 GiB
 // Cache stores decrypted/streamed audio under data/stream-cache with LRU eviction.
 type Cache struct {
 	dir string
+	max int64
 	sf  singleflight.Group
 	mu  sync.Mutex
 }
 
 func NewCache(dataDir string) (*Cache, error) {
-	dir := filepath.Join(dataDir, "stream-cache")
+	return NewCacheAt(filepath.Join(dataDir, "stream-cache"), maxCacheBytes)
+}
+
+// NewCacheAt is a cache in dir that drops its oldest files once it holds more than max bytes.
+func NewCacheAt(dir string, max int64) (*Cache, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	return &Cache{dir: dir}, nil
+	return &Cache{dir: dir, max: max}, nil
 }
 
 func (c *Cache) Dir() string { return c.dir }
@@ -107,12 +112,12 @@ func (c *Cache) evictLocked() error {
 		files = append(files, fileInfo{path: filepath.Join(c.dir, name), size: info.Size(), modTime: info.ModTime()})
 		total += info.Size()
 	}
-	if total <= maxCacheBytes {
+	if total <= c.max {
 		return nil
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].modTime.Before(files[j].modTime) })
 	for _, f := range files {
-		if total <= maxCacheBytes {
+		if total <= c.max {
 			break
 		}
 		if err := os.Remove(f.path); err == nil {
