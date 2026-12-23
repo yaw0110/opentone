@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +28,7 @@ import (
 	"github.com/yaw0110/opentone/sidecar/internal/store"
 	"github.com/yaw0110/opentone/sidecar/internal/stream"
 	"github.com/yaw0110/opentone/sidecar/internal/tools"
+	"github.com/yaw0110/opentone/sidecar/internal/update"
 	"github.com/yaw0110/opentone/sidecar/internal/util"
 )
 
@@ -46,6 +48,9 @@ type Options struct {
 	// plugin is opened (seed.go). The app sets it; tests and the e2e leave it off
 	// (--no-default-sources), so they start from nothing and stay offline.
 	SeedDefaults bool
+	// UpdateURL is where the update check reads the latest release. Empty: GitHub (update.DefaultURL).
+	// Only the sidecar's testing flag --update-url sets it.
+	UpdateURL string
 }
 
 type Server struct {
@@ -95,6 +100,11 @@ type Server struct {
 	rematchSeen    map[string]bool
 	rematchRunning string
 	nowFn          func() time.Time
+	updateURL      string       // update.go
+	updClient      *http.Client // update.go
+	updGOOS        string       // the platform whose package the update check picks
+	updGOARCH      string
+	updMu          sync.Mutex // one update check at a time
 	http           *http.Server
 	ln             net.Listener
 	mu             sync.Mutex
@@ -176,6 +186,13 @@ func New(opts Options) (*Server, error) {
 		setupStages:  setup.NewStageRegistry(),
 		detector:     opts.Detector,
 		seed:         opts.SeedDefaults,
+		updateURL:    opts.UpdateURL,
+		updClient:    newUpdateClient(),
+		updGOOS:      runtime.GOOS,
+		updGOARCH:    runtime.GOARCH,
+	}
+	if s.updateURL == "" {
+		s.updateURL = update.DefaultURL
 	}
 	// Plugins live next to the database (the config directory on desktop), not in the cache directory.
 	s.newLocal() // before the plugins: the local source comes first in the registry
@@ -230,6 +247,7 @@ func New(opts Options) (*Server, error) {
 	s.feedRoutes(mux)
 	s.setupRoutes(mux)
 	s.localRoutes(mux)
+	s.updateRoutes(mux)
 	mux.HandleFunc("/mcp", s.handleMCP)
 	s.http = &http.Server{Handler: withCORS(mux)}
 	s.startBackground()

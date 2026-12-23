@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import { ApiError, createRule, deleteRule, getAgentConfig, getConfig, healthz, installMCP, listRules, mcpClients as fetchMCPClients, mcpStatus, putAgentConfig, putConfig, rankWeights, updateRule, type FilterRule, type MCPClientsResult, type MCPStatus, type RankWeights } from "../api";
 import { platformInfos, platformLabel } from "../platforms";
 import { APPROVAL_OPTIONS, type AgentForm } from "../utils/agentConfigForm";
@@ -13,7 +14,8 @@ import SetupGuide from "../components/agent/SetupGuide.vue";
 import FeedSection from "../components/settings/FeedSection.vue";
 import PluginSection from "../components/settings/PluginSection.vue";
 import LocalSection from "../components/settings/LocalSection.vue";
-import { desktopDownloadTools } from "../platform";
+import { desktopDownloadTools, openExternal } from "../platform";
+import { downloadLabel, installHint, useUpdateStore } from "../stores/update";
 import { cliPathNote, formatLastClient, isMCPSetupId, mcpAllowDownload, mcpClients, mcpDisabledNote, mcpDownloadNote, mcpInstallText, mcpReconnectText, mcpSnippet, workbuddyEntryDisabled, workbuddyNote, type MCPClientId } from "../utils/mcpSetup";
 import { askMCPSetup } from "../ui/mcpSetup";
 import type { MCPSetupId } from "../utils/mcpSetup";
@@ -39,6 +41,25 @@ const desktopTools = desktopDownloadTools();
 const sidecar = useSidecarStore();
 const welcome = useWelcomeStore();
 const blacklist = useBlacklistStore();
+const update = useUpdateStore();
+const route = useRoute();
+const updateSection = ref<HTMLElement>();
+const updRel = computed(() => update.state?.latest ?? null);
+const updError = computed(() => update.failed || update.state?.error || "");
+function updDate(iso?: string) {
+  const d = iso ? new Date(iso) : null;
+  return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString("zh-CN") : "";
+}
+function updChecked(ms?: number) {
+  return ms ? new Date(ms).toLocaleString("zh-CN", { hour12: false }) : "";
+}
+/** The update toast's 更新内容 opens /settings#update. */
+async function showUpdateSection() {
+  if (route.hash !== "#update") return;
+  await nextTick();
+  updateSection.value?.scrollIntoView({ block: "start" });
+}
+watch(() => route.hash, () => void showUpdateSection());
 const newKeyword = ref("");
 async function addKeyword() {
   if (await blacklist.addKeyword(newKeyword.value)) newKeyword.value = "";
@@ -281,6 +302,7 @@ async function copyMCP() {
 }
 
 onMounted(async () => {
+  void update.load().then(showUpdateSection);
   await settings.fetchConfig();
   if (desktopTools) void loadMCP();
   void loadAgent();
@@ -665,6 +687,56 @@ async function pickDownloadDir() {
       </ul>
       <p v-else class="faint">还没有歌曲。在搜索结果里点歌曲行上的禁止图标，或在换源提示里点「不是这首」，会加到这里。</p>
     </section>
+    <section id="update" ref="updateSection" class="card block">
+      <h2>版本与更新</h2>
+      <dl class="kv">
+        <div>
+          <dt>当前版本</dt>
+          <dd><span class="mono" data-testid="update-current">{{ update.state?.current ?? "—" }}</span></dd>
+        </div>
+        <div v-if="update.state?.checkedAt">
+          <dt>上次检查</dt>
+          <dd>{{ updChecked(update.state.checkedAt) }}</dd>
+        </div>
+      </dl>
+      <label class="check upd-auto">
+        <input
+          type="checkbox"
+          class="switch"
+          data-testid="update-auto"
+          :checked="update.state?.auto ?? true"
+          @change="update.setAuto(($event.target as HTMLInputElement).checked)"
+        />
+        自动检查更新
+      </label>
+      <p class="muted blurb">
+        开启后每天最多向 GitHub 查询一次最新版本号，有新版本时提醒你，由你决定是否下载。不会自动下载或安装；只发出这一个查询，不带任何个人数据。
+      </p>
+      <div class="upd-actions">
+        <button type="button" class="btn" :disabled="update.checking" @click="update.check(true)">
+          {{ update.checking ? "检查中…" : "检查更新" }}
+        </button>
+      </div>
+      <p v-if="updError" class="upd-msg upd-err" data-testid="update-error">{{ updError }}</p>
+      <div v-if="updRel && update.state?.available" class="upd-new" data-testid="update-new">
+        <p class="upd-msg">
+          <strong>新版本 {{ updRel.version }}</strong>
+          <span v-if="updDate(updRel.publishedAt)" class="muted"> · 发布于 {{ updDate(updRel.publishedAt) }}</span>
+          <span v-if="update.state.skipped === updRel.version" class="tag">已跳过</span>
+        </p>
+        <pre v-if="updRel.notes" class="upd-notes">{{ updRel.notes }}</pre>
+        <p class="muted blurb">{{ installHint(updRel) }}</p>
+        <div class="upd-actions">
+          <button type="button" class="btn primary" @click="update.download()">{{ downloadLabel(updRel) }}</button>
+          <button v-if="updRel.asset && updRel.url" type="button" class="btn" @click="openExternal(updRel.url)">打开发布页</button>
+          <button v-if="update.state.skipped !== updRel.version" type="button" class="btn" @click="update.skip(updRel.version)">
+            跳过这个版本
+          </button>
+          <button v-else type="button" class="btn" @click="update.skip('')">不再跳过</button>
+        </div>
+      </div>
+      <p v-else-if="update.state?.checkedAt && !updError" class="upd-msg muted" data-testid="update-latest">已是最新版本。</p>
+    </section>
     <section class="card block">
       <h2>后台服务</h2>
       <dl class="kv">
@@ -696,6 +768,35 @@ async function pickDownloadDir() {
   margin: 0 0 10px;
   padding: 12px 14px;
   max-width: 100%;
+  overflow: auto;
+  border: var(--border-w) solid var(--line);
+  border-radius: calc(var(--r-s) + 4px);
+  background: var(--well);
+  white-space: pre-wrap;
+  user-select: text;
+}
+.upd-auto {
+  margin-top: 12px;
+}
+.upd-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.upd-msg {
+  margin: 12px 0 0;
+}
+.upd-err {
+  color: var(--danger);
+}
+.upd-new .upd-msg .tag {
+  margin-left: 6px;
+}
+.upd-notes {
+  margin: 10px 0;
+  padding: 12px 14px;
+  max-width: 100%;
+  max-height: 260px;
   overflow: auto;
   border: var(--border-w) solid var(--line);
   border-radius: calc(var(--r-s) + 4px);

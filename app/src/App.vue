@@ -31,6 +31,7 @@ import { usePlayerStore } from "./stores/player";
 import { useSettingsStore } from "./stores/settings";
 import { useSidecarStore } from "./stores/sidecar";
 import { useSourceMapStore } from "./stores/sourceMap";
+import { useUpdateStore } from "./stores/update";
 
 const sidecar = useSidecarStore();
 const library = useLibraryStore();
@@ -52,6 +53,7 @@ function bootstrapApp() {
   void settings.init().catch(() => toast("无法读取平台列表", { kind: "error" }));
   downloads.start();
   startAgentChannel();
+  useUpdateStore().start();
   Promise.all([library.init(), player.restore(), sourceMap.refresh(), useBlacklistStore().init()]).catch(() =>
     toast("无法读取本地数据库，歌单和播放队列的改动暂时不会保存", { kind: "error", sticky: true }),
   );

@@ -30,7 +30,13 @@ type File struct {
 	// Enabled is the master switch. AllowWrite gates playlist and playback tools.
 	// AllowDownload gates the download tools. Default off.
 	MCP MCP `toml:"mcp" json:"mcp"`
+	// CheckUpdates lets the app ask GitHub about once a day whether a newer release is out.
+	// Nil means on. Off still allows the manual 检查更新 in settings.
+	CheckUpdates *bool `toml:"checkUpdates" json:"checkUpdates"`
 }
+
+// AutoCheckUpdates is CheckUpdates with its default (on).
+func (f File) AutoCheckUpdates() bool { return f.CheckUpdates == nil || *f.CheckUpdates }
 
 // MCP is config.toml [mcp]. Nil pointers mean "use the default"
 // (enabled false, allowWrite true, allowDownload false).
@@ -238,6 +244,9 @@ func normalize(f *File) {
 	if f.MCP.AllowDownload == nil {
 		f.MCP.AllowDownload = boolPtr(false)
 	}
+	if f.CheckUpdates == nil {
+		f.CheckUpdates = boolPtr(true)
+	}
 }
 
 func Load(path string) (*Store, error) {
@@ -279,6 +288,7 @@ func (s *Store) Get() File {
 	cp.MCP.Enabled = cloneBool(s.cfg.MCP.Enabled)
 	cp.MCP.AllowWrite = cloneBool(s.cfg.MCP.AllowWrite)
 	cp.MCP.AllowDownload = cloneBool(s.cfg.MCP.AllowDownload)
+	cp.CheckUpdates = cloneBool(s.cfg.CheckUpdates)
 	return cp
 }
 
