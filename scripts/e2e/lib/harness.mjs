@@ -39,11 +39,28 @@ export function sql(q) {
   return execFileSync("sqlite3", ["-separator", "|", DB, q]).toString().trim();
 }
 
+/** 起浏览器。测试照常播放，但不出声：WebKit 没有静音参数，所以在每个页面里把播放的元素设成 muted。 */
 export async function launchBrowser(k = kind) {
+  const b = await openBrowser(k);
+  const newContext = b.newContext.bind(b);
+  b.newContext = async (opts) => {
+    const ctx = await newContext(opts);
+    await ctx.addInitScript(() => {
+      const play = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function () {
+        this.muted = true;
+        return play.call(this);
+      };
+    });
+    return ctx;
+  };
+  return b;
+}
+async function openBrowser(k) {
   if (k === "webkit") return webkit.launch();
   // 默认用本机 Chrome；E2E_CHROMIUM_CHANNEL= （置空）改用 Playwright 自带 Chromium
   const channel = e.E2E_CHROMIUM_CHANNEL ?? "chrome";
-  return chromium.launch({ ...(channel ? { channel } : {}), args: ["--autoplay-policy=no-user-gesture-required"] });
+  return chromium.launch({ ...(channel ? { channel } : {}), args: ["--mute-audio", "--autoplay-policy=no-user-gesture-required"] });
 }
 /** 起浏览器 + 一个页面；p.errors 收集未捕获的页面异常。 */
 export async function launch(k = kind, opts = {}) {
