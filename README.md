@@ -147,6 +147,15 @@ Claude Desktop、Cursor、WorkBuddy 也用同一个本机 MCP 服务，可以**�
 | Android 7.0+（arm64） | `OpenTone_<版本>_arm64.apk` | 需要允许安装来自浏览器 / 文件管理器的应用。 |
 | 校验 | `SHA256SUMS.txt` | `shasum -a 256 -c SHA256SUMS.txt` |
 
+**macOS 也可以用 Homebrew 安装**（Apple 芯片）：
+
+```sh
+brew trust --cask yaw0110/tap/opentone   # Homebrew 7 起第三方 tap 要先信任
+brew install --cask yaw0110/tap/opentone
+```
+
+会装到 `/Applications/OpenTone.app`，并把 `opentone-sidecar` 链到 PATH；安装后自动去掉隔离属性，不用再去「隐私与安全性」里点「仍要打开」。升级 `brew upgrade --cask opentone`，卸载 `brew uninstall --cask opentone`（加 `--zap` 连歌单库与设置一起删，下载的歌不删）。
+
 官方 APK 的签名证书 SHA-256 是 `53ceed0cae0d98229df8e8a1b4b9f86c62e5e316a02abc1c5b230def6898c968`（`apksigner verify --print-certs` 对不上就不是官方包）。
 
 暂时没有 Windows、Linux 和 Intel Mac 的安装包，欢迎贡献（见 [`CONTRIBUTING.md`](CONTRIBUTING.md)）。
