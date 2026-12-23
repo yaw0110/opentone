@@ -120,8 +120,7 @@ await T("K03", "组合链接 setup：先订阅确认框，确认后再弹导入�
   await importDialog().waitFor({ timeout: 15000 });
   check((await feeds()).length === 2, "第二个订阅已加上");
   await importDialog().getByRole("button", { name: "关闭" }).click();
-  await sleep(400);
-  check((await importDialog().count()) === 0, "关掉导入确认框");
+  check(await importDialog().waitFor({ state: "detached", timeout: 5000 }).then(() => true, () => false), "关掉导入确认框");
 });
 
 await T("K04", "读不懂的链接、不认识的动作、不放行的地址：说明原因，不弹确认框，不联网", async ({ check }) => {
