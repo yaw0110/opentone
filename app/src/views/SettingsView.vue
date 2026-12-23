@@ -8,6 +8,7 @@ import { useBlacklistStore } from "../stores/blacklist";
 import { themeChoices, useSettingsStore } from "../stores/settings";
 import { useSidecarStore } from "../stores/sidecar";
 import { useWelcomeStore } from "../stores/welcome";
+import { useOpenLinkStore } from "../stores/openLink";
 import Icon from "../ui/Icon.vue";
 import SetupGuide from "../components/agent/SetupGuide.vue";
 import FeedSection from "../components/settings/FeedSection.vue";
@@ -38,6 +39,7 @@ const themes = themeChoices();
 const desktopTools = desktopDownloadTools();
 const sidecar = useSidecarStore();
 const welcome = useWelcomeStore();
+const openLinks = useOpenLinkStore();
 const blacklist = useBlacklistStore();
 const newKeyword = ref("");
 async function addKeyword() {
@@ -682,6 +684,11 @@ async function pickDownloadDir() {
           </dd>
         </div>
       </dl>
+      <label class="check">
+        <input type="checkbox" class="switch" data-testid="clipboard-links" :checked="openLinks.watching" @change="openLinks.setWatching(($event.target as HTMLInputElement).checked)" />
+        识别剪贴板里的 OpenTone 链接
+      </label>
+      <p class="muted blurb">回到 OpenTone 时，如果剪贴板里是音源订阅或配置链接，会提示一次。只在本机判断，点了「订阅」或「导入」才会联网；别的内容看完即丢。</p>
       <p class="muted blurb">首次启动时看过的引导可以再看一遍。</p>
       <button type="button" class="btn" @click="welcome.reopen()">重新打开首次启动引导</button>
     </section>

@@ -270,6 +270,7 @@ interface OpenToneWindow {
   paint(light: boolean, background: string): void;
   armBack(): void;
   systemDark(): boolean;
+  clipboardStamp?(): string;
 }
 
 export function paintSystemBars(): void {
@@ -300,4 +301,93 @@ export function shellSystemDark(): boolean | null {
 /** Android: MainActivity.kt calls `__otSystemDark(dark)` whenever the system's night mode changes. */
 export function onSystemDarkChange(cb: (dark: boolean) => void): void {
   (globalThis as { __otSystemDark?: (dark: boolean) => void }).__otSystemDark = cb;
+}
+
+const inShell = () => !!(globalThis as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+
+/**
+ * opentone:// links the system hands to the app: the one that started it, and every one that arrives
+ * while it runs. `__otOpenUrl(link)` on the page is the same door (the browser tests use it; there is
+ * no system to hand a link over there).
+ */
+export function onOpenUrl(cb: (url: string) => void): void {
+  (globalThis as { __otOpenUrl?: (url: string) => void }).__otOpenUrl = (url) => cb(String(url ?? ""));
+  if (!inShell()) return;
+  void (async () => {
+    try {
+      const { getCurrent, onOpenUrl: listen } = await import("@tauri-apps/plugin-deep-link");
+      await listen((urls) => urls.forEach((u) => cb(u)));
+      for (const u of (await getCurrent()) ?? []) cb(u);
+    } catch {
+      /* no deep-link plugin in this shell */
+    }
+  })();
+}
+
+/**
+ * The window came to the front (or was just opened): once per return, however many events say so.
+ */
+export function onForeground(cb: () => void): void {
+  let last = 0;
+  const fire = () => {
+    const now = Date.now();
+    if (now - last < 1000) return;
+    last = now;
+    cb();
+  };
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") fire();
+    });
+  }
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") window.addEventListener("focus", fire);
+  if (inShell() && !isAndroid()) {
+    void (async () => {
+      try {
+        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        await getCurrentWindow().onFocusChanged(({ payload }) => {
+          if (payload) fire();
+        });
+      } catch {
+        /* the page's own focus event is what there is */
+      }
+    })();
+  }
+  fire();
+}
+
+/** localStorage: the stamp of the Android clip that was last read. */
+const CLIP_STAMP_KEY = "ot.clipboardStamp";
+
+/**
+ * The text on the clipboard, "" when there is none or it may not be read. In the app it goes through
+ * the shell (WebKit's own clipboard reading puts a 「粘贴」 bubble under the pointer). On Android,
+ * reading shows the system's 「已从剪贴板粘贴」, so MainActivity.kt is first asked when the text was
+ * put there, without reading it, and a text is read once: the same clip on a later return is "".
+ * A plain browser is only read where the permission was already given: asking for it on every return
+ * would be the page nagging.
+ */
+export async function readClipboardText(): Promise<string> {
+  try {
+    if (inShell()) {
+      const bridge = (globalThis as { OpenToneWindow?: OpenToneWindow }).OpenToneWindow;
+      if (bridge?.clipboardStamp) {
+        const stamp = bridge.clipboardStamp();
+        if (!stamp) return "";
+        try {
+          if (localStorage.getItem(CLIP_STAMP_KEY) === stamp) return "";
+          localStorage.setItem(CLIP_STAMP_KEY, stamp);
+        } catch {
+          /* no storage: read it */
+        }
+      }
+      const { readText } = await import("@tauri-apps/plugin-clipboard-manager");
+      return (await readText()) ?? "";
+    }
+    const state = await navigator.permissions.query({ name: "clipboard-read" as PermissionName });
+    if (state.state !== "granted") return "";
+    return await navigator.clipboard.readText();
+  } catch {
+    return "";
+  }
 }

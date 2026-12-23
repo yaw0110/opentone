@@ -160,6 +160,8 @@ sequenceDiagram
 
 ### 界面
 
+订阅也可以由一条 `opentone://subscribe?url=…` 链接或剪贴板里的订阅地址发起，落到同一个确认框（platform/open-link.md）。
+
 - **设置 →「音源」→「订阅」**（`app/src/components/settings/FeedSection.vue`，在 `PluginSection` 之后）：每个订阅一块——host、状态（正在获取 / 已载入 N 个 / 失败原因与自动重试说明）、逐个插件的结果、「刷新」「取消订阅」（底部确认条，写明会移除它提供的所有音源）；有插件待确认时出现「重新确认」。「添加订阅」的地址输入框是 password 类型，地址不进 toast、`localStorage`、地址栏。
 - **订阅确认框**（`app/src/ui/FeedSubscribeDialog.vue`，单例请求 `app/src/ui/feedSubscribe.ts:askFeedSubscribe`，挂在 `App.vue`）：整体确认 / 取消，没有逐项勾选；逐个插件、逐音源列出网站、能力与设置项；写明「只放在内存里、每次启动重新获取、订阅方可随时更换插件代码、只有要访问新网站时才再问你」；重新确认时才标「新增」的网站（首次订阅一切都是新的，不标）。
 - 订阅来的插件行（`PluginSection.vue`）标「订阅」，同样列出它的音源（各自的开关与设置），没有插件启用开关，菜单里没有「卸载」。

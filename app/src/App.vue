@@ -22,6 +22,8 @@ import PhoneDrawer from "./components/PhoneDrawer.vue";
 import { usePhoneShell } from "./composables/usePhoneShell";
 import { useUiStore } from "./stores/ui";
 import { useWelcomeStore } from "./stores/welcome";
+import { useOpenLinkStore } from "./stores/openLink";
+import { onForeground, onOpenUrl, readClipboardText } from "./platform";
 import { startAgentChannel } from "./stores/agent";
 import { toast } from "./stores/toast";
 import { useBlacklistStore } from "./stores/blacklist";
@@ -52,12 +54,26 @@ function bootstrapApp() {
   void settings.init().catch(() => toast("无法读取平台列表", { kind: "error" }));
   downloads.start();
   startAgentChannel();
+  void startOpenLinks();
   Promise.all([library.init(), player.restore(), sourceMap.refresh(), useBlacklistStore().init()]).catch(() =>
     toast("无法读取本地数据库，歌单和播放队列的改动暂时不会保存", { kind: "error", sticky: true }),
   );
 }
 
+/** opentone:// links and the clipboard (stores/openLink): the welcome guide is decided first, so a
+ * confirmation a link opens lies over it and not under. */
+async function startOpenLinks() {
+  const links = useOpenLinkStore();
+  await useWelcomeStore().check();
+  await links.start();
+  onForeground(() => {
+    if (links.watching) void readClipboardText().then((text) => links.checkClipboard(text));
+  });
+}
+
 onMounted(() => {
+  // from the first moment: the link that started the app is held until the sidecar answers
+  onOpenUrl((url) => useOpenLinkStore().open(url));
   void sidecar.load().then(() => {
     if (sidecar.url) bootstrapApp();
     else startFailed.value = true;
