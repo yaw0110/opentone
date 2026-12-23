@@ -2,6 +2,9 @@ package io.github.yaw0110.opentone
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
@@ -98,6 +101,24 @@ class MainActivity : TauriActivity() {
     /** Whether the system is in night mode now (read by the page as it starts). */
     @JavascriptInterface
     fun systemDark(): Boolean = isNight(resources.configuration)
+
+    /**
+     * What the clipboard holds, without reading it: "" when it is not text, else the time it was put
+     * there. Reading shows the system's 「已从剪贴板粘贴」, so the page reads a text once, when this
+     * changes, and not on every return to the app (platform.ts readClipboardText). The system's own
+     * classification is no help in narrowing it further: it does not take opentone:// for a link.
+     */
+    @JavascriptInterface
+    fun clipboardStamp(): String {
+      return try {
+        val desc = (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClipDescription
+          ?: return ""
+        if (!desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) && !desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML)) return ""
+        desc.timestamp.toString()
+      } catch (_: Exception) {
+        ""
+      }
+    }
 
     /** The page has registered its back handler; put ours last again. */
     @JavascriptInterface
