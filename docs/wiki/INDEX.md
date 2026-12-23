@@ -45,6 +45,7 @@ updated: 2026-12-18（O1d：首次启动引导、随包 Jamendo、审批默认 a
 | [build-release.md](platform/build-release.md) | 构建与发版：Tauri 打包、Android、校验与发布 |
 | [phone-shell.md](platform/phone-shell.md) | 手机界面（Fastctx 式）：左侧抽屉、粘顶页头、浮起播放卡片、返回键与状态栏、Android 的 暖白 / 墨黑 主题 |
 | [testing.md](platform/testing.md) | 测试体系：单测、契约快照、守卫、浏览器 E2E 与假模型、真模型基准 |
+| [open-link.md](platform/open-link.md) | `opentone://` 链接与剪贴板：订阅 / 导入 / 两样一起的链接怎么到已有的确认框、剪贴板里的链接提示一次、Mac 与 Android 的系统登记、只送到确认框的规则 |
 | [setup-import.md](platform/setup-import.md) | 设置导入：认出文件/文本/链接里的音源插件与模型服务（沿用的公开格式）、两个只认主令牌的接口、暂存与 Key；界面上的导入控件、唯一的导入确认框与结果 |
 
 ## agent 工程 `agent/`
@@ -69,6 +70,7 @@ updated: 2026-12-18（O1d：首次启动引导、随包 Jamendo、审批默认 a
 | 音源插件（运行时、宿主接口、安装） | platform/plugins.md、`docs/PLUGIN-SPEC.md` |
 | 订阅一个插件清单（每次启动重新取、只放内存） | platform/plugins.md「订阅」 |
 | 导入配置文件 / 一段文本（插件清单、zip、.env、LiteLLM）或随包 Jamendo | platform/setup-import.md（含界面：导入控件与确认框）、platform/plugins.md、`docs/PLUGIN-SPEC.md` |
+| 分享链接（`opentone://`）、剪贴板识别、系统登记 | platform/open-link.md |
 | 首次启动引导（出现条件、内容、重开） | business/startup.md、`app/src/stores/welcome.ts`、`app/src/ui/WelcomeGuide.vue`、platform/phone-shell.md |
 | 审批默认值 / 界面模式自动切换 | agent/turn-lifecycle.md、agent/design-decisions.md、business/settings-data.md |
 | 换源、映射、试用的规则 | business/playback-substitute.md、business/source-maps.md |

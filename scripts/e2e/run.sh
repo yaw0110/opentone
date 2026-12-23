@@ -20,7 +20,7 @@ PROXY_PORT=${E2E_PROXY_PORT:-18996}
 VITE_PORT=1420                      # 固定：sidecar 的 CORS 只放行 http://localhost:1420
 TOKEN=${E2E_TOKEN:-e2e}
 SUITE_TIMEOUT=${E2E_SUITE_TIMEOUT:-900}
-DEFAULT_SUITES="app agent phone q1 q1b h1b h1c h1d h1e h1f plugins feeds local idem setup models welcome"
+DEFAULT_SUITES="app agent phone q1 q1b h1b h1c h1d h1e h1f plugins feeds links local idem setup models welcome"
 ALL_SUITES="$DEFAULT_SUITES prod shots"
 export PLAYWRIGHT_BROWSERS_PATH=${PLAYWRIGHT_BROWSERS_PATH:-$WORK/browsers}
 
@@ -43,6 +43,7 @@ desc() {
     models) echo "模型表单（O1c）：服务商卡片来自目录、选中填地址与焦点到 Key、本机模型探测（隐藏参数指到假服务）一键使用并保存（M01）" ;;
     welcome) echo "首次启动引导（O1d）：出现条件与内容、zip 一次配完并进 Agent 模式、跳过/重开、已有数据不出现、本机音乐、自带与手动装 Jamendo、本机模型一键使用、外部客户端一键全部接入、手机宽度（W00-W07）" ;;
     setup) echo "设置导入（O1b）：空状态直接打开导入控件、设置页「添加音源」三项走同一个控件、确认框列出 zip 里的 3+1 并逐项勾选、取消不装、导入后音源启用与模型在用、同一服务再次导入只更新、合并文件、从链接（http 被拒、取不到时给出原因）、needsModel 未选不能勾、取模型名、Key 不外露、手机宽度（S00-S12）" ;;
+    links) echo "opentone:// 链接与剪贴板：订阅链接与导入链接直接弹已有的确认框、组合链接依次弹、坏链接与不放行的地址被拒且不联网、盖在引导页之上、剪贴板提示一次且点之前不联网（只 Chromium）、设置开关（K00-K07）" ;;
     feeds) echo "订阅音源：设置「订阅」一节、非 https 被拒、确认框、订阅来的插件只在内存里（不落盘、无停用/卸载）、搜索、刷新、新增网站要重新确认、取消订阅、手机宽度（F00-F08）" ;;
     plugins) echo "音源插件：从文件导入与确认框、设置项、搜索与播放（假数据插件）、停用、AI 安装必弹确认框、卸载、手机宽度（P01-P09）" ;;
     shots) echo "README 截图（不是测试）：生产构建 + 真实音源插件 + 真模型，在隔离的临时数据里截图（需要 OT_KEY/OT_UPSTREAM/OT_MODEL 与 SHOTS_PLUGINS；需显式点名）" ;;
@@ -131,6 +132,7 @@ suite_cfg() {
   S_MODEL=fake; S_APPROVAL=ask; S_FRONT=dev; S_SHARE=0; S_LOOP=0; S_SOURCES=1; S_DETECT=0; S_SEED=0
   case $1 in
     plugins) S_APPROVAL=auto; S_SOURCES=0 ;;
+    links) S_MODEL=none; S_SOURCES=0 ;;      # 从零开始；订阅清单与模型配置文件由套件自己的 http 服务给（回环）
     feeds) S_MODEL=none; S_SOURCES=0 ;;      # 从零开始；订阅服务器是套件自己起的 http 服务（回环）
     local) S_MODEL=none ;;   # 从零装插件；auto 用来证明 AI 安装仍要确认
     q1|q1b) S_MODEL=none ;;
@@ -145,6 +147,7 @@ suite_cfg() {
   esac
   [ "$S_SOURCES" = 1 ] && S_LOOP=1
   [ "$1" = plugins ] && S_LOOP=1   # 测试插件的音频在回环上
+  [ "$1" = links ] && S_LOOP=1     # 同 feeds
   [ "$1" = feeds ] && S_LOOP=1     # 订阅从本机 http 服务器取（回环）
   [ "$1" = setup ] && S_LOOP=1     # 清单里的插件从本机假服务器下载（回环）
   return 0

@@ -112,6 +112,9 @@ pub fn run() {
     builder = builder.plugin(tauri_plugin_dialog::init());
     builder = builder.plugin(tauri_plugin_notification::init());
     builder = builder.plugin(tauri_plugin_ot_media::init());
+    // opentone:// links (the page listens: platform.ts onOpenUrl) and the clipboard it looks at for one
+    builder = builder.plugin(tauri_plugin_deep_link::init());
+    builder = builder.plugin(tauri_plugin_clipboard_manager::init());
     #[cfg(not(mobile))]
     {
         builder = builder.plugin(tauri_plugin_shell::init());
