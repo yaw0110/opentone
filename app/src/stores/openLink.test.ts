@@ -5,6 +5,7 @@ import { buildOpenLink, buildSetupLink } from "../utils/openLink";
 /* Links and the clipboard: both only lead to a confirmation the app already has. */
 const srv = vi.hoisted(() => ({
   kv: {} as Record<string, unknown>,
+  codes: {} as Record<string, unknown>,
   subscribed: [] as unknown[],
   imported: [] as unknown[],
   feeds: [] as { id: string }[],
@@ -17,6 +18,11 @@ vi.mock("../api", async (orig) => ({
   ...(await orig<typeof import("../api")>()),
   getState: async (k: string) => srv.kv[k],
   putState: async (k: string, v: unknown) => void (srv.kv[k] = v),
+  openSetupCode: async (code: string) => {
+    if (!srv.codes[code]) throw new Error("这段配置码不完整或已损坏");
+    return srv.codes[code];
+  },
+  pluginFailure: (err: unknown) => (err as Error).message,
 }));
 vi.mock("./feeds", () => ({
   useFeedsStore: () => ({
@@ -34,6 +40,10 @@ vi.mock("./setup", () => ({
   useSetupStore: () => ({
     inspectURL: async (url: string, source: string) => {
       srv.imported.push({ url, source });
+      return srv.importOutcome;
+    },
+    inspectText: async (text: string, source: string) => {
+      srv.imported.push({ text, source });
       return srv.importOutcome;
     },
   }),
@@ -54,7 +64,7 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 
 beforeEach(() => {
   setActivePinia(createPinia());
-  Object.assign(srv, { kv: {}, subscribed: [], imported: [], feeds: [], hold: null });
+  Object.assign(srv, { kv: {}, codes: {}, subscribed: [], imported: [], feeds: [], hold: null });
   srv.subscribeOutcome = { kind: "cancelled" };
   srv.importOutcome = { kind: "cancelled" };
   toasts.value = [];
@@ -83,6 +93,33 @@ describe("open", () => {
     expect(srv.subscribed).toEqual([{ url: FEED }]);
     expect(srv.imported).toEqual([{ url: "https://example.com/m.env", source: "link" }]);
     expect(toasts.value.map((t) => t.message)).toEqual(["已订阅，载入 3 个音源"]);
+  });
+
+  it("opens a setup code part by part; its text goes back to the sidecar as the code", async () => {
+    const code = "OTC1_abcdefghijklmnopqrstuvwxyz";
+    const s = useOpenLinkStore();
+    await s.start();
+    srv.codes[code] = { subscribe: FEED, hasText: true };
+    s.open(code);
+    await tick();
+    await tick();
+    expect(srv.subscribed).toEqual([{ url: FEED }]);
+    expect(srv.imported).toEqual([{ text: code, source: "link" }]);
+    s.open("OTC1_damaged");
+    await tick();
+    expect(toasts.value.map((t) => t.message)).toEqual(["这段配置码不完整或已损坏"]);
+  });
+
+  it("offers a code copied inside a message; a damaged one is said once", async () => {
+    const code = "OTC1_abcdefghijklmnopqrstuvwxyz";
+    const s = useOpenLinkStore();
+    await s.start();
+    srv.codes[code] = { hasText: true };
+    await s.checkClipboard(`给你：${code}`);
+    await s.checkClipboard("OTC1_damagedcopyofthecode0000");
+    await s.checkClipboard("OTC1_damagedcopyofthecode0000");
+    expect(toasts.value.map((t) => t.message)).toEqual(["剪贴板里有一个 OpenTone 配置（配置码）", "这段配置码不完整或已损坏"]);
+    expect(srv.imported).toEqual([]);
   });
 
   it("opens one confirmation at a time", async () => {

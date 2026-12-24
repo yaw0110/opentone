@@ -2,6 +2,8 @@
 // 浏览器里没有系统把链接交过来，用页面上的同一道门 __otOpenUrl（platform.ts onOpenUrl）；系统登记与唤起在真机上验。
 // 订阅清单与模型配置文件由本套件在随机端口起的 http 服务提供（sidecar 带 --plugin-allow-loopback）。
 import http from "node:http";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { launch, runner, setMode, URL0, api, finish, sleep } from "../lib/harness.mjs";
 
 const kind = process.argv[2] || "chromium";
@@ -11,6 +13,7 @@ let { b, ctx, p } = await launch(kind);
 const page = () => p;
 const T = (id, title, fn) => R.test(id, title, fn, page);
 
+const SIDECAR = process.env.OT_SIDECAR_BIN || path.join(process.env.E2E_WORK || "/tmp/opentone-e2e", "bin/opentone-sidecar");
 const SECRET = "tok-e2e-link-51c2";
 const KEY = "sk-e2e-link-key-0123456789";
 const hits = [];
@@ -121,6 +124,31 @@ await T("K03", "组合链接 setup：先订阅确认框，确认后再弹导入�
   check((await feeds()).length === 2, "第二个订阅已加上");
   await importDialog().getByRole("button", { name: "关闭" }).click();
   check(await importDialog().waitFor({ state: "detached", timeout: 5000 }).then(() => true, () => false), "关掉导入确认框");
+});
+
+await T("K03b", "配置码：不联网弹导入确认框；整段聊天文字粘进导入控件也认得", async ({ check }) => {
+  const n = hits.length;
+  const env = (model) => `# 给小明\nOPENAI_API_KEY=${KEY}\nOPENAI_BASE_URL=https://inline.example.org/v1\nOPENAI_MODEL=${model}\n`;
+  const code = (model) => execFileSync(SIDECAR, ["share", "-"], { input: env(model), stdio: ["pipe", "pipe", "ignore"] }).toString().split("\n")[0];
+  check(/^OTC1_[\w-]+$/.test(code("x")), "share 打印配置码");
+  await open(`opentone://setup?code=${code("inline-model")}`);
+  await importDialog().waitFor({ timeout: 15000 });
+  const t = await importDialog().innerText();
+  check(t.includes("inline.example.org") && !t.includes(KEY), "列出服务主机，不显示 Key：" + t.slice(0, 160));
+  await importDialog().getByRole("button", { name: /^导入所选（\d+）$/ }).click();
+  check(await waitFor(async () => (await services()).some((s) => s.model === "inline-model" && s.hasKey)), "模型已保存并带 Key");
+  await importDialog().waitFor({ state: "detached", timeout: 5000 });
+  check(hits.length === n, "没有取任何文件");
+  await p.goto(URL0 + "#/settings");
+  const sec = p.locator('section[aria-labelledby="plugins-h"]');
+  await sec.getByRole("button", { name: "添加音源" }).click();
+  await p.getByRole("menuitem", { name: "粘贴文本" }).click();
+  await sec.getByRole("textbox", { name: "粘贴配置文本" }).fill(`小明，用这条：${code("inline-two")} 就行`);
+  await sec.locator('form.paste button[type="submit"]').click();
+  await importDialog().waitFor({ timeout: 15000 });
+  check((await importDialog().innerText()).includes("inline-two"), "粘贴的链接弹出同一个确认框");
+  await importDialog().getByRole("button", { name: "关闭" }).click();
+  await importDialog().waitFor({ state: "detached", timeout: 5000 });
 });
 
 await T("K04", "读不懂的链接、不认识的动作、不放行的地址：说明原因，不弹确认框，不联网", async ({ check }) => {

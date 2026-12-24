@@ -22,14 +22,41 @@ import (
 //	POST /api/setup/inspect   recognises the text / file / link, checks every plugin, and stages both
 //	                          the plugin checks and the model services (keys included, in memory only)
 //	POST /api/setup/apply     installs and saves exactly what was ticked; each item on its own
+//	POST /api/setup/code      what a setup code asks for, without what it carries (nothing is fetched)
 //
-// Both are app-only: s.auth accepts the main token and nothing else, and no agent tool reaches them
+// All are app-only: s.auth accepts the main token and nothing else, and no agent tool reaches them
 // (the assistant and external agents must not be able to change the model service or read a key).
 // Keys never appear in a response or in the log; the request body is never logged at all.
 
 func (s *Server) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/setup/inspect", s.auth(s.handleSetupInspect))
 	mux.HandleFunc("POST /api/setup/apply", s.auth(s.handleSetupApply))
+	mux.HandleFunc("POST /api/setup/code", s.auth(s.handleSetupCode))
+}
+
+// setupCodeView is what the window needs of a code to open the right confirmations: the two addresses,
+// and whether there is a setup text. The text (it may hold keys) stays here: the window hands the code
+// itself to inspect.
+type setupCodeView struct {
+	Subscribe string `json:"subscribe,omitempty"`
+	Import    string `json:"import,omitempty"`
+	HasText   bool   `json:"hasText"`
+}
+
+func (s *Server) handleSetupCode(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Code string `json:"code"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&req); err != nil {
+		writeAgentErr(w, http.StatusBadRequest, tools.CodeInvalidArgs, "请求格式不对", "")
+		return
+	}
+	b, err := setup.OpenCode(req.Code)
+	if err != nil {
+		writeAgentErr(w, http.StatusBadRequest, tools.CodeInvalidArgs, errMessage(err), "")
+		return
+	}
+	writeJSON(w, http.StatusOK, setupCodeView{Subscribe: b.Subscribe, Import: b.Import, HasText: strings.TrimSpace(b.Text) != ""})
 }
 
 // setupPlugin is one checked plugin as the confirmation shows it: the plugin check's preview plus
@@ -274,6 +301,17 @@ func (s *Server) readSetupInput(w http.ResponseWriter, r *http.Request) (in setu
 		}
 		return setupInput{Raw: []byte(src), DisplayName: builtinName(id), Origin: setup.OriginBuiltin}, false
 	case strings.TrimSpace(req.Text) != "":
+		if setup.IsCode(req.Text) {
+			b, err := setup.OpenCode(req.Text)
+			if err == nil && strings.TrimSpace(b.Text) == "" {
+				err = errors.New("这段配置码里没有可导入的配置")
+			}
+			if err != nil {
+				writeAgentErr(w, http.StatusBadRequest, tools.CodeInvalidArgs, errMessage(err), "")
+				return in, true
+			}
+			return setupInput{Raw: []byte(b.Text), DisplayName: "配置码", Origin: setup.OriginText}, false
+		}
 		// pasted text: the file name, when one came along, is only shown
 		return setupInput{Raw: []byte(req.Text), DisplayName: filename, Origin: setup.OriginText}, false
 	case strings.TrimSpace(req.URL) != "":

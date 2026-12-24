@@ -13,6 +13,7 @@ import (
 	"github.com/yaw0110/opentone/sidecar/internal/cli"
 	"github.com/yaw0110/opentone/sidecar/internal/mcpbridge"
 	"github.com/yaw0110/opentone/sidecar/internal/netguard"
+	"github.com/yaw0110/opentone/sidecar/internal/sharecmd"
 )
 
 func main() {
@@ -80,7 +81,7 @@ func main() {
 	select {}
 }
 
-// subcommand handles mcp, tools, and tool. ok is false when args should start the server.
+// subcommand handles mcp, tools, tool, and share. ok is false when args should start the server.
 func subcommand(args []string) (int, bool) {
 	if len(args) < 2 {
 		return 0, false
@@ -90,6 +91,8 @@ func subcommand(args []string) (int, bool) {
 		return mcpbridge.Main(args[2:]), true
 	case "tools", "tool":
 		return cli.Main(args[1:]), true
+	case "share":
+		return sharecmd.Main(args[2:]), true
 	default:
 		return 0, false
 	}

@@ -11,6 +11,10 @@ code:
   - app/src-tauri/tauri.conf.json
   - app/src-tauri/capabilities/default.json
   - app/src-tauri/gen/android/app/src/main/java/io/github/yaw0110/opentone/MainActivity.kt
+  - sidecar/internal/setup/code.go
+  - sidecar/internal/sharecmd/sharecmd.go
+  - sidecar/internal/api/setup.go
+  - app/src/ui/SetupImportControl.vue
   - scripts/e2e/suites/links.mjs
 related: [platform/plugins.md, platform/setup-import.md, platform/architecture.md, business/startup.md]
 updated: 2026-12-24
@@ -25,12 +29,13 @@ updated: 2026-12-24
 - **点链接**：`opentone://…` 链接由系统交给 OpenTone（没开着就先启动），应用直接弹出它本来就有的确认框。
 - **复制链接**：聊天软件里点不动自定义链接时，复制后回到 OpenTone，应用提示「剪贴板里有一个 OpenTone … 链接（主机名）」，点提示上的按钮才进确认框。
 
-三种写法（地址要百分号编码）：
+写法（地址要百分号编码）：
 
 | 链接 | 做什么 | 落到哪个确认框 |
 |---|---|---|
 | `opentone://subscribe?url=<订阅清单地址>` | 订阅音源（之后每次启动重新取） | 订阅确认框，见 platform/plugins.md「订阅」 |
 | `opentone://import?url=<配置文件地址>` | 导入配置：模型服务，也可以是插件清单 / zip | 导入确认框，见 platform/setup-import.md |
+| `opentone://setup?code=OTC1_…`，或只有 `OTC1_…` | 配置码：订阅地址、配置地址、配置文本里的任意几样，加密成一串，不用托管文件 | 按里面有什么依次弹 |
 | `opentone://setup?subscribe=<…>&import=<…>` | 两样一起，两个参数各自可省 | 先订阅、确认或取消后再导入 |
 
 给不同的人不同的内容，就是给每人各自的清单与配置文件、各自一条链接。
@@ -39,10 +44,13 @@ updated: 2026-12-24
 
 - 链接与剪贴板**只把地址送到确认框**。不点确认框里的确认，不得安装、订阅或保存任何东西。
 - 前端只判断形状（`app/src/utils/openLink.ts:parseOpenLink`）：动作认得、地址是 http(s)、有主机、不带用户名密码、不超过 `MAX_LINK_CHARS`。地址能不能取由 sidecar 的现有规则决定（https、内网拦截，见 platform/plugins.md），前端不重复实现。
+- 配置码（`sidecar/internal/setup/code.go:SealCode`）= `OTC1_` + base64url(随机数 ‖ AES-256-GCM(deflate(JSON)))，不超过 64 KB；缺一个字符就整条拒绝。只有 sidecar 能解：`POST /api/setup/code` 只告诉页面两个地址和「有没有配置文本」，文本（可能带 Key）不返回，页面把码原样交给 `/api/setup/inspect`。解码不联网，所以剪贴板提示前可以先解。
+- 剪贴板里的配置码是坏的（复制不全）时说一次；坏的链接不说。
 - `setup` 链接里有一部分读不懂，整条拒绝：只做一半不是发链接的人的意思。
 - 订阅地址是秘密：提示与报错只写主机名，不写地址；不进日志；不持久化。剪贴板内容只记 SHA-256（`localStorage` 的 `ot.clipboardSeen`，最多 30 条），用来保证同一内容只提示一次。
 - 系统交来的链接立即处理（用户刚点过它）；剪贴板里的只提示，**点提示上的按钮之前不得发任何网络请求**。
-- 剪贴板里只认两种内容：`opentone://` 链接，和路径以 `/plugins.json` 结尾的 https 地址（按订阅）。其他内容不保留、不提示；读不懂的 `opentone://` 链接也不提示。
+- 剪贴板里只认两种内容：`opentone://` 链接或配置码（单独的，或夹在一整段消息里的第一条，`app/src/utils/openLink.ts:findOpenLink`），和路径以 `/plugins.json` 结尾的 https 地址（按订阅）。其他内容不保留、不提示；读不懂的 `opentone://` 链接也不提示。
+- 导入控件的「粘贴文本」「从链接」里贴了链接或配置码，与点开它相同。
 - 已经订阅的地址不提示（用 `app/src/utils/openLink.ts:feedIdOf` 算出与 sidecar `plugin.FeedID` 相同的 id，和订阅列表比对，不联网）。
 - 两个确认框不同时出现：多条链接、`setup` 的两部分排队依次处理。
 - 经链接导入的模型服务不顶替正在用的那个，除非确认框里选了「设为当前使用」或者此前一个都没有（导入本身的规则，见 platform/setup-import.md）。订阅清单里的模型仍然一律忽略。
@@ -72,7 +80,8 @@ flowchart TD
 
 | 职责 | 文件 | 关键符号 |
 |---|---|---|
-| 读链接、读剪贴板文本、拼分享链接 | `app/src/utils/openLink.ts` | `parseOpenLink`、`clipboardLink`、`buildOpenLink`、`buildSetupLink`、`feedIdOf` |
+| 读链接、读剪贴板文本、拼分享链接 | `app/src/utils/openLink.ts` | `parseOpenLink`、`clipboardLink`、`findOpenLink`、`buildOpenLink`、`buildSetupLink`、`feedIdOf` |
+| 配置码的加解密 | `sidecar/internal/setup/code.go` | `SealCode`、`OpenCode` |
 | 排队、分发到两个确认流程、剪贴板提示与记忆、开关 | `app/src/stores/openLink.ts` | `useOpenLinkStore` |
 | 系统链接、回到前台、读剪贴板（壳层适配） | `app/src/platform.ts` | `onOpenUrl`、`onForeground`、`readClipboardText` |
 | 接线 | `app/src/App.vue` | `startOpenLinks` |
@@ -88,7 +97,8 @@ flowchart TD
 ## 设计取舍
 
 - **不新做确认界面**：链接只是已有两个确认流程的又一个入口，规则（要访问的网站逐项列出、Key 不出 sidecar）只有一份。
-- **Key 不进链接**：模型的 Key 在链接指向的文件里。拿到链接的人能取到文件，所以带 Key 的链接等于把 Key 给了对方，这由分享的人决定；链接本身经过的地方（聊天记录、浏览器历史）至少不直接写着 Key。
+- **配置码的密钥写在代码里**：要求是对方开箱即用、不输密码，那应用自己就必须能解，而代码是公开的。所以它防的是聊天记录、截图里一眼看出 Key，不防拿到码的人有心去解；README 与命令输出都照实说。真要保密得另给口令，没有做。
+- **生成配置码用命令行** `opentone-sidecar share`（`sidecar/internal/sharecmd/sharecmd.go`），应用里没有「把已保存的模型分享出去」：那要让 Key 离开 sidecar，与 platform/setup-import.md 的规则相反。配置只从文件或标准输入读，不留在 shell 历史里；认不出的配置当场拒绝。
 - **剪贴板用提示而不是直接弹确认框**：弹确认框要先取清单，等于用户什么都没点就联网访问了剪贴板里的地址。
 - **读剪贴板走壳层插件**：WebKit 的 `navigator.clipboard.readText` 每次都在指针下弹「粘贴」气泡。纯浏览器（开发、e2e）只在权限已经给过时才读，不去申请。
 - **Android 每段文字只读一次**：Android 12 起读剪贴板会弹系统提示「已从剪贴板粘贴」。`clipboardStamp` 用剪贴板描述（不触发提示）取这段内容放进去的时间，不是文本不读，同一段文本读过一次后不再读（`localStorage` 的 `ot.clipboardStamp`）。所以每复制一段新文字后第一次回到 OpenTone 会有一次系统提示。没有用系统对文本的分类（网址 / 非网址）进一步收窄：模拟器实测它不把 `opentone://…` 认作网址，按它过滤会漏掉我们自己的链接。

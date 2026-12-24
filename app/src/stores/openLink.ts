@@ -1,7 +1,7 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
-import { getState, putState } from "../api";
-import { clipboardLink, feedIdOf, openLinkLabel, parseOpenLink, sha256Hex, type OpenLink } from "../utils/openLink";
+import { getState, openSetupCode, pluginFailure, putState } from "../api";
+import { clipboardLink, feedIdOf, openLinkFrom, openLinkLabel, parseOpenLink, sha256Hex, type OpenLink } from "../utils/openLink";
 import { useFeedsStore } from "./feeds";
 import { useSetupStore } from "./setup";
 import { toast } from "./toast";
@@ -30,6 +30,17 @@ function remember(hash: string) {
   } catch {
     /* no storage: it is offered again next time */
   }
+}
+
+/** The parts of a setup code, as links: the sidecar opens it. Nothing is fetched. Throws when it is damaged. */
+async function partsOf(code: string): Promise<OpenLink[]> {
+  const v = await openSetupCode(code);
+  const at = (action: "subscribe" | "import", url: string): OpenLink => ({ action, url, host: new URL(url).host });
+  return [
+    ...(v.subscribe ? [at("subscribe", v.subscribe)] : []),
+    ...(v.import ? [at("import", v.import)] : []),
+    ...(v.hasText ? [{ action: "import" as const, url: "", host: "", code }] : []),
+  ];
 }
 
 /**
@@ -80,7 +91,18 @@ export const useOpenLinkStore = defineStore("openLink", () => {
     return chain;
   }
 
-  async function dispatch(link: OpenLink) {
+  async function dispatch(link: OpenLink): Promise<void> {
+    if (link.action === "code") {
+      let parts: OpenLink[];
+      try {
+        parts = await partsOf(link.code ?? "");
+      } catch (err) {
+        toast(pluginFailure(err), { kind: "error" });
+        return;
+      }
+      for (const part of parts) await dispatch(part);
+      return;
+    }
     if (link.action === "subscribe") {
       const out = await useFeedsStore().subscribe({ url: link.url });
       if (out.kind === "error") toast(`没能订阅 ${link.host}：${out.message}`, { kind: "error" });
@@ -88,8 +110,9 @@ export const useOpenLinkStore = defineStore("openLink", () => {
       return;
     }
     // the import store shows its own result; a refused request has nowhere else to say so
-    const out = await useSetupStore().inspectURL(link.url, "link");
-    if (out.kind === "failed") toast(`没能导入 ${link.host}：${out.message}`, { kind: "error" });
+    const setup = useSetupStore();
+    const out = link.code ? await setup.inspectText(link.code, "link") : await setup.inspectURL(link.url, "link");
+    if (out.kind === "failed") toast(`没能导入${link.host ? ` ${link.host}` : "配置码"}：${out.message}`, { kind: "error" });
   }
 
   /**
@@ -108,7 +131,15 @@ export const useOpenLinkStore = defineStore("openLink", () => {
     try {
       // a subscription already here is not news; what is left of the link (a setup file) still is
       const links: OpenLink[] = [];
-      for (const link of found) {
+      let parts: OpenLink[];
+      try {
+        parts = (await Promise.all(found.map(async (l) => (l.action === "code" ? partsOf(l.code ?? "") : [l])))).flat();
+      } catch (err) {
+        remember(hash);
+        toast(pluginFailure(err), { kind: "error" }); // cut short while copying: it is ours, so say so, once
+        return;
+      }
+      for (const link of parts) {
         if (link.action === "subscribe") {
           const id = await feedIdOf(link.url);
           const feeds = useFeedsStore();
@@ -119,8 +150,7 @@ export const useOpenLinkStore = defineStore("openLink", () => {
       }
       remember(hash);
       if (!links.length || !watching.value) return;
-      const hosts = [...new Set(links.map((l) => l.host))].join("、");
-      toast(`剪贴板里有一个 OpenTone ${openLinkLabel(links)}链接（${hosts}）`, {
+      toast(`剪贴板里有一个 OpenTone ${openLinkLabel(links)}${found.some((l) => l.code) ? "" : "链接"}（${openLinkFrom(links)}）`, {
         sticky: true,
         actions: [{ label: links.some((l) => l.action === "subscribe") ? "订阅" : "导入", run: () => void links.forEach((l) => void run(l)) }],
       });

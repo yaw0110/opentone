@@ -46,6 +46,23 @@ describe("parseOpenLink", () => {
   });
 });
 
+describe("setup codes", () => {
+  const CODE = "OTC1_abcDEF0123456789-_abcDEF0123456789";
+  const one = [{ action: "code", url: "", host: "", code: CODE }];
+  it("are read alone and in a setup link", () => {
+    expect(parseOpenLink(CODE)).toEqual(one);
+    expect(parseOpenLink(`opentone://setup?code=${CODE}`)).toEqual(one);
+    expect(parseOpenLink("opentone://setup?code=nope")).toBe("bad-address");
+    expect(parseOpenLink(`opentone://subscribe?code=${CODE}`)).toBe("bad-address");
+    expect(parseOpenLink("OTC1_")).toBe("not-a-link");
+  });
+  it("are found inside a chat message", () => {
+    for (const t of [CODE, `小明，复制这条打开 OpenTone：${CODE} 就行`, `复制${CODE}。打开应用`, `第一行\n${CODE}\n`, `点 opentone://setup?code=${CODE} 打开`])
+      expect(clipboardLink(t)).toEqual(one);
+    expect(clipboardLink("OTC1_short")).toBeNull();
+  });
+});
+
 describe("clipboardLink", () => {
   it("offers an opentone link and a bare plugins.json address", () => {
     expect(clipboardLink(buildOpenLink("import", "https://example.com/m.env"))).toMatchObject([{ action: "import" }]);
