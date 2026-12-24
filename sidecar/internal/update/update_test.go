@@ -102,8 +102,8 @@ func TestDue(t *testing.T) {
 	if !Due(now, time.Time{}, true, false) {
 		t.Fatal("never checked")
 	}
-	if Due(now, now.Add(-19*time.Hour), false, false) || !Due(now, now.Add(-20*time.Hour), false, false) {
-		t.Fatal("a day between good checks")
+	if Due(now, now.Add(-6*24*time.Hour), false, false) || !Due(now, now.Add(-7*24*time.Hour), false, false) {
+		t.Fatal("a week between good checks")
 	}
 	if Due(now, now.Add(-59*time.Minute), false, true) || !Due(now, now.Add(-time.Hour), false, true) {
 		t.Fatal("an hour after a failure")

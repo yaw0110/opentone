@@ -184,8 +184,11 @@ func clip(s string, n int) string {
 	return string(r[:n]) + "…"
 }
 
+// Interval is the gap between automatic checks that worked: once a week.
+const Interval = 7 * 24 * time.Hour
+
 // Due reports whether an automatic check should go out now: never checked, the last good check
-// is a day old, or the last attempt failed more than an hour ago.
+// is a week old, or the last attempt failed more than an hour ago.
 func Due(now, lastAttempt time.Time, never, lastFailed bool) bool {
 	if never {
 		return true
@@ -197,5 +200,5 @@ func Due(now, lastAttempt time.Time, never, lastFailed bool) bool {
 	if lastFailed {
 		return gap >= time.Hour
 	}
-	return gap >= 20*time.Hour
+	return gap >= Interval
 }

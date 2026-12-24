@@ -1,6 +1,6 @@
 ---
 title: 检查更新
-summary: 应用每天至多问一次 GitHub 最新 Release；有新版本时提示，由用户选「下载 / 更新内容 / 跳过这个版本」或关掉（下次启动再提醒）；设置「版本与更新」里手动检查与开关。只检查，不自动下载或安装。
+summary: 应用每周问一次 GitHub 最新 Release；有新版本时提示，由用户选「下载 / 更新内容 / 跳过这个版本」或关掉（下次启动再提醒）；设置「版本与更新」里手动检查与开关。只检查，不自动下载或安装。
 code:
   - sidecar/internal/update/update.go
   - sidecar/internal/api/update.go
@@ -36,7 +36,7 @@ updated: 2026-12-24（新增）
 
 ## 规则
 
-- **是否到期、是否算新版本由 sidecar 定**，前端只按 `notify` 提示。前端启动 8 秒后调一次 `POST /api/update/check`，之后每 6 小时一次（`UPDATE_FIRST_MS` / `UPDATE_EVERY_MS`）；sidecar 只在自动检查开着且到期时才真去问 GitHub：上次成功满 20 小时，或上次失败满 1 小时。`{"force":true}` 是用户点「检查更新」，总会去问。
+- **是否到期、是否算新版本由 sidecar 定**，前端只按 `notify` 提示。前端启动 8 秒后调一次 `POST /api/update/check`，之后每 6 小时一次（`UPDATE_FIRST_MS` / `UPDATE_EVERY_MS`）；sidecar 只在自动检查开着且到期时才真去问 GitHub：上次成功满 7 天（`sidecar/internal/update/update.go:Interval`，手动检查也算一次），或上次失败满 1 小时（实际在下一次 6 小时的定时里重试）。`{"force":true}` 是用户点「检查更新」，总会去问。
 - 只认 GitHub `releases/latest`（不含草稿与预发布）；标签须形如 `v1.2.3`。比较只看三段数字。
 - 打开的链接只能是 `https://github.com/…`（发布页与包的下载地址），别的一律丢掉；更新说明截到 4000 字、按纯文本显示。
 - 一次失败不清掉上次查到的新版本：界面同时显示失败原因和已知的新版本。

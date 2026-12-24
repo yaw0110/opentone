@@ -45,7 +45,7 @@ await R.test("U02", "关掉后下次启动再提醒（不重复问 GitHub）；�
   const t = toastWith(/99\.0\.0 已发布/);
   await t.waitFor({ timeout: 20000 }).catch(() => {});
   check(await t.isVisible().catch(() => false), "重开后仍提醒（没有跳过）");
-  check((await hits()) === 1, "一天内不再问 GitHub：" + (await hits()));
+  check((await hits()) === 1, "一周内不再问 GitHub：" + (await hits()));
   await t.getByRole("button", { name: "更新内容" }).click();
   await p.waitForURL(/\/settings#update/, { timeout: 5000 }).catch(() => {});
   const sec = p.locator("#update");

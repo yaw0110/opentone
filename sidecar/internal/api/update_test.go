@@ -101,8 +101,8 @@ func TestUpdateCheckFlow(t *testing.T) {
 	if st.Latest.Asset == nil || st.Latest.Asset.Name != "OpenTone_99.0.0_aarch64.dmg" {
 		t.Fatalf("mac package: %+v", st.Latest.Asset)
 	}
-	// Not due again for a day: the timer's calls do not reach GitHub.
-	now = now.Add(19 * time.Hour)
+	// Not due again for a week: the timer's calls do not reach GitHub.
+	now = now.Add(6 * 24 * time.Hour)
 	call("POST", "/api/update/check", nil)
 	if gh.hits.Load() != 1 {
 		t.Fatalf("checked again too soon: %d", gh.hits.Load())
@@ -112,10 +112,15 @@ func TestUpdateCheckFlow(t *testing.T) {
 	if gh.hits.Load() != 2 {
 		t.Fatalf("forced check: %d", gh.hits.Load())
 	}
-	now = now.Add(21 * time.Hour)
+	now = now.Add(2 * 24 * time.Hour) // a week after the last check (the forced one)
+	call("POST", "/api/update/check", nil)
+	if gh.hits.Load() != 2 {
+		t.Fatalf("not due: the forced check counts: %d", gh.hits.Load())
+	}
+	now = now.Add(5 * 24 * time.Hour)
 	call("POST", "/api/update/check", nil)
 	if gh.hits.Load() != 3 {
-		t.Fatalf("due after a day: %d", gh.hits.Load())
+		t.Fatalf("due after a week: %d", gh.hits.Load())
 	}
 
 	// Skipping hides the prompt for that version only.
@@ -129,7 +134,7 @@ func TestUpdateCheckFlow(t *testing.T) {
 		t.Fatalf("a newer version than the skipped one prompts: %+v", st)
 	}
 
-	// A failure keeps the last good answer, says why, and is retried after an hour (not a day).
+	// A failure keeps the last good answer, says why, and is retried after an hour (not a week).
 	gh.set("", 500)
 	st = call("POST", "/api/update/check", map[string]bool{"force": true})
 	if st.Error == "" || st.Latest == nil || st.Latest.Version != "99.0.1" {

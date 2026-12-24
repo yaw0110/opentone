@@ -13,7 +13,7 @@ import { toast } from "./toast";
 
 /** First timer call after start-up: the window has settled and the sidecar is surely up. */
 export const UPDATE_FIRST_MS = 8_000;
-/** Later timer calls. The sidecar still asks GitHub at most about once a day. */
+/** Later timer calls. The sidecar still asks GitHub only once a week (update.Interval). */
 export const UPDATE_EVERY_MS = 6 * 60 * 60 * 1000;
 
 export type UpdateKind = "dmg" | "zip" | "apk" | "page";

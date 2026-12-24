@@ -710,7 +710,7 @@ async function pickDownloadDir() {
         自动检查更新
       </label>
       <p class="muted blurb">
-        开启后每天最多向 GitHub 查询一次最新版本号，有新版本时提醒你，由你决定是否下载。不会自动下载或安装；只发出这一个查询，不带任何个人数据。
+        开启后每周向 GitHub 查询一次最新版本号，有新版本时提醒你，由你决定是否下载。不会自动下载或安装；只发出这一个查询，不带任何个人数据。
       </p>
       <div class="upd-actions">
         <button type="button" class="btn" :disabled="update.checking" @click="update.check(true)">

@@ -43,7 +43,7 @@ updated: 2026-12-18（O1d：首次启动引导、随包 Jamendo、审批默认 a
 | [media.md](platform/media.md) | 播放流、试听缓存、转码（ffmpeg） |
 | [logging-security.md](platform/logging-security.md) | 日志落盘与脱敏、令牌、外部 agent 受限凭证、本机监听 |
 | [build-release.md](platform/build-release.md) | 构建与发版：Tauri 打包、Android、校验与发布 |
-| [update-check.md](platform/update-check.md) | 检查更新：每天至多问一次 GitHub 最新 Release，有新版本时提示由用户选择（下载 / 更新内容 / 跳过），设置里手动检查与开关；不自动下载安装 |
+| [update-check.md](platform/update-check.md) | 检查更新：每周问一次 GitHub 最新 Release，有新版本时提示由用户选择（下载 / 更新内容 / 跳过），设置里手动检查与开关；不自动下载安装 |
 | [phone-shell.md](platform/phone-shell.md) | 手机界面（Fastctx 式）：左侧抽屉、粘顶页头、浮起播放卡片、返回键与状态栏、Android 的 暖白 / 墨黑 主题 |
 | [testing.md](platform/testing.md) | 测试体系：单测、契约快照、守卫、浏览器 E2E 与假模型、真模型基准 |
 | [setup-import.md](platform/setup-import.md) | 设置导入：认出文件/文本/链接里的音源插件与模型服务（沿用的公开格式）、两个只认主令牌的接口、暂存与 Key；界面上的导入控件、唯一的导入确认框与结果 |
