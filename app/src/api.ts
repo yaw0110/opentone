@@ -185,6 +185,39 @@ export interface HubConfig {
   mcp?: MCPSettings;
   /** Folders of the 本地音乐 library (absolute paths). Empty: no local source. */
   localFolders?: string[];
+  /** Ask GitHub about once a day for a newer release. Default on; 检查更新 works either way. */
+  checkUpdates?: boolean;
+}
+
+/** The newest published release, with this platform's package when there is one. */
+export interface UpdateRelease {
+  version: string;
+  tag: string;
+  name?: string;
+  /** Release notes (markdown), shown as plain text. */
+  notes?: string;
+  /** The release page on GitHub. */
+  url: string;
+  publishedAt?: string;
+  asset?: { name: string; url: string; size: number };
+}
+
+/** GET /api/update and every update route's answer. Whether it is news is the sidecar's call. */
+export interface UpdateState {
+  current: string;
+  /** config checkUpdates. */
+  auto: boolean;
+  latest: UpdateRelease | null;
+  /** latest is newer than this build. */
+  available: boolean;
+  /** The version the user chose to skip. */
+  skipped?: string;
+  /** Newer and not skipped: offer it. */
+  notify: boolean;
+  /** ms of the last check that worked. */
+  checkedAt?: number;
+  /** Why the last check failed, ready to show. */
+  error?: string;
 }
 
 /** GET /api/local: the 本地音乐 library. */
@@ -1357,6 +1390,21 @@ export function getConfig() {
 /** Fields left out keep their saved value. */
 export function putConfig(cfg: Partial<HubConfig>) {
   return put<HubConfig>("/api/config", cfg);
+}
+
+/** The last update check, without asking GitHub. */
+export function getUpdate() {
+  return get<UpdateState>("/api/update");
+}
+
+/** force: the user's 检查更新. Without it the sidecar asks GitHub only when a check is due and on. */
+export function checkUpdate(force = false) {
+  return post<UpdateState>("/api/update/check", { force });
+}
+
+/** Stop offering this version (a newer one is offered again). "" clears it. */
+export function skipUpdate(version: string) {
+  return post<UpdateState>("/api/update/skip", { version });
 }
 
 export function streamUrl(song: Song): string {

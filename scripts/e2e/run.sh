@@ -20,7 +20,7 @@ PROXY_PORT=${E2E_PROXY_PORT:-18996}
 VITE_PORT=1420                      # 固定：sidecar 的 CORS 只放行 http://localhost:1420
 TOKEN=${E2E_TOKEN:-e2e}
 SUITE_TIMEOUT=${E2E_SUITE_TIMEOUT:-900}
-DEFAULT_SUITES="app agent phone q1 q1b h1b h1c h1d h1e h1f plugins feeds local idem setup models welcome"
+DEFAULT_SUITES="app agent phone q1 q1b h1b h1c h1d h1e h1f plugins feeds local idem setup models welcome update"
 ALL_SUITES="$DEFAULT_SUITES prod shots"
 export PLAYWRIGHT_BROWSERS_PATH=${PLAYWRIGHT_BROWSERS_PATH:-$WORK/browsers}
 
@@ -46,6 +46,7 @@ desc() {
     feeds) echo "订阅音源：设置「订阅」一节、非 https 被拒、确认框、订阅来的插件只在内存里（不落盘、无停用/卸载）、搜索、刷新、新增网站要重新确认、取消订阅、手机宽度（F00-F08）" ;;
     plugins) echo "音源插件：从文件导入与确认框、设置项、搜索与播放（假数据插件）、停用、AI 安装必弹确认框、卸载、手机宽度（P01-P09）" ;;
     shots) echo "README 截图（不是测试）：生产构建 + 真实音源插件 + 真模型，在隔离的临时数据里截图（需要 OT_KEY/OT_UPSTREAM/OT_MODEL 与 SHOTS_PLUGINS；需显式点名）" ;;
+    update) echo "检查更新：有新版本时启动后弹提示（下载/更新内容/跳过这个版本）、关掉后下次启动再提醒、跳过后不再提醒、设置「版本与更新」手动检查与开关、检查失败的原因（U01-U04）" ;;
     prod)  echo "生产构建检查：构建好的生产前端逐页打开、搜索、队列、Agent 卡片（需显式点名）" ;;
   esac
 }
@@ -114,6 +115,10 @@ else
   (cd "$REPO/sidecar" && go build -o "$WORK/bin/opentone-sidecar" ./cmd/opentone-sidecar) || { say "sidecar 编译失败"; exit 2; }
   SIDECAR_BIN=$WORK/bin/opentone-sidecar
 fi
+# 检查更新一律指到假服务器（fake/model.mjs 的 /update/latest，没起时连不上），任何套件都不去问 GitHub。
+# 1.3.5 及更早的 sidecar 没有这个参数（E2E_SIDECAR_BIN 指向旧包时），就不传。
+UPDATE_ARGS=""
+"$SIDECAR_BIN" -h 2>&1 | grep -q -- '-update-url' && UPDATE_ARGS="--update-url http://127.0.0.1:$FAKE_PORT/update/latest"
 PROD_DIST=$WORK/prod-dist
 build_prod() {
   say "== 构建生产前端 → $PROD_DIST"
@@ -139,6 +144,7 @@ suite_cfg() {
     setup) S_MODEL=fake; S_SOURCES=0 ;;   # 从零开始：没有音源；假模型给导入的 .env 里的地址，也记下列模型名用的 Key
     models) S_MODEL=none; S_SOURCES=0; S_DETECT=1 ;;   # 没有 agent.toml；假本机模型给 GET /api/agent/detect
     welcome) S_MODEL=none; S_SOURCES=0; S_DETECT=1; S_SEED=1 ;;  # 全新环境（随包 Jamendo 照常自动装上）；假本机模型既给探测也给导入的 .env 地址
+    update) S_MODEL=none; S_SOURCES=0 ;;   # 假服务器给 /update/latest（套件经 /update/set 设定「最新版本」）
     h1f) S_MODEL=real; S_APPROVAL=auto; S_SHARE=1 ;;
     shots) S_MODEL=real; S_APPROVAL=ask; S_SHARE=1; S_SOURCES=0; S_FRONT=prod ;;   # 真音源、真模型，不用假数据
     prod) S_FRONT=prod ;;
@@ -177,11 +183,11 @@ start_env() { # 套件 标签
   # Every place a client config is looked up (clientsetup) points into $W/home: Claude
   # Desktop's path reads APPDATA on Windows / XDG_CONFIG_HOME on Linux.
   env HOME="$W/home" USERPROFILE="$W/home" APPDATA="$W/home/AppData/Roaming" XDG_CONFIG_HOME="$W/home/.config" \
-    "$SIDECAR_BIN" --port "$API_PORT" --token "$TOKEN" --config "$W/cfg/config.toml" --data "$W/data" $([ "$S_LOOP" = 1 ] && echo --plugin-allow-loopback) $([ "$S_DETECT" = 1 ] && echo --agent-detect-ollama http://127.0.0.1:$FAKE_PORT/v1) $([ "$S_SEED" = 1 ] || echo --no-default-sources) \
+    "$SIDECAR_BIN" --port "$API_PORT" --token "$TOKEN" --config "$W/cfg/config.toml" --data "$W/data" $([ "$S_LOOP" = 1 ] && echo --plugin-allow-loopback) $([ "$S_DETECT" = 1 ] && echo --agent-detect-ollama http://127.0.0.1:$FAKE_PORT/v1) $([ "$S_SEED" = 1 ] || echo --no-default-sources) $UPDATE_ARGS \
     < "$W/stdin.fifo" > "$W/sidecar.log" 2>&1 3>&- &
   PIDS="$PIDS $!"
   # 假服务器（fake/model.mjs）同时给假模型和测试音源的音频：用假模型或装了测试音源时都要起
-  if [ "$S_MODEL" = fake ] || [ "$S_SOURCES" = 1 ] || [ "$S_DETECT" = 1 ]; then
+  if [ "$S_MODEL" = fake ] || [ "$S_SOURCES" = 1 ] || [ "$S_DETECT" = 1 ] || [ "$s" = update ]; then
     FAKE_PORT=$FAKE_PORT node "$HERE/fake/model.mjs" > "$W/fake.log" 2>&1 3>&- & PIDS="$PIDS $!"
   fi
   [ "$S_MODEL" = real ] && { KEYPROXY_PORT=$PROXY_PORT node "$HERE/fake/keyproxy.mjs" > "$W/keyproxy.log" 2>&1 3>&- & PIDS="$PIDS $!"; }
