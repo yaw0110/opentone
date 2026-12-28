@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"net/url"
 	"regexp"
 	"strings"
 )
@@ -28,6 +29,7 @@ const CodePrefix = "OTC1_"
 const (
 	maxCodeChars  = 64 << 10
 	maxCodeBundle = 1 << 20 // unpacked
+	maxCodeURL    = 4096
 )
 
 var codeKey = sha256.Sum256([]byte("OpenTone setup code v1"))
@@ -45,6 +47,17 @@ func (b Bundle) empty() bool {
 	return b.Subscribe == "" && b.Import == "" && strings.TrimSpace(b.Text) == ""
 }
 
+func validCodeURL(raw string) bool {
+	if raw == "" {
+		return true
+	}
+	if len(raw) > maxCodeURL || strings.TrimSpace(raw) != raw {
+		return false
+	}
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" && u.User == nil
+}
+
 // IsCode reports whether s, as a whole, has the shape of a code.
 func IsCode(s string) bool { return codeShape.MatchString(strings.TrimSpace(s)) }
 
@@ -60,6 +73,9 @@ func codeAEAD() (cipher.AEAD, error) {
 func SealCode(b Bundle) (string, error) {
 	if b.empty() {
 		return "", badf("没有要分享的内容")
+	}
+	if !validCodeURL(b.Subscribe) || !validCodeURL(b.Import) {
+		return "", badf("配置码里的地址格式不对")
 	}
 	plain, err := json.Marshal(b)
 	if err != nil {
@@ -121,7 +137,7 @@ func OpenCode(code string) (Bundle, error) {
 		return Bundle{}, broken
 	}
 	var b Bundle
-	if json.Unmarshal(plain, &b) != nil || b.empty() {
+	if json.Unmarshal(plain, &b) != nil || b.empty() || !validCodeURL(b.Subscribe) || !validCodeURL(b.Import) {
 		return Bundle{}, broken
 	}
 	return b, nil

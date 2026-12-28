@@ -1,6 +1,10 @@
 package setup
 
 import (
+	"bytes"
+	"compress/flate"
+	"encoding/base64"
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -46,5 +50,38 @@ func TestSetupCodeRefusesDamage(t *testing.T) {
 	}
 	if _, err := SealCode(Bundle{Text: " \n"}); err == nil {
 		t.Fatal("sealed nothing")
+	}
+}
+
+func TestSetupCodeRefusesBadURL(t *testing.T) {
+	badURLs := []string{
+		"not-a-url",
+		"javascript:alert(1)",
+		"file:///etc/passwd",
+		"https://user:pass@example.com/plugins.json",
+		"https:///no-host",
+	}
+	for _, u := range badURLs {
+		if _, err := SealCode(Bundle{Subscribe: u}); err == nil {
+			t.Fatalf("SealCode accepted bad subscribe %q", u)
+		}
+		if _, err := SealCode(Bundle{Import: u}); err == nil {
+			t.Fatalf("SealCode accepted bad import %q", u)
+		}
+	}
+	// Even a validly encrypted payload with a crafted bad URL must be rejected by OpenCode.
+	raw, err := json.Marshal(Bundle{Subscribe: "javascript:alert(1)"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var packed bytes.Buffer
+	w, _ := flate.NewWriter(&packed, flate.BestCompression)
+	_, _ = w.Write(raw)
+	_ = w.Close()
+	aead, _ := codeAEAD()
+	nonce := make([]byte, aead.NonceSize())
+	crafted := CodePrefix + base64.RawURLEncoding.EncodeToString(aead.Seal(nonce, nonce, packed.Bytes(), []byte(CodePrefix)))
+	if _, err := OpenCode(crafted); err == nil {
+		t.Fatal("OpenCode accepted crafted javascript: URL")
 	}
 }

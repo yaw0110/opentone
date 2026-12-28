@@ -110,12 +110,13 @@ class MainActivity : TauriActivity() {
      */
     @JavascriptInterface
     fun clipboardStamp(): String {
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return ""
       return try {
         val desc = (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClipDescription
           ?: return ""
         if (!desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) && !desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML)) return ""
         desc.timestamp.toString()
-      } catch (_: Exception) {
+      } catch (_: Throwable) {
         ""
       }
     }
