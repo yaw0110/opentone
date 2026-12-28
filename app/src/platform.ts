@@ -371,18 +371,26 @@ export async function readClipboardText(): Promise<string> {
   try {
     if (inShell()) {
       const bridge = (globalThis as { OpenToneWindow?: OpenToneWindow }).OpenToneWindow;
+      let stamp = "";
       if (bridge?.clipboardStamp) {
-        const stamp = bridge.clipboardStamp();
+        stamp = bridge.clipboardStamp();
         if (!stamp) return "";
         try {
           if (localStorage.getItem(CLIP_STAMP_KEY) === stamp) return "";
-          localStorage.setItem(CLIP_STAMP_KEY, stamp);
         } catch {
           /* no storage: read it */
         }
       }
       const { readText } = await import("@tauri-apps/plugin-clipboard-manager");
-      return (await readText()) ?? "";
+      const text = (await readText()) ?? "";
+      if (stamp && text) {
+        try {
+          localStorage.setItem(CLIP_STAMP_KEY, stamp);
+        } catch {
+          /* no storage */
+        }
+      }
+      return text;
     }
     const state = await navigator.permissions.query({ name: "clipboard-read" as PermissionName });
     if (state.state !== "granted") return "";

@@ -990,3 +990,13 @@ Structured content does not match the tool's output schema: #: Instance does not
 **采用** 方案 3，全应用共用一个 `CoverImg`。图片多大仍由插件给的地址决定，主程序不写任何平台的缩略图规则。为了以后能发现，`opentone-plugin-check` 加了封面检查：有封面的行不到八成、抽查的图不到八成能打开、或平均超过 300 KB 都算失败（缺图与大图平时不报错，之前的检查全过）。
 
 **留痕** `app/src/ui/CoverImg.vue`、`app/src/ui/cover.ts`、`app/src/ui/SongList.vue:coverOf`、`sidecar/internal/api/cover.go`、`sidecar/internal/stream/cache.go:NewCacheAt`、`sidecar/cmd/opentone-plugin-check/covers.go:judgeCovers`；`docs/wiki/platform/media.md` 第 8 条。
+
+## D-61 手机开启 Fake-IP 代理时订阅音源报「地址指向的是本机或者内网」
+
+**现象** 1.4.0 真机（Android）上使用配置码 `OTC1_…` 订阅私密 Gist 的 `plugins.json` 时，提示「没能订阅 gist.githubusercontent.com：地址指向的是本机或者内网」。
+
+**复现** 手机开启 TUN + Fake-IP 模式代理（Clash / Mihomo / sing-box 等）时，系统 DNS 将 `gist.githubusercontent.com` 解析为虚拟地址 `198.18.0.100`（属于 RFC 2544 的 `198.18.0.0/15` 网段），被 `sidecar/internal/netguard` 的 `blockedPrefixes` 拦截返回 `ErrBlocked`。单测 `sidecar/internal/netguard/netguard_test.go:TestFakeIPAllowedForHostnameOnly`。
+
+**采用** 放行由域名解析得到的 `198.18.0.0/15`（TUN 代理 Fake-IP 池），直接写字面 IP `198.18.x.x` 与其余私网 / 回环 / CGNAT / 链路本地地址仍严格拦截；同时 Android `readClipboardText` 改为读到非空文本后再写入 `ot.clipboardStamp`，避免窗口未获焦瞬间返回空串导致配置码被误标为已读。
+
+**留痕** `sidecar/internal/netguard/netguard.go:checkAddr`、`Transport`、`CheckHost`；`sidecar/internal/netguard/netguard_test.go:TestFakeIPAllowedForHostnameOnly`；`app/src/platform.ts:readClipboardText`；`docs/wiki/platform/plugins.md`。

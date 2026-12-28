@@ -57,7 +57,29 @@ func TestClientRefusesLoopbackAtDial(t *testing.T) {
 
 func TestCheckHostLiteral(t *testing.T) {
 	SetAllowLoopback(false)
-	if CheckHost(context.Background(), "127.0.0.1") == nil {
-		t.Fatal("literal loopback must fail")
+	for _, ip := range []string{"127.0.0.1", "198.18.0.100"} {
+		if CheckHost(context.Background(), ip) == nil {
+			t.Fatalf("literal %s must fail", ip)
+		}
+	}
+}
+
+func TestFakeIPAllowedForHostnameOnly(t *testing.T) {
+	SetAllowLoopback(false)
+	a := netip.MustParseAddr("198.18.0.100")
+	if CheckAddr(a) == nil {
+		t.Fatal("CheckAddr must still block literal 198.18.0.100")
+	}
+	if err := checkAddr(a, true); err != nil {
+		t.Fatalf("resolved Fake-IP 198.18.0.100 should pass: %v", err)
+	}
+	if err := checkAddr(netip.MustParseAddr("64:ff9b::c612:64"), true); err != nil {
+		t.Fatalf("NAT64 of Fake-IP should pass when allowFakeIP=true: %v", err)
+	}
+	if checkAddr(netip.MustParseAddr("192.168.1.1"), true) == nil {
+		t.Fatal("private IP must stay blocked even when allowFakeIP=true")
+	}
+	if _, err := Client(2 * time.Second).Get("http://198.18.0.1/"); err == nil || !IsBlocked(err) {
+		t.Fatalf("literal 198.18.0.1 dial must be blocked, got %v", err)
 	}
 }
