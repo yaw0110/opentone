@@ -34,7 +34,13 @@ func main() {
 	// Hidden: a first start does not install the bundled source (Jamendo), so the e2e starts from
 	// nothing and stays offline.
 	noDefaults := flag.Bool("no-default-sources", false, "testing only")
+	// Hidden: where the update check reads the latest release instead of GitHub (the e2e serves a
+	// fake one, so no run reaches the network).
+	updateURL := flag.String("update-url", "", "testing only")
 	flag.Parse()
+	if *updateURL != "" {
+		log.Printf("update-url: update check reads %s (testing only)", *updateURL)
+	}
 	if *allowLoopback {
 		netguard.SetAllowLoopback(true)
 		log.Printf("plugin-allow-loopback: loopback reachable by plugins (testing only)")
@@ -59,6 +65,7 @@ func main() {
 		DataDir:          *dataDir,
 		Detector:         detector,
 		NoDefaultSources: *noDefaults,
+		UpdateURL:        *updateURL,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "init: %v\n", err)

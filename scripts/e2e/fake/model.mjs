@@ -10,6 +10,8 @@ let reqCount = 0;
 let retryFails = 0;
 let audioHeaders = {}; // 音源插件 e2e：最近一次 /plugin-audio 请求的头
 let lastListAuth = null; // 导入套件：最近一次 GET /v1/models 收到的 Authorization
+let updateRelease = null; // 检查更新：GET /update/latest 的应答（GitHub releases/latest 的形状）；null = 404
+let updateHits = 0;
 const WAV = silentWav(); // 「重试任务」：连续两次 503 之后成功
 
 function refsFrom(msgs) {
@@ -150,6 +152,32 @@ http.createServer((req, res) => {
     return;
   }
   if (req.method === "GET" && req.url === "/models-last-auth") { res.end(JSON.stringify({ authorization: lastListAuth })); return; }
+  if (req.method === "GET" && req.url === "/update/latest") {
+    updateHits++;
+    if (!updateRelease) { res.writeHead(404); res.end("{}"); return; }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(updateRelease));
+    return;
+  }
+  if (req.method === "GET" && req.url === "/update/hits") { res.end(JSON.stringify({ hits: updateHits })); return; }
+  if (req.method === "POST" && req.url === "/update/set") {
+    // 检查更新套件：设定「最新版本」，{"tag":"v99.0.0"} 生成一份带三个安装包的应答，{} 清掉（之后 404）
+    let raw = "";
+    req.on("data", (d) => (raw += d));
+    req.on("end", () => {
+      const { tag } = JSON.parse(raw || "{}");
+      const v = tag ? tag.replace(/^v/, "") : "";
+      const dl = (n) => ({ name: n, browser_download_url: `https://github.com/yaw0110/opentone/releases/download/${tag}/${n}`, size: 1024 });
+      updateRelease = tag ? {
+        tag_name: tag, name: `OpenTone ${v}`, draft: false, prerelease: false, published_at: "2026-12-24T08:00:00Z",
+        html_url: `https://github.com/yaw0110/opentone/releases/tag/${tag}`,
+        body: `## OpenTone ${v}\n\nE2E 更新说明：修了一些问题。`,
+        assets: [dl(`OpenTone_${v}_aarch64.app.zip`), dl(`OpenTone_${v}_aarch64.dmg`), dl(`OpenTone_${v}_arm64.apk`), dl("SHA256SUMS.txt")],
+      } : null;
+      res.end("{}");
+    });
+    return;
+  }
   if (req.method === "GET" && req.url.startsWith("/plugin-audio/")) {
     audioHeaders = { ...req.headers, path: req.url };
     log("plugin audio", req.url, "token", req.headers["x-e2e-token"]);

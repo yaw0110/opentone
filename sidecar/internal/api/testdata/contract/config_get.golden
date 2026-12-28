@@ -6,6 +6,7 @@ content-type: application/json; charset=utf-8
 {
   "autoConfirm": false,
   "autoConfirmHours": 24,
+  "checkUpdates": true,
   "downloadDir": "<downloadDir>",
   "downloadFormat": "mp3",
   "embedLyrics": true,

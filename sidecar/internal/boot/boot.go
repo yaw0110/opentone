@@ -29,6 +29,9 @@ type Options struct {
 	// NoDefaultSources skips installing the bundled source on a first start (api.Options.SeedDefaults).
 	// Only the desktop sidecar's testing switch sets it.
 	NoDefaultSources bool
+	// UpdateURL replaces GitHub as the update check's source (api.Options.UpdateURL).
+	// Only the desktop sidecar's testing switch sets it.
+	UpdateURL string
 }
 
 type Ready struct {
@@ -110,6 +113,7 @@ func Start(opts Options) (*Ready, error) {
 		Detector: opts.Detector,
 		// the app itself (desktop sidecar, phone library) always seeds; api tests build api.New directly
 		SeedDefaults: !opts.NoDefaultSources,
+		UpdateURL:    opts.UpdateURL,
 	})
 	if err != nil {
 		restoreRoot()
