@@ -27,6 +27,8 @@ updated: 2026-12-19（一个插件多个音源：插件项带 sources）
 
 用户把别人给的一个文件（`.js`、`.json`、`.zip`、`.toml`、`.yaml`、`.env`、`.txt`）或一段文本、一个 https 链接交给应用，应用自己认出里面是什么——音源插件、插件清单、模型服务——然后**一个确认框逐项列出**，用户勾选后一次装好，结果逐项写明成功或失败的原因。没有这个文件的用户照常逐个添加。随包的 Jamendo 也走这一条：`{"builtin":"jamendo-cc"}` 读取 sidecar 里 `go:embed` 的源码，`origin` 为 `builtin`，来源显示「随 OpenTone 附带」。规格（对外承诺的形状与规则）在 `docs/PLUGIN-SPEC.md` §7.6；这页讲实现，界面部分在「界面」一节（O1b）。
 
+输入也可以是一串加密的配置码（`OTC1_…`，`sidecar/internal/setup/code.go:OpenCode`）：先解开，再按里面的文本识别，见 platform/open-link.md。
+
 两个接口：
 
 | 接口 | 作用 |

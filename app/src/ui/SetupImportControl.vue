@@ -7,6 +7,8 @@ export const IMPORT_ACCEPT = ".js,.json,.zip,.toml,.yaml,.yml,.env,.txt";
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { RouterLink } from "vue-router";
 import { useSetupStore, type SetupOutcome } from "../stores/setup";
+import { useOpenLinkStore } from "../stores/openLink";
+import { findOpenLink } from "../utils/openLink";
 import Icon from "./Icon.vue";
 import { setupImportRequest } from "./setupImport";
 
@@ -82,8 +84,18 @@ function settle(o: SetupOutcome) {
   if (o.kind === "done") emit("close");
 }
 
+/** An opentone:// link or a setup code pasted into either field is opened as if it had been pressed (stores/openLink). */
+function openLinkIn(field: { value: string }): boolean {
+  const found = findOpenLink(field.value);
+  if (!found) return false;
+  field.value = "";
+  useOpenLinkStore().open(found);
+  return true;
+}
+
 async function paste() {
   outcome.value = null;
+  if (openLinkIn(text)) return;
   outcome.value = await store.inspectText(text.value, props.source);
   if (outcome.value.kind !== "cancelled" && outcome.value.kind !== "empty") text.value = "";
   settle(outcome.value);
@@ -91,6 +103,7 @@ async function paste() {
 
 async function fromLink() {
   outcome.value = null;
+  if (openLinkIn(link)) return;
   outcome.value = await store.inspectURL(link.value, props.source);
   if (outcome.value.kind !== "cancelled" && outcome.value.kind !== "empty") link.value = "";
   settle(outcome.value);
@@ -162,7 +175,7 @@ async function importPicked(f: { name: string; size: number; bytes: Promise<Uint
     </p>
 
     <form v-if="mode === 'paste'" class="field paste" @submit.prevent="paste">
-      <textarea v-model="text" class="input" rows="5" aria-label="粘贴配置文本" placeholder="把别人给你的文本贴在这里：.env 的内容、LiteLLM 的 model_list、插件清单、插件代码…" />
+      <textarea v-model="text" class="input" rows="5" aria-label="粘贴配置文本" placeholder="把别人给你的文本贴在这里：OpenTone 配置码、.env 的内容、LiteLLM 的 model_list、插件清单、插件代码…" />
       <div class="field-actions">
         <button type="submit" class="btn primary" :disabled="busy || !text.trim()">识别</button>
         <button type="button" class="btn ghost" @click="show('paste')">收起</button>

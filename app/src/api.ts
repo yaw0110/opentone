@@ -662,6 +662,17 @@ export function inspectSetup(body: { text: string; filename?: string } | { data:
   return post<SetupInspectResult>("/api/setup/inspect", body);
 }
 
+/** What a setup code asks for. Its setup text is not told (it may hold keys): hand the code to inspectSetup as text. */
+export interface SetupCodeView {
+  subscribe?: string;
+  import?: string;
+  hasText: boolean;
+}
+
+export function openSetupCode(code: string) {
+  return post<SetupCodeView>("/api/setup/code", { code });
+}
+
 /** Installs and saves exactly what was ticked; each item on its own. The staged import is used up. */
 export function applySetup(body: SetupApplyRequest) {
   return post<SetupResult>("/api/setup/apply", body);

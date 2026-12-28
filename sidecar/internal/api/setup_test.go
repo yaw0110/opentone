@@ -604,3 +604,40 @@ func TestSetupStageTTL(t *testing.T) {
 		t.Fatal("installed from an expired import")
 	}
 }
+
+// A setup code tells the window where to go, never what it carries; inspect takes the code as text.
+func TestSetupCode(t *testing.T) {
+	e := newSetupEnv(t)
+	post := func(path string, body any) (int, string) {
+		t.Helper()
+		raw, _ := json.Marshal(body)
+		req := httptest.NewRequest("POST", path, bytes.NewReader(raw))
+		req.Header.Set("X-Token", "t")
+		w := httptest.NewRecorder()
+		e.srv.Handler().ServeHTTP(w, req)
+		return w.Code, w.Body.String()
+	}
+	const key = "sk-code-0123456789"
+	code, err := setup.SealCode(setup.Bundle{Subscribe: "https://example.com/plugins.json",
+		Text: "OPENAI_API_KEY=" + key + "\nOPENAI_BASE_URL=https://m.example.org/v1\nOPENAI_MODEL=x\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, body := post("/api/setup/code", map[string]string{"code": code})
+	if st != 200 || !strings.Contains(body, `"hasText":true`) || !strings.Contains(body, "example.com/plugins.json") || strings.Contains(body, key) {
+		t.Fatalf("%d %s", st, body)
+	}
+	st, body = post("/api/setup/inspect", map[string]string{"text": code})
+	if st != 200 || !strings.Contains(body, "m.example.org") || strings.Contains(body, key) {
+		t.Fatalf("%d %s", st, body)
+	}
+	for _, path := range []string{"/api/setup/code", "/api/setup/inspect"} {
+		if st, body := post(path, map[string]string{"code": code[:len(code)-2], "text": code[:len(code)-2]}); st != 400 || (path != "/api/setup/code" && !strings.Contains(body, "配置码")) {
+			t.Fatalf("%s: %d %s", path, st, body)
+		}
+	}
+	only, _ := setup.SealCode(setup.Bundle{Subscribe: "https://example.com/plugins.json"})
+	if st, _ := post("/api/setup/inspect", map[string]string{"text": only}); st != 400 {
+		t.Fatalf("a code without a setup text: %d", st)
+	}
+}

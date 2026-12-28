@@ -186,6 +186,33 @@ DEEPSEEK_API_KEY=sk-…
 # OPENAI_MODEL=deepseek-chat   # 可选：不写就在确认框里选模型
 ```
 
+### 把配置做成一条链接
+
+要把一套音源或模型配置分享给别人，可以做成 `opentone://` 链接。对方点一下（或复制后回到 OpenTone），应用直接弹出确认框，不用进设置页：
+
+```text
+opentone://subscribe?url=<插件清单的地址>              订阅音源（每次启动重新获取）
+opentone://import?url=<配置文件的地址>                 导入配置（模型服务的 .env 等）
+opentone://setup?subscribe=<清单地址>&import=<配置地址>  两样一起
+```
+
+**没有地方放文件，就做成一串配置码**：把音源订阅、模型配置（或两样一起）加密进一串 `OTC1_…`，整段发给对方，对方复制后打开 OpenTone 就能导入。准备一个 `.env`（见上），用应用自带的命令生成：
+
+```sh
+alias ot=/Applications/OpenTone.app/Contents/MacOS/opentone-sidecar   # Homebrew 安装的直接用 opentone-sidecar
+ot share models.env                                  # 只配模型
+ot share --subscribe https://…/plugins.json          # 只配音源
+ot share --subscribe https://…/plugins.json models.env   # 音源 + 模型
+```
+
+它会打印配置码，和同样内容的 `opentone://setup?code=…` 链接。
+
+- 地址要做百分号编码（`https://example.com/a.json` → `https%3A%2F%2Fexample.com%2Fa.json`），必须是 https。
+- 链接只是把地址送到确认框：要访问哪些网站、有哪些模型服务照常逐项列出，不点确认什么也不装。
+- **配置码防一眼看穿，不防有心人**：聊天记录里看不出 Key，但为了让对方不用输密码，解密钥匙就在应用里，而 OpenTone 是开源的，懂行的人能解开。发出去也收不回来，所以给每个人单独的、有额度限制、随时能作废的 Key。
+- 聊天软件里点不动这种链接时，让对方复制它（配置码也一样，连同整段消息一起复制也行）再打开 OpenTone，会有一条提示；也可以粘贴到「导入配置 → 粘贴文本」。不想让应用看剪贴板，在设置 → 后台服务里关掉「识别剪贴板里的 OpenTone 链接」。
+- 对方要先装好 OpenTone；macOS 上要用安装好的应用（`tauri dev` 下系统不认这个前缀）。
+
 ## 音源插件
 
 <p align="center"><img src="docs/images/sources.png" alt="音源设置"></p>
