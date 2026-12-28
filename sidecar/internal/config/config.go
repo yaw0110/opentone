@@ -30,7 +30,7 @@ type File struct {
 	// Enabled is the master switch. AllowWrite gates playlist and playback tools.
 	// AllowDownload gates the download tools. Default off.
 	MCP MCP `toml:"mcp" json:"mcp"`
-	// CheckUpdates lets the app ask GitHub about once a day whether a newer release is out.
+	// CheckUpdates lets the app ask GitHub about once a week whether a newer release is out.
 	// Nil means on. Off still allows the manual 检查更新 in settings.
 	CheckUpdates *bool `toml:"checkUpdates" json:"checkUpdates"`
 }
